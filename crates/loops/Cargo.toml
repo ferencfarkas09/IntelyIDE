@@ -1,0 +1,30 @@
+[package]
+name = "intely-loops"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.77"
+license.workspace = true
+description = "Loops: a validated graph of agent, script, gate, join and deliver steps, and the deterministic engine that runs it. No network, no process spawning, no git: the IDE supplies runners through traits."
+publish = false
+
+[lib]
+name = "intely_loops"
+
+[features]
+specta = ["dep:specta", "dep:specta-typescript", "dep:specta-serde"]
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+specta = { version = "=2.0.0-rc.25", optional = true, features = ["derive"] }
+specta-serde = { version = "0.0.12", optional = true }
+specta-typescript = { version = "0.0.12", optional = true }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[[example]]
+name = "gen_bindings"
+required-features = ["specta"]

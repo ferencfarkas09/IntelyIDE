@@ -1,0 +1,1433 @@
+//! The engine: a deterministic state machine over a validated loop. It never starts a process, opens a socket or touches a
+//! repository. Everything outside it goes through the traits below, which the IDE implements (and tests fake). The state is
+//! saved after every step, so a restart resumes where the run was. Agent and approval steps wait for the IDE: while it is
+//! closed a runner answers [`RunnerError::IdeUnavailable`] and the step simply stays ready.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::approval::{effective_mode, ApprovalMode};
+use crate::graph::Graph;
+use crate::model::*;
+use crate::state::*;
+use crate::store::{sha256_hex, Store, StoreError};
+use crate::template::{self, Lookup, VarRef};
+use crate::ui_gate::GestureToken;
+use crate::validate::{find_regions, require_valid, Issue, Region};
+
+/// How long a gesture token stays valid after the person's click.
+pub const GESTURE_TTL_MS: u64 = 60_000;
+/// Characters of a step's full output kept in its deliverable file.
+pub const MAX_STORED_OUTPUT_CHARS: usize = 2_000_000;
+/// Characters of one variable a step receives.
+pub const MAX_VARIABLE_CHARS: usize = 20_000;
+
+// ---------------------------------------------------------------------------------------------------------------- ports
+
+pub trait Clock {
+    fn now_ms(&self) -> u64;
+}
+
+/// What the IDE is asked to run for an agent step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRequest {
+    pub run_id: String,
+    pub node_id: String,
+    pub attempt: u32,
+    /// The rendered prompt: variables are inside untrusted-data blocks.
+    pub prompt: String,
+    pub role: String,
+    pub provider: String,
+    pub model: String,
+    pub place: Place,
+    /// The mode the step must run in. Never wider than the user's setting.
+    pub mode: ApprovalMode,
+    pub timeout_secs: u32,
+    pub token_budget: u32,
+    pub writes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentOutcome {
+    pub success: bool,
+    pub summary: String,
+    /// The full result, when it is longer than the summary.
+    pub output: Option<String>,
+    pub tokens: u64,
+    pub duration_ms: u64,
+    pub error: Option<String>,
+}
+
+/// What the IDE is asked to run for a script step. `argv` and `stdin` are used as they are; the process gets exactly `env`
+/// (plus what the runner adds to make a process work) and is never started through a shell the engine chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptRequest {
+    pub run_id: String,
+    pub node_id: String,
+    pub attempt: u32,
+    pub argv: Vec<String>,
+    pub stdin: Option<String>,
+    pub env: Vec<(String, String)>,
+    pub timeout_secs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptOutcome {
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RunnerError {
+    /// The IDE (or the place the step must run) is not there now. The step stays ready; nothing is lost.
+    #[error("the IDE is not available")]
+    IdeUnavailable,
+    /// The step could not run at all. It counts as a failed step.
+    #[error("{0}")]
+    Failed(String),
+}
+
+pub trait AgentRunner {
+    fn run(&mut self, req: &AgentRequest) -> Result<AgentOutcome, RunnerError>;
+}
+
+pub trait ScriptRunner {
+    fn run(&mut self, req: &ScriptRequest) -> Result<ScriptOutcome, RunnerError>;
+}
+
+/// A step of an earlier node, as a gate shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct StepSummary {
+    pub node_id: String,
+    pub version: u32,
+    pub hash: String,
+    pub summary: String,
+}
+
+/// What a person is asked at a gate. `request_id` is stable for one arrival at the gate, so asking again is idempotent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GateRequest {
+    pub request_id: String,
+    pub run_id: String,
+    pub node_id: String,
+    pub message: String,
+    pub steps: Vec<StepSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateAnswer {
+    Pending,
+    Approved {
+        note: Option<String>,
+    },
+    Rejected {
+        note: Option<String>,
+    },
+    /// The IDE is not there to ask.
+    Unavailable,
+}
+
+pub trait GateWaiter {
+    /// Called on every tick while the gate waits. The first call for a `request_id` should put the question in front of the
+    /// person (the Needs-You inbox); later calls only look for the answer.
+    fn poll(&mut self, req: &GateRequest) -> GateAnswer;
+}
+
+/// Everything a tick may use.
+pub struct Ports<'a> {
+    pub store: &'a mut dyn Store,
+    pub clock: &'a dyn Clock,
+    pub agents: &'a mut dyn AgentRunner,
+    pub scripts: &'a mut dyn ScriptRunner,
+    pub gates: &'a mut dyn GateWaiter,
+}
+
+// ---------------------------------------------------------------------------------------------------------------- errors
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EngineError {
+    #[error("storage: {0}")]
+    Store(#[from] StoreError),
+    #[error("the loop is not valid")]
+    InvalidDef(Vec<Issue>),
+    #[error("input `{id}`: {reason}")]
+    BadInput { id: String, reason: String },
+    #[error("a run id is 1 to 32 characters of a-z, 0-9 and -")]
+    BadRunId,
+    #[error("cannot {op} a run that is {status}")]
+    InvalidState { op: &'static str, status: String },
+    #[error("no step `{0}` in this loop")]
+    UnknownNode(String),
+    #[error("the run's own copy of the loop no longer matches the recorded hash")]
+    DefChanged,
+    #[error("a step asked for a wider approval mode than the user's setting")]
+    ModeWidened,
+    #[error("that gesture does not belong to the pending delivery")]
+    GestureMismatch,
+    #[error("that gesture was already used")]
+    GestureSpent,
+    #[error("that gesture is too old; ask the person again")]
+    GestureExpired,
+    #[error("there is no delivery waiting")]
+    NoDelivery,
+    #[error("stored run data is inconsistent: {0}")]
+    Inconsistent(String),
+}
+
+// ---------------------------------------------------------------------------------------------------------------- params
+
+#[derive(Debug, Clone)]
+pub struct StartParams {
+    pub run_id: String,
+    pub inputs: BTreeMap<String, String>,
+    /// The user's own approval setting. The loop and its steps can only narrow it.
+    pub user_mode: ApprovalMode,
+    /// A cap the caller adds to the loop's own budget; the smaller of each pair applies.
+    pub extra_budget: RunBudget,
+}
+
+/// What a tick did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tick {
+    /// A step ran and finished with this outcome.
+    Ran { node: String, outcome: Outcome },
+    /// A gate is open and nobody answered yet.
+    Waiting { node: String },
+    /// The IDE was needed and is not there; the step stays ready.
+    WaitingForIde { node: String },
+    /// A delivery waits for the person's click (see `ui_gate`).
+    AwaitingDeliver(DeliverRequest),
+    /// Paused, or nothing to do.
+    Idle,
+    /// The run ended (this tick or earlier).
+    Finished(RunStatus),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeliverOutcome {
+    /// The IDE did what the person confirmed; `reference` says what (a branch name, a path); it is only recorded.
+    Delivered {
+        reference: String,
+    },
+    Declined,
+}
+
+/// Something that waits for a person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum NeedsYou {
+    Gate { request: GateRequest },
+    Delivery { request: DeliverRequest },
+}
+
+// ---------------------------------------------------------------------------------------------------------------- engine
+
+pub struct Engine {
+    def: LoopDef,
+    state: RunState,
+    regions: Vec<Region>,
+}
+
+struct Vars<'a> {
+    state: &'a RunState,
+}
+
+impl Lookup for Vars<'_> {
+    fn get(&self, v: &VarRef) -> String {
+        match v {
+            VarRef::Input(i) => self.state.inputs.get(i).cloned().unwrap_or_default(),
+            VarRef::StepSummary(s) => self
+                .state
+                .nodes
+                .get(s)
+                .and_then(|n| n.latest())
+                .map(|m| m.summary.clone())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+fn cut(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+/// The last `max` characters (the end of a log is what says why it failed).
+fn tail(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        s.to_string()
+    } else {
+        s.chars().skip(n - max).collect()
+    }
+}
+
+fn def_hash(def: &LoopDef) -> String {
+    sha256_hex(
+        serde_json::to_string(def)
+            .expect("a loop serialises")
+            .as_bytes(),
+    )
+}
+
+impl Engine {
+    // ------------------------------------------------------------------------------------------------------ start / open
+
+    /// Validates the loop and the inputs, writes the run to storage and makes the start step ready.
+    pub fn start(
+        store: &mut dyn Store,
+        clock: &dyn Clock,
+        def: LoopDef,
+        p: StartParams,
+    ) -> Result<Engine, EngineError> {
+        require_valid(&def).map_err(EngineError::InvalidDef)?;
+        if !valid_id(&p.run_id) {
+            return Err(EngineError::BadRunId);
+        }
+        let inputs = resolve_inputs(&def, &p.inputs)?;
+        let start = def
+            .start()
+            .ok_or_else(|| EngineError::InvalidDef(vec![Issue::NoStart]))?
+            .id
+            .clone();
+        let now = clock.now_ms();
+        let budget = RunBudget {
+            max_tokens: min_opt(def.budget.max_tokens, p.extra_budget.max_tokens),
+            max_seconds: min_opt(def.budget.max_seconds, p.extra_budget.max_seconds),
+        };
+        let run_mode = effective_mode(p.user_mode, def.approval, None);
+        let mut nodes = BTreeMap::new();
+        for n in &def.nodes {
+            nodes.insert(n.id.clone(), NodeState::new());
+        }
+        nodes.get_mut(&start).expect("the start exists").status = NodeStatus::Ready;
+        let state = RunState {
+            schema: STATE_SCHEMA,
+            run_id: p.run_id,
+            loop_id: def.id.clone(),
+            def_hash: def_hash(&def),
+            inputs,
+            user_mode: p.user_mode,
+            run_mode,
+            status: RunStatus::Running,
+            budget,
+            tokens_used: 0,
+            elapsed_ms: 0,
+            baseline_tokens: 0,
+            baseline_elapsed_ms: 0,
+            started_ms: now,
+            updated_ms: now,
+            nodes,
+            edges: BTreeMap::new(),
+            returns: BTreeMap::new(),
+            pending_deliver: None,
+            spent_gestures: vec![],
+            next_seq: 0,
+            events: vec![],
+        };
+        store.create_run(&state, &def)?;
+        let regions = find_regions(&def);
+        let mut e = Engine {
+            def,
+            state,
+            regions,
+        };
+        e.event(clock, None, "started");
+        e.save(store, clock)?;
+        Ok(e)
+    }
+
+    /// Loads a run after a restart. A step that was running when the IDE stopped is made ready again.
+    pub fn open(
+        store: &mut dyn Store,
+        clock: &dyn Clock,
+        run_id: &str,
+    ) -> Result<Engine, EngineError> {
+        let state = store.load_state(run_id)?;
+        let def = store.load_def(run_id)?;
+        if def_hash(&def) != state.def_hash {
+            return Err(EngineError::DefChanged);
+        }
+        require_valid(&def).map_err(EngineError::InvalidDef)?;
+        for n in &def.nodes {
+            if !state.nodes.contains_key(&n.id) {
+                return Err(EngineError::Inconsistent(format!(
+                    "no state for step {}",
+                    n.id
+                )));
+            }
+        }
+        let regions = find_regions(&def);
+        let mut e = Engine {
+            def,
+            state,
+            regions,
+        };
+        let interrupted: Vec<String> = e
+            .state
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.status == NodeStatus::Running)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !interrupted.is_empty() {
+            for id in &interrupted {
+                e.state.nodes.get_mut(id).expect("listed").status = NodeStatus::Ready;
+                e.event(clock, Some(id), "recovered");
+            }
+            e.save(store, clock)?;
+        }
+        Ok(e)
+    }
+
+    pub fn state(&self) -> &RunState {
+        &self.state
+    }
+
+    pub fn def(&self) -> &LoopDef {
+        &self.def
+    }
+
+    // ------------------------------------------------------------------------------------------------------ control
+
+    pub fn pause(&mut self, store: &mut dyn Store, clock: &dyn Clock) -> Result<(), EngineError> {
+        match self.state.status {
+            RunStatus::Running => {
+                self.state.status = RunStatus::Paused;
+                self.event(clock, None, "paused");
+                self.save(store, clock)
+            }
+            _ => Err(self.bad("pause")),
+        }
+    }
+
+    pub fn resume(&mut self, store: &mut dyn Store, clock: &dyn Clock) -> Result<(), EngineError> {
+        match self.state.status {
+            RunStatus::Paused => {
+                self.state.status = RunStatus::Running;
+                self.event(clock, None, "resumed");
+                self.save(store, clock)
+            }
+            _ => Err(self.bad("resume")),
+        }
+    }
+
+    pub fn cancel(&mut self, store: &mut dyn Store, clock: &dyn Clock) -> Result<(), EngineError> {
+        if self.state.status.is_terminal() {
+            return Err(self.bad("cancel"));
+        }
+        self.state.status = RunStatus::Cancelled;
+        self.state.pending_deliver = None;
+        for n in self.state.nodes.values_mut() {
+            if matches!(
+                n.status,
+                NodeStatus::Running
+                    | NodeStatus::Ready
+                    | NodeStatus::WaitingGate
+                    | NodeStatus::WaitingDeliver
+            ) {
+                n.status = NodeStatus::Idle;
+            }
+        }
+        self.event(clock, None, "cancelled");
+        self.save(store, clock)
+    }
+
+    /// Runs `node` and everything after it again. Earlier results and every stored version are kept; new results get new
+    /// version numbers. The run budget applies from here, the totals are kept. A cancelled run cannot be re-run.
+    pub fn rerun_from(
+        &mut self,
+        store: &mut dyn Store,
+        clock: &dyn Clock,
+        node: &str,
+    ) -> Result<(), EngineError> {
+        if self.state.status == RunStatus::Cancelled {
+            return Err(self.bad("re-run"));
+        }
+        let g = Graph::new(&self.def);
+        let i = g
+            .index(node)
+            .ok_or_else(|| EngineError::UnknownNode(node.to_string()))?;
+        let mut set = g.reach(i);
+        set.insert(i);
+        let ids = reset_set(&self.def, &mut self.state, &g, &set, true);
+        self.reset_nodes(&ids);
+        self.state.nodes.get_mut(node).expect("known").status = NodeStatus::Ready;
+        self.state.baseline_tokens = self.state.tokens_used;
+        self.state.baseline_elapsed_ms = self.state.elapsed_ms;
+        self.state.status = RunStatus::Running;
+        self.event(clock, Some(node), "rerun");
+        self.save(store, clock)
+    }
+
+    /// Everything that waits for a person right now.
+    pub fn needs_you(&self) -> Vec<NeedsYou> {
+        let mut v = Vec::new();
+        if self.state.status != RunStatus::Running && self.state.status != RunStatus::Paused {
+            return v;
+        }
+        for n in &self.def.nodes {
+            if self.state.nodes[&n.id].status == NodeStatus::WaitingGate {
+                if let Some(r) = self.gate_request(&n.id) {
+                    v.push(NeedsYou::Gate { request: r });
+                }
+            }
+        }
+        if let Some(r) = &self.state.pending_deliver {
+            v.push(NeedsYou::Delivery { request: r.clone() });
+        }
+        v
+    }
+
+    // ------------------------------------------------------------------------------------------------------ delivery
+
+    /// Finishes a delivery the person confirmed. The token is single-use, bound to this run's pending request and its content
+    /// hash, and expires after [`GESTURE_TTL_MS`]. The engine does not deliver anything itself: the IDE does what the person
+    /// confirmed and then tells the engine the result here.
+    pub fn complete_deliver(
+        &mut self,
+        store: &mut dyn Store,
+        clock: &dyn Clock,
+        token: GestureToken,
+        outcome: DeliverOutcome,
+    ) -> Result<(), EngineError> {
+        let req = self
+            .state
+            .pending_deliver
+            .clone()
+            .ok_or(EngineError::NoDelivery)?;
+        if token.run_id() != req.run_id
+            || token.request_id() != req.request_id
+            || token.content_hash() != req.content_hash
+        {
+            return Err(EngineError::GestureMismatch);
+        }
+        if self.state.spent_gestures.iter().any(|n| n == token.nonce()) {
+            return Err(EngineError::GestureSpent);
+        }
+        let now = clock.now_ms();
+        if now.saturating_sub(token.minted_ms()) > GESTURE_TTL_MS
+            || token.minted_ms() > now.saturating_add(1000)
+        {
+            return Err(EngineError::GestureExpired);
+        }
+        // the deliverable must still be exactly what the person was shown
+        store.read_deliverable(&req.run_id, &req.from_step, req.version, &req.content_hash)?;
+        self.state.spent_gestures.push(token.nonce().to_string());
+        self.state.pending_deliver = None;
+        let node = req.node_id.clone();
+        match outcome {
+            DeliverOutcome::Delivered { reference } => {
+                let n = self.state.nodes.get_mut(&node).expect("known");
+                n.status = NodeStatus::Succeeded;
+                n.last_outcome = Some(Outcome::Success);
+                n.note = Some(cut(&reference, 200));
+                self.event(clock, Some(&node), "delivered");
+            }
+            DeliverOutcome::Declined => {
+                let n = self.state.nodes.get_mut(&node).expect("known");
+                n.status = NodeStatus::Failed;
+                n.last_outcome = Some(Outcome::Failure);
+                self.event(clock, Some(&node), "declined");
+                self.state.status = RunStatus::Failed {
+                    node: Some(node.clone()),
+                    reason: FailReason::DeliverDeclined,
+                };
+                self.event(clock, Some(&node), "failed:deliverDeclined");
+            }
+        }
+        self.finish_if_idle(clock);
+        self.save(store, clock)
+    }
+
+    // ------------------------------------------------------------------------------------------------------ tick
+
+    /// Does the next piece of work: runs one ready step, or asks a waiting gate. Saves the state before and after a step.
+    pub fn tick(&mut self, p: &mut Ports) -> Result<Tick, EngineError> {
+        match &self.state.status {
+            RunStatus::Paused => return Ok(Tick::Idle),
+            s if s.is_terminal() => return Ok(Tick::Finished(s.clone())),
+            _ => {}
+        }
+        if let Some(r) = &self.state.pending_deliver {
+            return Ok(Tick::AwaitingDeliver(r.clone()));
+        }
+        if let Some(fail) = self.budget_exceeded() {
+            self.state.status = RunStatus::Failed {
+                node: None,
+                reason: fail,
+            };
+            self.event(p.clock, None, &format!("failed:{}", reason_code(fail)));
+            self.save(p.store, p.clock)?;
+            return Ok(Tick::Finished(self.state.status.clone()));
+        }
+        // 1. a ready step, in the loop's own order
+        let ready = self
+            .def
+            .nodes
+            .iter()
+            .find(|n| self.state.nodes[&n.id].status == NodeStatus::Ready)
+            .map(|n| n.id.clone());
+        if let Some(id) = ready {
+            return self.run_node(&id, p);
+        }
+        // 2. open gates
+        let waiting: Vec<String> = self
+            .def
+            .nodes
+            .iter()
+            .filter(|n| self.state.nodes[&n.id].status == NodeStatus::WaitingGate)
+            .map(|n| n.id.clone())
+            .collect();
+        let mut first_waiting = None;
+        for id in waiting {
+            let req = self.gate_request(&id).expect("a gate has a request");
+            match p.gates.poll(&req) {
+                GateAnswer::Pending => {
+                    first_waiting.get_or_insert(id);
+                }
+                GateAnswer::Unavailable => return Ok(Tick::WaitingForIde { node: id }),
+                GateAnswer::Approved { note } => {
+                    self.state.nodes.get_mut(&id).expect("known").note =
+                        note.map(|n| cut(&n, MAX_FEEDBACK_CHARS));
+                    self.finish_node(&id, Outcome::Approved, None, p.clock);
+                    self.save(p.store, p.clock)?;
+                    return Ok(Tick::Ran {
+                        node: id,
+                        outcome: Outcome::Approved,
+                    });
+                }
+                GateAnswer::Rejected { note } => {
+                    let note = note.map(|n| cut(&n, MAX_FEEDBACK_CHARS));
+                    self.state.nodes.get_mut(&id).expect("known").note = note.clone();
+                    self.finish_node(
+                        &id,
+                        Outcome::Rejected,
+                        Some(note.unwrap_or_else(|| {
+                            "The reviewer rejected the result without a note.".into()
+                        })),
+                        p.clock,
+                    );
+                    self.save(p.store, p.clock)?;
+                    return Ok(Tick::Ran {
+                        node: id,
+                        outcome: Outcome::Rejected,
+                    });
+                }
+            }
+        }
+        if let Some(node) = first_waiting {
+            return Ok(Tick::Waiting { node });
+        }
+        // 3. nothing is ready or waiting: the run is over
+        if self.finish_if_idle(p.clock) {
+            self.save(p.store, p.clock)?;
+            return Ok(Tick::Finished(self.state.status.clone()));
+        }
+        Ok(Tick::Idle)
+    }
+
+    /// Ticks until the run waits for something outside (a gate, a delivery, the IDE), is paused or ends.
+    pub fn drive(&mut self, p: &mut Ports) -> Result<Tick, EngineError> {
+        for _ in 0..10_000 {
+            match self.tick(p)? {
+                Tick::Ran { .. } => continue,
+                other => return Ok(other),
+            }
+        }
+        Err(EngineError::Inconsistent(
+            "a run did not settle within 10000 steps".into(),
+        ))
+    }
+
+    fn run_node(&mut self, id: &str, p: &mut Ports) -> Result<Tick, EngineError> {
+        let node = self.def.node(id).expect("listed").clone();
+        match &node.spec {
+            NodeSpec::Agent(a) => self.run_agent(id, a, p),
+            NodeSpec::Script(s) => self.run_script(id, s, p),
+            NodeSpec::Join(_) => {
+                let incomplete = self
+                    .state
+                    .nodes
+                    .get_mut(id)
+                    .expect("known")
+                    .error
+                    .take()
+                    .is_some();
+                self.state.nodes.get_mut(id).expect("known").attempts += 1;
+                let outcome = if incomplete {
+                    Outcome::Failure
+                } else {
+                    Outcome::Success
+                };
+                if incomplete {
+                    self.state.nodes.get_mut(id).expect("known").error =
+                        Some("a branch did not succeed".into());
+                }
+                self.finish_node(
+                    id,
+                    outcome,
+                    incomplete.then(|| "A parallel branch did not succeed.".to_string()),
+                    p.clock,
+                );
+                self.save(p.store, p.clock)?;
+                Ok(Tick::Ran {
+                    node: id.to_string(),
+                    outcome,
+                })
+            }
+            NodeSpec::HumanGate(_) => {
+                let n = self.state.nodes.get_mut(id).expect("known");
+                n.status = NodeStatus::WaitingGate;
+                n.attempts += 1;
+                self.event(p.clock, Some(id), "gate-opened");
+                self.save(p.store, p.clock)?;
+                // ask at once, so the question is in front of the person after one tick
+                self.tick(p)
+            }
+            NodeSpec::Deliver(d) => self.raise_delivery(id, d, p),
+        }
+    }
+
+    fn run_agent(&mut self, id: &str, a: &AgentSpec, p: &mut Ports) -> Result<Tick, EngineError> {
+        let mode = effective_mode(self.state.user_mode, self.def.approval, a.approval);
+        if !mode.narrows(self.state.user_mode) {
+            return Err(EngineError::ModeWidened);
+        }
+        let tokens = template::parse(&a.prompt).expect("validated");
+        let feedback = self.state.nodes[id].feedback.clone();
+        let label;
+        let extra: Vec<(&str, &str)> = match &feedback {
+            Some(f) => {
+                label = format!("returned-feedback from {}", f.from);
+                vec![(label.as_str(), f.text.as_str())]
+            }
+            None => vec![],
+        };
+        let prompt = template::render_prompt(
+            &tokens,
+            &Vars { state: &self.state },
+            MAX_VARIABLE_CHARS,
+            &extra,
+        );
+        let attempt = self.state.nodes[id].attempts + 1;
+        let req = AgentRequest {
+            run_id: self.state.run_id.clone(),
+            node_id: id.to_string(),
+            attempt,
+            prompt,
+            role: a.role.clone(),
+            provider: a.provider.clone(),
+            model: a.model.clone(),
+            place: a.place.clone(),
+            mode,
+            timeout_secs: a.timeout_secs,
+            token_budget: a.token_budget,
+            writes: a.writes.clone(),
+        };
+        self.mark_running(id, p)?;
+        let result = p.agents.run(&req);
+        let out = match result {
+            Err(RunnerError::IdeUnavailable) => {
+                self.unstart(id);
+                self.save(p.store, p.clock)?;
+                return Ok(Tick::WaitingForIde {
+                    node: id.to_string(),
+                });
+            }
+            Err(RunnerError::Failed(m)) => AgentOutcome {
+                success: false,
+                summary: cut(&m, MAX_SUMMARY_CHARS),
+                output: None,
+                tokens: 0,
+                duration_ms: 0,
+                error: Some(m),
+            },
+            Ok(o) => o,
+        };
+        let over_budget = out.tokens > a.token_budget as u64;
+        let mut error = out.error.clone();
+        let success = out.success && !over_budget;
+        if over_budget && out.success {
+            error = Some("the step used more tokens than its budget".into());
+        }
+        let content = json_bytes(
+            &out.summary,
+            out.output.as_deref(),
+            &[("tokens", out.tokens.to_string())],
+        );
+        self.put_version(id, &content, &out.summary, p)?;
+        self.account(id, out.tokens, out.duration_ms);
+        let fb = (!success).then(|| error.clone().unwrap_or_else(|| out.summary.clone()));
+        let n = self.state.nodes.get_mut(id).expect("known");
+        n.error = error;
+        let outcome = if success {
+            Outcome::Success
+        } else {
+            Outcome::Failure
+        };
+        self.finish_node(id, outcome, fb, p.clock);
+        self.save(p.store, p.clock)?;
+        Ok(Tick::Ran {
+            node: id.to_string(),
+            outcome,
+        })
+    }
+
+    fn run_script(&mut self, id: &str, s: &ScriptSpec, p: &mut Ports) -> Result<Tick, EngineError> {
+        let attempt = self.state.nodes[id].attempts + 1;
+        let vars = Vars { state: &self.state };
+        let mut env: Vec<(String, String)> = Vec::new();
+        for b in &s.env {
+            let toks = template::parse(&b.value).expect("validated");
+            env.push((
+                b.name.clone(),
+                template::render_plain(&toks, &vars, MAX_VARIABLE_CHARS),
+            ));
+        }
+        env.push(("LOOP_RUN_ID".into(), self.state.run_id.clone()));
+        env.push(("LOOP_NODE_ID".into(), id.to_string()));
+        env.push(("LOOP_ATTEMPT".into(), attempt.to_string()));
+        if let Some(f) = &self.state.nodes[id].feedback {
+            env.push((
+                "LOOP_RETURN_FEEDBACK".into(),
+                template::clean(&f.text, MAX_FEEDBACK_CHARS),
+            ));
+            env.push(("LOOP_RETURN_FROM".into(), f.from.clone()));
+        }
+        let req = ScriptRequest {
+            run_id: self.state.run_id.clone(),
+            node_id: id.to_string(),
+            attempt,
+            argv: s.argv.clone(),
+            stdin: s.stdin.clone(),
+            env,
+            timeout_secs: s.timeout_secs,
+        };
+        self.mark_running(id, p)?;
+        let out = match p.scripts.run(&req) {
+            Err(RunnerError::IdeUnavailable) => {
+                self.unstart(id);
+                self.save(p.store, p.clock)?;
+                return Ok(Tick::WaitingForIde {
+                    node: id.to_string(),
+                });
+            }
+            Err(RunnerError::Failed(m)) => ScriptOutcome {
+                exit_code: None,
+                timed_out: false,
+                stdout: String::new(),
+                stderr: m,
+                duration_ms: 0,
+            },
+            Ok(o) => o,
+        };
+        let success = out.exit_code == Some(0) && !out.timed_out;
+        let summary = if out.stdout.trim().is_empty() {
+            format!(
+                "exit code {}",
+                out.exit_code
+                    .map(|c| c.to_string())
+                    .unwrap_or_else(|| "none".into())
+            )
+        } else {
+            tail(out.stdout.trim_end(), MAX_SUMMARY_CHARS)
+        };
+        let full = format!("stdout:\n{}\n\nstderr:\n{}", out.stdout, out.stderr);
+        let content = json_bytes(
+            &summary,
+            Some(&full),
+            &[
+                (
+                    "exitCode",
+                    out.exit_code.map(|c| c.to_string()).unwrap_or_default(),
+                ),
+                ("timedOut", out.timed_out.to_string()),
+            ],
+        );
+        self.put_version(id, &content, &summary, p)?;
+        self.account(id, 0, out.duration_ms);
+        let fb = (!success).then(|| {
+            let why = if out.timed_out {
+                "The script timed out.".to_string()
+            } else {
+                format!(
+                    "The script exited with code {}.",
+                    out.exit_code
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "none".into())
+                )
+            };
+            tail(
+                &format!(
+                    "{why}\n{}\n{}",
+                    out.stderr.trim_end(),
+                    out.stdout.trim_end()
+                ),
+                MAX_FEEDBACK_CHARS,
+            )
+        });
+        self.state.nodes.get_mut(id).expect("known").error = fb.clone();
+        let outcome = if success {
+            Outcome::Success
+        } else {
+            Outcome::Failure
+        };
+        self.finish_node(id, outcome, fb, p.clock);
+        self.save(p.store, p.clock)?;
+        Ok(Tick::Ran {
+            node: id.to_string(),
+            outcome,
+        })
+    }
+
+    fn raise_delivery(
+        &mut self,
+        id: &str,
+        d: &DeliverSpec,
+        p: &mut Ports,
+    ) -> Result<Tick, EngineError> {
+        let latest = self
+            .state
+            .nodes
+            .get(&d.from)
+            .and_then(|n| n.latest())
+            .cloned();
+        let attempt = {
+            let n = self.state.nodes.get_mut(id).expect("known");
+            n.attempts += 1;
+            n.attempts
+        };
+        let Some(meta) = latest else {
+            self.state.nodes.get_mut(id).expect("known").status = NodeStatus::Failed;
+            self.state.status = RunStatus::Failed {
+                node: Some(id.to_string()),
+                reason: FailReason::NothingToDeliver,
+            };
+            self.event(p.clock, Some(id), "failed:nothingToDeliver");
+            self.save(p.store, p.clock)?;
+            return Ok(Tick::Finished(self.state.status.clone()));
+        };
+        let req = DeliverRequest {
+            request_id: format!("{}-{}-{}", self.state.run_id, id, attempt),
+            run_id: self.state.run_id.clone(),
+            node_id: id.to_string(),
+            title: d.title.clone(),
+            from_step: d.from.clone(),
+            version: meta.version,
+            content_hash: meta.hash.clone(),
+            summary: meta.summary.clone(),
+            created_ms: p.clock.now_ms(),
+        };
+        self.state.nodes.get_mut(id).expect("known").status = NodeStatus::WaitingDeliver;
+        self.state.pending_deliver = Some(req.clone());
+        self.event(p.clock, Some(id), "delivery-requested");
+        self.save(p.store, p.clock)?;
+        Ok(Tick::AwaitingDeliver(req))
+    }
+
+    // ------------------------------------------------------------------------------------------------------ helpers
+
+    fn bad(&self, op: &'static str) -> EngineError {
+        EngineError::InvalidState {
+            op,
+            status: format!("{:?}", self.state.status),
+        }
+    }
+
+    fn event(&mut self, clock: &dyn Clock, node: Option<&str>, what: &str) {
+        let seq = self.state.next_seq;
+        self.state.next_seq += 1;
+        self.state.events.push(RunEvent {
+            seq,
+            at_ms: clock.now_ms(),
+            node: node.map(str::to_string),
+            what: what.to_string(),
+        });
+        if self.state.events.len() > MAX_EVENTS {
+            let drop = self.state.events.len() - MAX_EVENTS;
+            self.state.events.drain(..drop);
+        }
+    }
+
+    fn save(&mut self, store: &mut dyn Store, clock: &dyn Clock) -> Result<(), EngineError> {
+        self.state.updated_ms = clock.now_ms();
+        store.save_state(&self.state)?;
+        Ok(())
+    }
+
+    /// Marks a step running and saves, so a crash during the step is seen as an interrupted step on the next open.
+    fn mark_running(&mut self, id: &str, p: &mut Ports) -> Result<(), EngineError> {
+        let n = self.state.nodes.get_mut(id).expect("known");
+        n.status = NodeStatus::Running;
+        n.attempts += 1;
+        self.event(p.clock, Some(id), "step-started");
+        self.save(p.store, p.clock)
+    }
+
+    /// The IDE was not there: the step goes back to ready and the attempt is not counted.
+    fn unstart(&mut self, id: &str) {
+        let n = self.state.nodes.get_mut(id).expect("known");
+        n.status = NodeStatus::Ready;
+        n.attempts = n.attempts.saturating_sub(1);
+        self.state.events.pop();
+        self.state.next_seq = self.state.next_seq.saturating_sub(1);
+    }
+
+    fn account(&mut self, id: &str, tokens: u64, ms: u64) {
+        self.state.tokens_used = self.state.tokens_used.saturating_add(tokens);
+        self.state.elapsed_ms = self.state.elapsed_ms.saturating_add(ms);
+        let n = self.state.nodes.get_mut(id).expect("known");
+        n.tokens = n.tokens.saturating_add(tokens);
+        n.duration_ms = n.duration_ms.saturating_add(ms);
+    }
+
+    fn put_version(
+        &mut self,
+        id: &str,
+        content: &[u8],
+        summary: &str,
+        p: &mut Ports,
+    ) -> Result<(), EngineError> {
+        let mut version = self.state.nodes[id]
+            .versions
+            .last()
+            .map(|m| m.version)
+            .unwrap_or(0)
+            + 1;
+        // a crash between writing a file and saving the state leaves an orphan version; take the next free number
+        for _ in 0..1000 {
+            match p
+                .store
+                .put_deliverable(&self.state.run_id, id, version, content)
+            {
+                Ok(()) => break,
+                Err(StoreError::Exists(_)) => version += 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let meta = DeliverableMeta {
+            version,
+            hash: sha256_hex(content),
+            bytes: content.len().min(u32::MAX as usize) as u32,
+            summary: cut(summary, MAX_SUMMARY_CHARS),
+            created_ms: p.clock.now_ms(),
+        };
+        self.state
+            .nodes
+            .get_mut(id)
+            .expect("known")
+            .versions
+            .push(meta);
+        Ok(())
+    }
+
+    fn budget_exceeded(&self) -> Option<FailReason> {
+        let s = &self.state;
+        if let Some(max) = s.budget.max_tokens {
+            if s.tokens_used - s.baseline_tokens >= max as u64 {
+                return Some(FailReason::BudgetTokens);
+            }
+        }
+        if let Some(max) = s.budget.max_seconds {
+            if s.elapsed_ms - s.baseline_elapsed_ms >= max as u64 * 1000 {
+                return Some(FailReason::BudgetTime);
+            }
+        }
+        None
+    }
+
+    fn gate_request(&self, id: &str) -> Option<GateRequest> {
+        let NodeSpec::HumanGate(g) = &self.def.node(id)?.spec else {
+            return None;
+        };
+        let graph = Graph::new(&self.def);
+        let gi = graph.index(id)?;
+        let mut steps = Vec::new();
+        for (i, n) in self.def.nodes.iter().enumerate() {
+            if graph.reach(i).contains(&gi) {
+                if let Some(m) = self.state.nodes[&n.id].latest() {
+                    steps.push(StepSummary {
+                        node_id: n.id.clone(),
+                        version: m.version,
+                        hash: m.hash.clone(),
+                        summary: m.summary.clone(),
+                    });
+                }
+            }
+        }
+        Some(GateRequest {
+            request_id: format!(
+                "{}-{}-{}",
+                self.state.run_id, id, self.state.nodes[id].attempts
+            ),
+            run_id: self.state.run_id.clone(),
+            node_id: id.to_string(),
+            message: g.message.clone(),
+            steps,
+        })
+    }
+
+    /// Ends the run as done when nothing can move and nothing failed. Returns whether the status changed.
+    fn finish_if_idle(&mut self, clock: &dyn Clock) -> bool {
+        if self.state.status != RunStatus::Running {
+            return false;
+        }
+        let busy = self.state.nodes.values().any(|n| {
+            matches!(
+                n.status,
+                NodeStatus::Ready
+                    | NodeStatus::Running
+                    | NodeStatus::WaitingGate
+                    | NodeStatus::WaitingDeliver
+            )
+        });
+        if busy || self.state.pending_deliver.is_some() {
+            return false;
+        }
+        self.state.status = RunStatus::Done;
+        self.event(clock, None, "done");
+        true
+    }
+
+    /// Records the outcome of a step and decides what follows: a return edge (bounded), the matching forward edges, or the
+    /// end of the run when nothing handles a failure.
+    fn finish_node(
+        &mut self,
+        id: &str,
+        outcome: Outcome,
+        feedback: Option<String>,
+        clock: &dyn Clock,
+    ) {
+        {
+            let n = self.state.nodes.get_mut(id).expect("known");
+            n.status = if outcome.is_negative() {
+                NodeStatus::Failed
+            } else {
+                NodeStatus::Succeeded
+            };
+            n.last_outcome = Some(outcome);
+            if !outcome.is_negative() {
+                n.feedback = None;
+            }
+        }
+        let what = format!("step-finished:{}", outcome_code(outcome));
+        self.event(clock, Some(id), &what);
+
+        if outcome.is_negative() {
+            let ret = self
+                .def
+                .edges
+                .iter()
+                .find(|e| {
+                    e.kind == EdgeKind::Return
+                        && e.from == id
+                        && self.state.returns.get(&e.id).copied().unwrap_or(0)
+                            < e.max_attempts.unwrap_or(0)
+                })
+                .cloned();
+            if let Some(e) = ret {
+                self.take_return(&e, feedback.unwrap_or_default(), clock);
+                return;
+            }
+        }
+        let wanted = match outcome {
+            Outcome::Success => EdgeKind::Success,
+            Outcome::Failure => EdgeKind::Failure,
+            Outcome::Approved => EdgeKind::Approved,
+            Outcome::Rejected => EdgeKind::Rejected,
+        };
+        let mut followed = 0;
+        let out_edges: Vec<(String, EdgeKind)> = self
+            .def
+            .forward_edges()
+            .filter(|e| e.from == id)
+            .map(|e| (e.id.clone(), e.kind))
+            .collect();
+        for (eid, kind) in out_edges {
+            if kind == wanted || kind == EdgeKind::Always {
+                self.state.edges.insert(eid, EdgeState::Arrived);
+                followed += 1;
+            } else {
+                self.state.edges.insert(eid, EdgeState::Dead);
+            }
+        }
+        if outcome.is_negative() && followed == 0 {
+            let reason = if outcome == Outcome::Rejected {
+                FailReason::Rejected
+            } else {
+                FailReason::Unhandled
+            };
+            self.state.status = RunStatus::Failed {
+                node: Some(id.to_string()),
+                reason,
+            };
+            self.event(clock, Some(id), &format!("failed:{}", reason_code(reason)));
+            return;
+        }
+        self.settle();
+    }
+
+    /// Follows a return edge: the target and everything after it start over, and the target gets the failing output.
+    fn take_return(&mut self, e: &Edge, feedback: String, clock: &dyn Clock) {
+        *self.state.returns.entry(e.id.clone()).or_insert(0) += 1;
+        let g = Graph::new(&self.def);
+        let t = g.index(&e.to).expect("validated");
+        let mut set = g.reach(t);
+        set.insert(t);
+        let ids = reset_set(&self.def, &mut self.state, &g, &set, false);
+        self.reset_nodes(&ids);
+        let tn = self.state.nodes.get_mut(&e.to).expect("known");
+        tn.status = NodeStatus::Ready;
+        tn.feedback = Some(Feedback {
+            from: e.from.clone(),
+            text: cut(&feedback, MAX_FEEDBACK_CHARS),
+        });
+        self.event(clock, Some(&e.to), &format!("return:{}", e.id));
+    }
+
+    /// The nodes of `set`, plus the edge states to forget: edges leaving them, and edges entering them from outside unless
+    /// the target is a join (a join keeps what the branches outside the reset already delivered).
+    fn reset_nodes(&mut self, ids: &[String]) {
+        for id in ids {
+            let n = self.state.nodes.get_mut(id).expect("known");
+            n.status = NodeStatus::Idle;
+            n.last_outcome = None;
+            n.error = None;
+            n.feedback = None;
+            n.note = None;
+        }
+        if let Some(r) = &self.state.pending_deliver {
+            if ids.contains(&r.node_id) {
+                self.state.pending_deliver = None;
+            }
+        }
+    }
+
+    /// A join of mode `all` is ready when every branch of the fan-out it closes delivered at least one way in. (Counting
+    /// edges would be wrong: a branch may have two exclusive ways to the join, a success path and a recovery path.)
+    fn join_all_ready(&self, g: &Graph, join: usize) -> bool {
+        let arrived_from = |src: usize| {
+            g.pred[join].iter().any(|&(ei, s)| {
+                s == src
+                    && self.state.edges.get(&self.def.edges[ei].id) == Some(&EdgeState::Arrived)
+            })
+        };
+        let mut closes_any = false;
+        for r in self
+            .regions
+            .iter()
+            .filter(|r| g.index(g.id(r.join)) == Some(join) && r.join == join)
+        {
+            closes_any = true;
+            for b in &r.branches {
+                let ok = if b.is_empty() {
+                    arrived_from(r.node)
+                } else {
+                    b.iter().any(|&m| arrived_from(m))
+                };
+                if !ok {
+                    return false;
+                }
+            }
+        }
+        if !closes_any {
+            return g.pred[join].iter().all(|&(ei, _)| {
+                self.state.edges.get(&self.def.edges[ei].id) == Some(&EdgeState::Arrived)
+            });
+        }
+        true
+    }
+
+    /// Makes idle steps ready when their way in is settled, and skips the ones nothing will ever reach.
+    fn settle(&mut self) {
+        loop {
+            let mut changed = false;
+            let g = Graph::new(&self.def);
+            for i in 0..g.len() {
+                let id = g.id(i).to_string();
+                if self.state.nodes[&id].status != NodeStatus::Idle || g.pred[i].is_empty() {
+                    continue;
+                }
+                let total = g.pred[i].len();
+                let arrived = g.pred[i]
+                    .iter()
+                    .filter(|(ei, _)| {
+                        self.state.edges.get(&self.def.edges[*ei].id) == Some(&EdgeState::Arrived)
+                    })
+                    .count();
+                let dead = g.pred[i]
+                    .iter()
+                    .filter(|(ei, _)| {
+                        self.state.edges.get(&self.def.edges[*ei].id) == Some(&EdgeState::Dead)
+                    })
+                    .count();
+                let join_mode = match &self.def.nodes[i].spec {
+                    NodeSpec::Join(j) => Some(j.mode),
+                    _ => None,
+                };
+                let (ready, skip, incomplete) = match join_mode {
+                    Some(JoinMode::All) => {
+                        let ready = self.join_all_ready(&g, i);
+                        (
+                            ready,
+                            dead == total,
+                            !ready && arrived > 0 && arrived + dead == total,
+                        )
+                    }
+                    Some(JoinMode::Any) | None => (arrived > 0, dead == total, false),
+                };
+                if ready || incomplete {
+                    let n = self.state.nodes.get_mut(&id).expect("known");
+                    n.status = NodeStatus::Ready;
+                    if incomplete && !ready {
+                        n.error = Some("a branch did not succeed".into());
+                    }
+                    changed = true;
+                } else if skip {
+                    self.state.nodes.get_mut(&id).expect("known").status = NodeStatus::Skipped;
+                    for &(ei, _) in &g.succ[i] {
+                        self.state
+                            .edges
+                            .insert(self.def.edges[ei].id.clone(), EdgeState::Dead);
+                    }
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+}
+
+fn reset_set(
+    def: &LoopDef,
+    state: &mut RunState,
+    g: &Graph,
+    set: &BTreeSet<usize>,
+    forget_returns: bool,
+) -> Vec<String> {
+    let ids: Vec<String> = set.iter().map(|&i| g.id(i).to_string()).collect();
+    for &i in set {
+        for &(ei, _) in &g.succ[i] {
+            state.edges.remove(&def.edges[ei].id);
+        }
+        if !matches!(def.nodes[i].spec, NodeSpec::Join(_)) {
+            for &(ei, _) in &g.pred[i] {
+                state.edges.remove(&def.edges[ei].id);
+            }
+        }
+    }
+    if forget_returns {
+        for e in def
+            .edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Return && ids.contains(&e.from))
+        {
+            state.returns.remove(&e.id);
+        }
+    }
+    ids
+}
+
+fn min_opt(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, None) => x,
+        (None, y) => y,
+    }
+}
+
+fn outcome_code(o: Outcome) -> &'static str {
+    match o {
+        Outcome::Success => "success",
+        Outcome::Failure => "failure",
+        Outcome::Approved => "approved",
+        Outcome::Rejected => "rejected",
+    }
+}
+
+fn reason_code(r: FailReason) -> &'static str {
+    match r {
+        FailReason::Unhandled => "unhandled",
+        FailReason::Rejected => "rejected",
+        FailReason::BudgetTokens => "budgetTokens",
+        FailReason::BudgetTime => "budgetTime",
+        FailReason::DeliverDeclined => "deliverDeclined",
+        FailReason::NothingToDeliver => "nothingToDeliver",
+    }
+}
+
+fn json_bytes(summary: &str, output: Option<&str>, extra: &[(&str, String)]) -> Vec<u8> {
+    let mut m = serde_json::Map::new();
+    m.insert("summary".into(), summary.into());
+    if let Some(o) = output {
+        // an agent or a script can print without end; keep what a person could read and what fits a file
+        let kept: String = o.chars().take(MAX_STORED_OUTPUT_CHARS).collect();
+        m.insert("output".into(), kept.into());
+    }
+    for (k, v) in extra {
+        m.insert((*k).into(), v.clone().into());
+    }
+    serde_json::to_vec_pretty(&serde_json::Value::Object(m)).expect("json")
+}
+
+fn resolve_inputs(
+    def: &LoopDef,
+    given: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, EngineError> {
+    for k in given.keys() {
+        if !def.inputs.iter().any(|i| &i.id == k) {
+            return Err(EngineError::BadInput {
+                id: k.clone(),
+                reason: "the loop has no such input".into(),
+            });
+        }
+    }
+    let mut out = BTreeMap::new();
+    for i in &def.inputs {
+        let v = given.get(&i.id).cloned().or_else(|| i.default.clone());
+        match v {
+            None if i.required => {
+                return Err(EngineError::BadInput {
+                    id: i.id.clone(),
+                    reason: "required".into(),
+                })
+            }
+            None => {
+                out.insert(i.id.clone(), String::new());
+            }
+            Some(v) => {
+                if v.contains('\0') {
+                    return Err(EngineError::BadInput {
+                        id: i.id.clone(),
+                        reason: "holds a NUL".into(),
+                    });
+                }
+                if v.chars().count() > i.max_chars as usize {
+                    return Err(EngineError::BadInput {
+                        id: i.id.clone(),
+                        reason: format!("longer than {} characters", i.max_chars),
+                    });
+                }
+                if i.required && v.trim().is_empty() {
+                    return Err(EngineError::BadInput {
+                        id: i.id.clone(),
+                        reason: "required".into(),
+                    });
+                }
+                out.insert(i.id.clone(), v);
+            }
+        }
+    }
+    Ok(out)
+}

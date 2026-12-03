@@ -83,6 +83,7 @@ All crates live in `crates/<name>`; the Cargo package names carry an `intely-` p
 | `servers` | Runs on your own servers: validation of a server entry, quoting, the system `ssh` binary (no ssh library), the probe and setup of a server (Node.js, the IDE's agent files, the Agent SDK, Claude Code), repositories there, and the git guard upload. No async runtime. |
 | `team` | Team collaboration (Beta): identity and keys, signed roster, invite and rekey, signed and encrypted envelopes, run sharing with redaction, notes and workspace snapshots (`collab.rs`), shared memory sync (`memsync.rs`) and the hash-chained team audit. It builds on the Remote Noise and relay client code and talks to the `Team` Durable Object; the relay only sees ciphertext. See docs/team.md. |
 | `roles` | Roles and run history: what a role may do, and the data behind the runs views. |
+| `loops` | Loops (backend only): the loop file model and its validation, derived stages, the deterministic engine behind the agent, script, gate, clock and store traits, per-user storage under `<state>/loops/`, the import review and the delivery gesture token. No process, network or git path. See [loops.md](loops.md). |
 | `runindex` | A read-only consumer of the run logs: session search, the night queue and the morning brief. |
 
 The sidecar itself is not a crate; it is the Node package in `sidecar/`.

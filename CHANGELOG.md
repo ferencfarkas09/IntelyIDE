@@ -4,6 +4,10 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- Loops, backend foundation (the `intely-loops` crate, no screen yet): a loop is a checked graph of agent, script, human-gate, join and deliver steps with bounded return edges, parallel branches and a budget. It comes with exact validation (typed issues that name the steps), derived stages for the run view, an engine that saves its state after every step and resumes after a restart, versioned and hash-checked results, per-user storage under `<state>/loops/` and an import review. Variables are only `{{inputs.x}}` and `{{steps.x.summary}}`; they reach an agent inside marked untrusted-data blocks and a script only as environment variables. A step can only narrow the approval mode of its loop, and a loop only that of the user. The crate starts no process, has no network and no git path, and a delivery needs a single-use token that only the UI's own code can make. See [docs/loops.md](docs/loops.md).
+
 ## [1.15.0] - 2026-11-13
 
 ### Added
