@@ -196,10 +196,12 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
     getItemKey: (i) => rows()[i]?.key ?? i,
     overscan: 8,
   });
-  // A row that grows or shrinks above the view moves the view with it, so the text on screen stays put (the virtualiser's own
-  // rule). Not the row whose group or call was just toggled: that one is anchored by `keepInPlace` instead.
+  // The virtualiser's own rule decides when a row that changes size moves the view (a re-measured row only when it is wholly above
+  // the fold, so a long reply that streams while you read further up does not drag the view). Only while a toggled group or call
+  // is held in place (`keepInPlace`, two frames) is a predicate set: that row never moves the view, the others only when they are
+  // wholly above the fold.
   let anchorIndex: number | undefined;
-  virt.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => item.index !== anchorIndex && item.start < (instance.scrollOffset ?? 0);
+  const anchorRule = (item: { index: number; end: number }, _delta: number, instance: { scrollOffset: number | null }) => item.index !== anchorIndex && item.end <= (instance.scrollOffset ?? 0);
 
   // WebKit holds back resize notifications while the window is hidden or covered (a locked screen, another Space): rows that changed
   // height meanwhile keep their old measure and the next row is drawn over them. Measure the rows on screen again when it comes back.
@@ -253,6 +255,7 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
     anchorIndex = row ? Number(row.dataset.index) : undefined;
     const y0 = anchor.getBoundingClientRect().top;
     anchoring = true;
+    virt.shouldAdjustScrollPositionOnItemSizeChange = anchorRule;
     cancelAnimationFrame(pinFrame);
     cancelAnimationFrame(anchorFrame);
     anchorFrame = requestAnimationFrame(() => {
@@ -263,6 +266,7 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
         }
         anchoring = false;
         anchorIndex = undefined;
+        virt.shouldAdjustScrollPositionOnItemSizeChange = undefined;
         lastTop = el.scrollTop;
         if (!held()) setStick(gap(el) <= STICK_PX);
       });

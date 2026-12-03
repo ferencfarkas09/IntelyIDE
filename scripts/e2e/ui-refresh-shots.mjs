@@ -415,6 +415,31 @@ async function busyDone(page) {
   await page.waitForTimeout(600);
 }
 
+/** Scrolls up into the streaming answer (its top above the view, its end below) and watches the view while deltas arrive. */
+async function streamReadCheck(page) {
+  const scroller = page.locator('[data-testid="transcript"] .ui-scroll__viewport').first();
+  const box = await scroller.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -260);
+  await page.waitForTimeout(300);
+  const spans = await scroller.evaluate((el) => {
+    const rows = [...el.querySelectorAll(".transcript__row")];
+    const last = rows.sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index)).pop();
+    const r = last?.getBoundingClientRect();
+    const v = el.getBoundingClientRect();
+    return !!r && r.top < v.top && r.bottom > v.bottom;
+  });
+  if (!spans) return ["stream-read: the streaming answer does not span the view (the scenario is too short for this window)"];
+  const before = await scroller.evaluate((el) => el.scrollTop);
+  await page.waitForTimeout(1600);
+  const after = await scroller.evaluate((el) => el.scrollTop);
+  const still = await page.locator(".msg--agent[data-streaming]").count();
+  const out = [];
+  if (!still) out.push("stream-read: the answer finished before the view was watched");
+  if (Math.abs(after - before) > 1) out.push(`stream-read: the view slid ${Math.round(after - before)} px while the answer streamed above the fold`);
+  return out;
+}
+
 /** Every activity row: a button with aria-expanded, one line when folded, nothing wider than the transcript. */
 async function transcriptChecks(page) {
   return page.evaluate(() => {
@@ -631,6 +656,17 @@ const VIEWS = {
       await page.evaluate(() => document.querySelector('[data-testid="transcript"] .ui-scroll__viewport')?.scrollBy(0, -90));
       await page.waitForTimeout(500);
     },
+  },
+  // A long answer streams while the person has scrolled up into it (its row spans the fold): the view must not slide with the
+  // stream (the virtualiser compensates only rows wholly above the fold).
+  "stream-read": {
+    url: "/?scenario=agent-long-reply&mode=agent",
+    sizes: [[1440, 900], [960, 600]],
+    steps: async (page) => {
+      await openRun(page);
+      await page.getByText("Paragraph 12:", { exact: false }).first().waitFor({ timeout: 30000 });
+    },
+    check: streamReadCheck,
   },
   // Settings > Appearance > Tool activity: Detailed. Every call is its own card again (the view of 1.15).
   "busy-detailed": {

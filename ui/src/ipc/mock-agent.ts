@@ -27,7 +27,7 @@ import { ACP_SCENARIOS, ACP_SCRIPTS, type AcpScenario } from "./mock-acp";
 import { AFTER_PLAN, isUnattended, MODE_ORDER } from "../store/permissionModes";
 
 /** Scenario names understood by the agent part of the mock (`?scenario=agent-...`); any other scenario plays `agent-normal`. */
-export const AGENT_SCENARIOS = ["agent-normal", "agent-permission", "agent-question", "agent-error", "agent-throttle", "agent-subagents", "agent-notes", "agent-delegation", "agent-plan", "agent-two-requests", "agent-long-path", "agent-long-command", "agent-stops", "agent-stop-read", "agent-stop-edit", "agent-stop-cli", "agent-stop-once", "agent-late-request", "agent-busy", "agent-busy-live"] as const;
+export const AGENT_SCENARIOS = ["agent-normal", "agent-permission", "agent-question", "agent-error", "agent-throttle", "agent-subagents", "agent-notes", "agent-delegation", "agent-plan", "agent-two-requests", "agent-long-path", "agent-long-command", "agent-stops", "agent-stop-read", "agent-stop-edit", "agent-stop-cli", "agent-stop-once", "agent-late-request", "agent-busy", "agent-busy-live", "agent-long-reply"] as const;
 export type AgentScenario = (typeof AGENT_SCENARIOS)[number];
 /** What a run plays: a scenario, or the reviewer script every `reviewer` run gets (the Review UI parses its findings). */
 type ScriptKey = AgentScenario | AcpScenario | "agent-review" | "showcase";
@@ -321,6 +321,13 @@ async function busy(c: Ctx, live: boolean): Promise<void> {
 const SCRIPTS: Record<ScriptKey, Script> = {
   "agent-busy": (c) => busy(c, false),
   "agent-busy-live": (c) => busy(c, true),
+  // A long answer that streams slowly (about 14 s): the transcript test scrolls up while it grows; the view must stay put.
+  "agent-long-reply": async (c) => {
+    c.emit({ kind: "status", state: "running" });
+    await reading(c);
+    const chunks = Array.from({ length: 70 }, (_, i) => `${i % 10 === 0 ? `### Part ${i / 10 + 1}\n\n` : ""}Paragraph ${i + 1}: the order totals are formatted once in \`money()\` and every list, row and card calls it, so the currency, the thousands separator and the rounding are the same everywhere.\n\n`);
+    await c.stream("m1", chunks, 200);
+  },
   ...ACP_SCRIPTS,
   "agent-review": async (c) => {
     c.emit({ kind: "status", state: "running" });
