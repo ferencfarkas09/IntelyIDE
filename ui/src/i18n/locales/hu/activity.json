@@ -41,5 +41,9 @@
   "activity.compact": "Tömör",
   "activity.detailed": "Részletes",
   "activity.copyCommand": "Parancs másolása",
-  "activity.copyCode": "Kód másolása"
+  "activity.copyCode": "Kód másolása",
+  "activity.verb.approved": "{n} kérést engedélyeztél",
+  "activity.state.cancelled": "{n} megszakítva",
+  "activity.all": "Összes lépés megjelenítése ({n})",
+  "activity.verb.approvedShared": "{n} kérés engedélyezve"
 }

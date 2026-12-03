@@ -73,7 +73,7 @@ function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; o
   const lead = () => sideOf(props.prev?.item) !== "agent";
   const body = () => (
     <Switch>
-      <Match when={props.row.group}>{(g) => <ActivityGroup group={g()} state={props.open} live={props.live} member={member} />}</Match>
+      <Match when={props.row.group}>{(g) => <ActivityGroup group={g()} state={props.open} live={props.live} member={member} shared={props.readOnly} />}</Match>
       <Match when={of("user")}>
         {(u) => (
           <div class="msg msg--user" data-self={props.who ? undefined : ""}>

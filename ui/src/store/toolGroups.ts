@@ -27,6 +27,10 @@ export interface GroupTally {
   failed: number;
   /** Denied by the person or refused by a rule (a hard stop, an ask-instead-of-block card answered no). */
   blocked: number;
+  /** Requests the person allowed (they stay countable when their cards fold into the group). */
+  approved: number;
+  /** Calls cut short by a stop or the end of the turn. */
+  cancelled: number;
   /** Seconds of thinking in the group (closed blocks with a known end). */
   thoughtSec: number;
 }
@@ -39,6 +43,8 @@ export interface ToolGroup {
   state: GroupState;
   /** The newest step (the live line while the group runs). */
   latest: TranscriptRow;
+  /** The calls a pending request asks about (the transcript's set, shared by every group). */
+  waitingTools: ReadonlySet<string>;
 }
 
 /** A display row: a reducer row, or a group of them (`group` set; `item` is then the newest member's, so "what is last" still reads). */
@@ -70,6 +76,8 @@ export function tallyOf(members: readonly TranscriptRow[]): GroupTally {
   let calls = 0;
   let failed = 0;
   let blocked = 0;
+  let approved = 0;
+  let cancelled = 0;
   let thoughtSec = 0;
   const deniedTools = new Set<string>();
   for (const { item } of members) {
@@ -81,12 +89,16 @@ export function tallyOf(members: readonly TranscriptRow[]): GroupTally {
       else if (item.status === "denied") {
         blocked++;
         deniedTools.add(item.toolId);
-      }
+      } else if (item.status === "cancelled") cancelled++;
     } else if (item.type === "thinking") thoughtSec += thoughtSeconds(item);
   }
   // A refused request whose call is not in the group (or never reported a result) still counts as blocked, once.
-  for (const { item } of members) if (item.type === "permission" && item.outcome === "deny" && !deniedTools.has(item.toolId)) blocked++;
-  return { verbs: VERB_ORDER.filter((v) => counts.has(v)).map((verb) => ({ verb, n: counts.get(verb)! })), calls, failed, blocked, thoughtSec };
+  for (const { item } of members) {
+    if (item.type !== "permission") continue;
+    if (item.outcome === "deny" && !deniedTools.has(item.toolId)) blocked++;
+    else if (item.outcome === "allow" && item.by === "user") approved++;
+  }
+  return { verbs: VERB_ORDER.filter((v) => counts.has(v)).map((verb) => ({ verb, n: counts.get(verb)! })), calls, failed, blocked, approved, cancelled, thoughtSec };
 }
 
 export function stateOf(members: readonly TranscriptRow[], tally: GroupTally, waitingTools: ReadonlySet<string>): GroupState {
@@ -107,7 +119,7 @@ export function groupRows(rows: readonly TranscriptRow[], waitingTools: Readonly
     if (run.some((r) => r.item.type === "tool")) {
       const tally = tallyOf(run);
       const latest = run[run.length - 1]!;
-      out.push({ key: `group:${run[0]!.key}`, item: latest.item, children: [], notes: [], group: { key: `group:${run[0]!.key}`, members: run, tally, state: stateOf(run, tally, waitingTools), latest } });
+      out.push({ key: `group:${run[0]!.key}`, item: latest.item, children: [], notes: [], group: { key: `group:${run[0]!.key}`, members: run, tally, state: stateOf(run, tally, waitingTools), latest, waitingTools } });
     } else out.push(...run);
     run = [];
   };
@@ -124,6 +136,29 @@ export function groupRows(rows: readonly TranscriptRow[], waitingTools: Readonly
 
 /** The calls of a group that start expanded: the ones that failed or were blocked (failures are never hidden). */
 export const failingKeys = (group: ToolGroup): string[] => group.members.filter(({ item }) => item.type === "tool" && (item.status === "error" || item.status === "denied")).map((r) => r.key);
+
+/** The newest call that is still running, if any (what the live line names). */
+export function runningCall(group: ToolGroup): ToolItem | undefined {
+  for (let i = group.members.length - 1; i >= 0; i--) {
+    const item = group.members[i]!.item;
+    if (item.type === "tool" && item.status === "running") return item;
+  }
+  return undefined;
+}
+
+/**
+ * The members a group opened on its own shows (it failed, was blocked or waits): the calls that need the person and the two
+ * steps on each side of them, in order. Opening a long group on its own stays as light as a folded one.
+ */
+export function contextMembers(group: ToolGroup, waitingTools: ReadonlySet<string> = new Set(), around = 2): TranscriptRow[] {
+  const members = group.members;
+  const keep = new Set<number>();
+  members.forEach(({ item }, i) => {
+    const needs = item.type === "tool" ? item.status === "error" || item.status === "denied" || (item.status === "running" && waitingTools.has(item.toolId)) : item.type === "permission" && item.outcome === "deny";
+    if (needs) for (let j = Math.max(0, i - around); j <= Math.min(members.length - 1, i + around); j++) keep.add(j);
+  });
+  return keep.size ? members.filter((_, i) => keep.has(i)) : members.slice(-1 - around * 2);
+}
 
 /** Does a group start expanded? When something in it failed, was blocked or waits for the person; a finished or running one is folded. */
 export const openByDefault = (group: ToolGroup): boolean => group.state === "failed" || group.state === "waiting";

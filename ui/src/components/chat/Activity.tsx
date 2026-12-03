@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, type JSX, Match, Show, Switch } from "solid-js";
 import type { ToolItem, TranscriptRow } from "../../store/agent-reducer";
 import type { ToolKind } from "../../store/agent-types";
-import { failingKeys, VERB_ORDER, type ToolGroup } from "../../store/toolGroups";
+import { contextMembers, failingKeys, runningCall, VERB_ORDER, type ToolGroup } from "../../store/toolGroups";
 import { Ban, ChevronRight, CircleAlert, Icon, Spinner, X } from "../../ui-kit";
 import { t, type MessageKey } from "../../i18n";
 import { ThinkingBlock } from "./Cards";
@@ -39,8 +39,11 @@ export const toolLabel = (name: string): string => (name.startsWith("mcp__") ? n
 /** What a call line names: the target the reducer summarised, else the tool. A command shows its first line only. */
 export function callTarget(item: ToolItem): string {
   const text = item.summary?.trim() || toolLabel(item.name);
-  const nl = text.indexOf("\n");
-  return nl < 0 ? text : `${text.slice(0, nl).trimEnd()} …`;
+  if (!text.includes("\n")) return text;
+  // a script: the first line that does something (not a comment, a blank line or the shell's own `set` options), then a hint
+  const lines = text.split("\n").map((l) => l.trim());
+  const telling = lines.find((l) => l && !l.startsWith("#") && !/^set\s+[-+]/.test(l)) ?? lines.find(Boolean) ?? "";
+  return `${telling} …`;
 }
 
 /** The full command of a shell call (the input, else the summary). */
@@ -51,8 +54,10 @@ const commandOf = (item: ToolItem): string | undefined => {
 };
 
 /** "read 4 files, searched twice, ran 3 commands" with a capital first letter; thinking time last. */
-export function groupSummary(group: ToolGroup): string {
+/** `shared`: a teammate's run, where the requests were answered by its owner, not by the reader. */
+export function groupSummary(group: ToolGroup, shared = false): string {
   const parts = VERB_ORDER.flatMap((v) => group.tally.verbs.filter((x) => x.verb === v)).map(({ verb, n }) => t(`activity.verb.${verb}` as MessageKey, { n }));
+  if (group.tally.approved > 0) parts.push(t(shared ? "activity.verb.approvedShared" : "activity.verb.approved", { n: group.tally.approved }));
   if (group.tally.thoughtSec > 0) parts.push(t("activity.verb.thought", { n: group.tally.thoughtSec }));
   const text = parts.join(", ");
   return text.charAt(0).toLocaleUpperCase() + text.slice(1);
@@ -61,14 +66,15 @@ export function groupSummary(group: ToolGroup): string {
 /** The words of the group's state on its row: "Waiting for you", "1 failed · 1 blocked"; nothing when all went well. */
 export function groupFlag(group: ToolGroup): string | undefined {
   if (group.state === "waiting") return t("activity.state.waiting");
-  const words = [group.tally.failed ? t("activity.state.failed", { n: group.tally.failed }) : "", group.tally.blocked ? t("activity.state.blocked", { n: group.tally.blocked }) : ""].filter(Boolean);
+  const words = [group.tally.failed ? t("activity.state.failed", { n: group.tally.failed }) : "", group.tally.blocked ? t("activity.state.blocked", { n: group.tally.blocked }) : "", group.tally.cancelled ? t("activity.state.cancelled", { n: group.tally.cancelled }) : ""].filter(Boolean);
   return words.length ? words.join(" · ") : undefined;
 }
 
-function Target(props: { item: ToolItem }) {
+function Target(props: { item: ToolItem; wrap?: boolean }) {
   const text = () => callTarget(props.item);
   return (
-    <span class="act-call__target ui-mono" title={props.item.summary ?? props.item.name}>
+    // a line that does not open (nothing more to show) wraps a long path instead of cutting it
+    <span class="act-call__target ui-mono" data-wrap={props.wrap ? "" : undefined} title={props.item.summary ?? props.item.name}>
       <Show when={PATH_KINDS.has(props.item.toolKind) && props.item.summary ? splitPath(text()) : undefined} fallback={<span class="act-call__base">{text()}</span>}>
         {(parts) => (
           <>
@@ -132,7 +138,7 @@ export function ActivityCall(props: { item: ToolItem; state: OpenState }) {
           <Icon icon={KIND_ICON[props.item.toolKind] ?? KIND_ICON.other} size={14} />
         </span>
         <span class="act-call__verb">{verb()}</span>{" "}
-        <Target item={props.item} />{" "}
+        <Target item={props.item} wrap={!expandable()} />{" "}
         <Show when={delta()}>
           {(d) => (
             <span class="act-call__delta ui-tnum" role="img" aria-label={t("chat.tool.delta", { added: d().added, removed: d().removed })}>
@@ -179,23 +185,23 @@ export function ActivityCall(props: { item: ToolItem; state: OpenState }) {
  * The row of a group. `member` draws a member that is not a call (a settled request: the transcript's own resolved card).
  * `live`: the run is at work and this is the newest row, so a running group shows its newest step.
  */
-export function ActivityGroup(props: { group: ToolGroup; state: OpenState; live: boolean; member: (row: TranscriptRow) => JSX.Element }) {
-  const open = () => props.state.isOpen(props.group.key) ?? (props.group.state === "failed" || props.group.state === "waiting");
+export function ActivityGroup(props: { group: ToolGroup; state: OpenState; live: boolean; member: (row: TranscriptRow) => JSX.Element; shared?: boolean }) {
+  const chosen = () => props.state.isOpen(props.group.key);
+  const autoOpen = () => props.group.state === "failed" || props.group.state === "waiting";
+  const open = () => chosen() ?? autoOpen();
   const running = () => props.group.state === "running" && props.live;
   const flag = () => groupFlag(props.group);
-  const latestTool = () => {
-    const members = props.group.members;
-    for (let i = members.length - 1; i >= 0; i--) {
-      const item = members[i]!.item;
-      if (item.type === "tool") return item;
-    }
-    return undefined;
-  };
+  /** Only a call that really runs is named on the live line; while the agent only thinks, the line says so. */
+  const live = () => runningCall(props.group);
+  const problem = () => props.group.tally.failed + props.group.tally.blocked > 0 || props.group.state === "waiting";
   const [all, setAll] = createSignal(false);
-  // The newest lines, and every failing one, until the person asks for the rest (a run of 500 calls stays light when opened).
+  // Opened on its own (something failed or waits): the calls that need the person with two steps around each, so a long group
+  // that opens by itself stays light. Opened by the person: the newest lines and every failing one, until they ask for the rest.
   const shown = createMemo(() => {
     const members = props.group.members;
-    if (all() || members.length <= GROUP_PAGE) return members;
+    if (all()) return members;
+    if (chosen() === undefined && autoOpen()) return contextMembers(props.group, props.group.waitingTools);
+    if (members.length <= GROUP_PAGE) return members;
     const failing = new Set(failingKeys(props.group));
     const from = members.length - GROUP_PAGE;
     return members.filter((m, i) => i >= from || failing.has(m.key));
@@ -208,18 +214,23 @@ export function ActivityGroup(props: { group: ToolGroup; state: OpenState; live:
           <Icon icon={ChevronRight} size={12} />
         </span>
         <span class="ui-sr-only">{t("activity.group.sr")}: </span>
-        <Show
-          when={running() && latestTool()}
-          fallback={<span class="act__summary">{groupSummary(props.group)}</span>}
-        >
-          {(tool) => (
+        <Switch fallback={<span class="act__summary">{groupSummary(props.group, props.shared)}</span>}>
+          <Match when={running() && live()}>
+            {(tool) => (
+              <span class="act__live" aria-live="off">
+                <Spinner size={12} />
+                <span class="act__live-verb">{t(`activity.running.${tool().toolKind}` as MessageKey)}</span>{" "}
+                <span class="act__live-target ui-mono">{callTarget(tool())}</span>
+              </span>
+            )}
+          </Match>
+          <Match when={running()}>
             <span class="act__live" aria-live="off">
               <Spinner size={12} />
-              <span class="act__live-verb">{t(`activity.running.${tool().toolKind}` as MessageKey)}</span>{" "}
-              <span class="act__live-target ui-mono">{callTarget(tool())}</span>
+              <span class="act__live-verb">{t("activity.running.think")}</span>
             </span>
-          )}
-        </Show>
+          </Match>
+        </Switch>
         <Show when={running()}>
           <span class="act__count ui-tnum">
             <span class="ui-sr-only">, </span>
@@ -228,7 +239,7 @@ export function ActivityGroup(props: { group: ToolGroup; state: OpenState; live:
         </Show>
         <Show when={flag()}>
           {(f) => (
-            <span class="act__flag" data-tone={props.group.state === "waiting" ? "warn" : "danger"}>
+            <span class="act__flag" data-tone={props.group.state === "waiting" ? "warn" : problem() ? "danger" : "neutral"}>
               <span class="act__dot" aria-hidden="true" />
               <span class="ui-sr-only">. </span>
               {f()}
@@ -240,7 +251,7 @@ export function ActivityGroup(props: { group: ToolGroup; state: OpenState; live:
         <div class="act__list" role="list">
           <Show when={hidden() > 0}>
             <button type="button" class="act__more" onClick={() => setAll(true)}>
-              {t("activity.more", { n: hidden() })}
+              {chosen() === undefined && autoOpen() ? t("activity.all", { n: props.group.members.length }) : t("activity.more", { n: hidden() })}
             </button>
           </Show>
           <For each={shown()}>

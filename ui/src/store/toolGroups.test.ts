@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildRows, emptyView, reduceEvents } from "./agent-reducer";
 import type { AgentEvent } from "./agent-types";
-import { groupRows, openByDefault, failingKeys, tallyOf, verbOf } from "./toolGroups";
+import { contextMembers, groupRows, openByDefault, failingKeys, runningCall, tallyOf, verbOf } from "./toolGroups";
 
 let seq = 0;
 const ev = (p: object, ts = ++seq * 1000) => ({ agentId: "a1", seq: ++seq, ts, provider: "claude", ...p }) as AgentEvent;
@@ -141,9 +141,42 @@ describe("groupRows", () => {
   });
 });
 
+describe("approvals, cancellations and context", () => {
+  it("counts the requests the person allowed, so they stay visible in a folded group", () => {
+    const rows = display([
+      { kind: "tool.start", toolId: "t1", name: "Bash", toolKind: "exec", input: {} },
+      { kind: "permission.request", reqId: "p1", toolId: "t1", intent: { class: "exec", summary: "pnpm install" }, options: ["allow_once", "deny"] },
+      { kind: "permission.resolved", reqId: "p1", outcome: "allow", by: "user" },
+      { kind: "tool.result", toolId: "t1", status: "ok" },
+    ]);
+    expect(rows[0]!.group!.tally.approved).toBe(1);
+    expect(rows[0]!.group!.state).toBe("done");
+  });
+
+  it("counts calls cut short by a stop", () => {
+    const rows = display([...tool("t1", "read"), { kind: "tool.start", toolId: "t2", name: "Bash", toolKind: "exec", input: {} }, { kind: "turn.end", stopReason: "cancelled" }]);
+    expect(rows[0]!.group!.tally.cancelled).toBe(1);
+  });
+
+  it("names only a call that really runs (thinking after a finished call is not a running call)", () => {
+    const rows = display([...tool("t1", "read"), { kind: "thinking.delta", messageId: "th", text: "hmm" }]);
+    expect(rows[0]!.group!.state).toBe("running");
+    expect(runningCall(rows[0]!.group!)).toBeUndefined();
+  });
+
+  it("opens a failed group on the failing calls with two steps around each", () => {
+    const events: object[] = [];
+    for (let i = 0; i < 2400; i++) events.push(...tool(`t${i}`, "read"));
+    events.push({ kind: "tool.start", toolId: "bad", name: "Bash", toolKind: "exec", input: {} }, { kind: "tool.result", toolId: "bad", status: "error" });
+    for (let i = 0; i < 10; i++) events.push(...tool(`u${i}`, "read"));
+    const g = display(events)[0]!.group!;
+    expect(contextMembers(g).map((m) => m.key)).toEqual(["tool:t2398", "tool:t2399", "tool:bad", "tool:u0", "tool:u1"]);
+  });
+});
+
 describe("tallyOf / verbOf", () => {
   it("counts moves and deletes as changes, think and other tools as other", () => {
     expect(["edit", "move", "delete", "think", "other", "mcp", "fetch"].map((k) => verbOf(k as never))).toEqual(["edit", "edit", "edit", "other", "other", "mcp", "fetch"]);
-    expect(tallyOf([])).toEqual({ verbs: [], calls: 0, failed: 0, blocked: 0, thoughtSec: 0 });
+    expect(tallyOf([])).toEqual({ verbs: [], calls: 0, failed: 0, blocked: 0, approved: 0, cancelled: 0, thoughtSec: 0 });
   });
 });

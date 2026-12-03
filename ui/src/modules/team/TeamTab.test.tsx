@@ -82,11 +82,12 @@ describe("the Team tab", () => {
     expect(within(main).getAllByText("Read-only").length).toBeGreaterThan(0);
     // the settled request is part of the run's tool activity (one folded row): opened, it is there as information
     fireEvent.click(await within(main).findByRole("button", { name: /Tool activity/ }));
+    expect(within(main).getByRole("button", { name: /Tool activity/ }).textContent).toMatch(/1 request allowed/);
     const card = await within(main).findByTestId("shared-permission");
     expect(card.textContent).toMatch(/The owner allowed/);
     // the only field is the follow-up suggestion (the run is idle); no button answers a card or starts a turn
     expect([...main.querySelectorAll("textarea, input[type=text]")].map((e) => e.getAttribute("aria-label"))).toEqual(["Suggest a follow-up to Jordan..."]);
-    expect(within(main).queryByRole("button", { name: /allow|deny|retry|continue/i })).toBeNull();
+    expect(within(main).queryByRole("button", { name: /^(allow|deny|retry|continue)/i })).toBeNull();
     expect(within(card).queryByRole("button")).toBeNull();
   });
 

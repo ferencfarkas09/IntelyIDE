@@ -41,5 +41,9 @@
   "activity.compact": "Compact",
   "activity.detailed": "Detailed",
   "activity.copyCommand": "Copy command",
-  "activity.copyCode": "Copy code"
+  "activity.copyCode": "Copy code",
+  "activity.verb.approved": "you allowed {n, plural, one {# request} other {# requests}}",
+  "activity.state.cancelled": "{n} cancelled",
+  "activity.all": "Show all {n} steps",
+  "activity.verb.approvedShared": "{n, plural, one {# request allowed} other {# requests allowed}}"
 }
