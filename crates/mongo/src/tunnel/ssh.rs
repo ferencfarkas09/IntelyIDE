@@ -276,10 +276,7 @@ pub struct SshCtx<'a> {
 // Validation (applied at use, in addition to the save-time validation of `ConnSpec`)
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// `[A-Za-z0-9._-]`, 1 to 253 characters, no leading `-`. Never an IPv6 literal, never a wildcard.
-pub fn host_ok(h: &str) -> bool {
-    !h.is_empty() && h.len() <= 253 && !h.starts_with('-') && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-}
+pub use intely_ssh_trust::host_ok;
 
 pub fn user_ok(u: &str) -> bool {
     !u.is_empty() && u.len() <= 64 && !u.starts_with('-') && u.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
@@ -636,15 +633,10 @@ pub fn resolve_host(ctx: &SshCtx<'_>, spec: &SshSpec) -> Result<Resolved> {
 // Remote-influenced text
 // ---------------------------------------------------------------------------------------------------------------------
 
-fn is_bidi(c: char) -> bool {
-    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-}
-
 /// ssh stderr is remote-influenced text: at most the first 8 KB, control and bidi-override characters stripped (newline
 /// and tab kept). Callers scrub it with `host::scrub` before it goes anywhere.
 pub fn sanitize_stderr(raw: &[u8]) -> String {
-    let cap = raw.len().min(STDERR_CAP);
-    String::from_utf8_lossy(&raw[..cap]).chars().filter(|c| (*c == '\n' || *c == '\t' || !c.is_control()) && !is_bidi(*c)).collect()
+    intely_ssh_trust::sanitize_stderr(raw)
 }
 
 #[cfg(test)]
