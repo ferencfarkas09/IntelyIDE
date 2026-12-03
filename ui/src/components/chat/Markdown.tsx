@@ -8,14 +8,14 @@ const CHECK_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 
 /** Gives every fenced code block of a rendered part a copy button (once; a part whose HTML changed gets new ones). */
 function addCopyButtons(part: HTMLElement): void {
-  for (const pre of part.querySelectorAll<HTMLElement>("pre.md-code")) {
-    if (pre.querySelector(":scope > .md-copy")) continue;
+  for (const block of part.querySelectorAll<HTMLElement>(".md-codeblock")) {
+    if (block.querySelector(":scope > .md-copy")) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "md-copy";
     button.setAttribute("aria-label", t("activity.copyCode"));
     button.innerHTML = COPY_SVG;
-    pre.appendChild(button);
+    block.appendChild(button);
   }
 }
 
@@ -30,7 +30,7 @@ export function Markdown(props: { text: string; class?: string }) {
   // One listener for every copy button of the message (the buttons come and go with the HTML of their part).
   const onClick = async (e: MouseEvent) => {
     const button = (e.target as Element | null)?.closest?.<HTMLButtonElement>("button.md-copy");
-    const code = button?.parentElement?.querySelector("code");
+    const code = button?.parentElement?.querySelector("pre code");
     if (!button || !code) return;
     try {
       await navigator.clipboard.writeText(code.textContent ?? "");
@@ -56,7 +56,7 @@ export function Markdown(props: { text: string; class?: string }) {
           const html = createMemo(() => renderMarkdown(block()));
           let part!: HTMLDivElement;
           createEffect(() => {
-            if (html().includes("md-code")) addCopyButtons(part);
+            if (html().includes("md-codeblock")) addCopyButtons(part);
           });
           return <div ref={part} class="md-part" innerHTML={html()} />;
         }}
