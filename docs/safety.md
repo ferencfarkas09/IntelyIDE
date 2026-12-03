@@ -267,6 +267,12 @@ The details are in [docs/attachments.md](attachments.md).
 5. **Images.** Before sending, the UI scales them down (at most 1568 px), strips EXIF, GPS and XMP data, and applies a 5 MB limit.
 6. **Retention.** Seven days after the newest attachment; deleted at startup and by `attachment_cleanup`. The event log records only metadata (`id, name, mime, size, kind, sha256`), not the content or the path.
 
+## Servers: no connection under a jail, strict host keys
+
+A connection to a managed server is a network access. Every `servers_*` command that can start `ssh` begins with the jail check (`network_allowed()` in `src-tauri/src/modules/servers.rs`): `INTELY_READONLY` answers `readOnly` and `INTELY_E2E` answers `testJail` before any process starts. Only `servers_list`, `servers_save`, `servers_remove`, `servers_ssh_command` and `servers_set_repo_path` are exempt, because they only read or write the local list or print a command for your own terminal. Test: `crates/servers/tests/jail_guard.rs` reads the command module and fails when another `servers_*` command lacks the check (and when an exempt one starts using `ssh`).
+
+Every `ssh` of the servers runs with `StrictHostKeyChecking=yes`, `UpdateHostKeys=no` and `UserKnownHostsFile=<app servers_known_hosts> ~/.ssh/known_hosts` on the command line, which a `Host *` line of `~/.ssh/config` cannot loosen (first value wins). An unknown key fails with `host_key_unknown`, a changed key with `host_key_changed`; nothing is accepted on first use and nothing is written. The state folder is one agents cannot write. Test: `crates/servers/tests/hostkey_options.rs` (the real `ssh -G` reads the options back) and `crates/servers/src/ssh.rs` (typed errors on the fake ssh). The shared helpers for the app-owned known_hosts file and the askpass FIFO are in `crates/ssh_trust`.
+
 ## Run panel and preview: process permission and loopback rules
 
 Dev servers write caches and build files into the repository (`node_modules/.cache`, `.expo`, `dist`, ...), so starting a process has **its own permission** in the jail. The rules for git mutation and git network access are not affected by it.

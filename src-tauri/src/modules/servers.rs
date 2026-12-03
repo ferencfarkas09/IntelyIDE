@@ -79,7 +79,7 @@ pub fn setup_state(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         None => Arc::new(Vec::new),
     };
     let dir = control_dir();
-    let registry = Arc::new(ServerRegistry::new(supplier, Ssh::from_env(dir), env!("CARGO_PKG_VERSION")));
+    let registry = Arc::new(ServerRegistry::new(supplier, Ssh::from_env(dir).with_known_hosts(super::workspaces::agent_data_dir().join("servers_known_hosts")), env!("CARGO_PKG_VERSION")));
     app.manage(ServersState { store, registry, setups: Mutex::new(HashSet::new()), list_lock: Mutex::new(()) });
     Ok(())
 }
@@ -211,6 +211,7 @@ fn emit_status(app: &AppHandle, id: &str, status: &ServerStatus) {
 
 #[tauri::command]
 pub async fn servers_probe(app: AppHandle, state: State<'_, ServersState>, id: String) -> Res<ServerStatus> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     blocking(move || {
@@ -256,6 +257,7 @@ fn stage_resources(data_dir: &Path, server_id: &str) -> std::io::Result<(PathBuf
 
 #[tauri::command]
 pub async fn servers_setup(app: AppHandle, state: State<'_, ServersState>, agents: State<'_, AgentSlot>, id: String, options: SetupRequest) -> Res<()> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     if !lock(&state.setups).insert(id.clone()) {
@@ -340,6 +342,7 @@ pub struct RepoRow {
 
 #[tauri::command]
 pub async fn servers_repos(app: AppHandle, state: State<'_, ServersState>, id: String, repo_ids: Vec<String>) -> Res<Vec<RepoRow>> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     let locals = local_repos(&app, &repo_ids).await?;
@@ -381,6 +384,7 @@ pub struct FoundRow {
 /// Looks for the repositories on the server (one bounded read-only command) and matches them to the workspace repositories by origin.
 #[tauri::command]
 pub async fn servers_find_repos(app: AppHandle, state: State<'_, ServersState>, id: String, repo_ids: Vec<String>) -> Res<Vec<FoundRow>> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     let locals = local_repos(&app, &repo_ids).await?;
@@ -439,6 +443,7 @@ fn origin_of(git: &Path, repo: &Path) -> Res<String> {
 
 #[tauri::command]
 pub async fn servers_clone(app: AppHandle, state: State<'_, ServersState>, id: String, repo_id: String) -> Res<()> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     let local = local_repos(&app, std::slice::from_ref(&repo_id)).await?.into_iter().next().ok_or_else(|| err("unknownRepo", "unknown repository"))?;

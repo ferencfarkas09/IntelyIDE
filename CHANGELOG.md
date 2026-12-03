@@ -4,6 +4,16 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Security
+
+- Servers: every command that can start `ssh` (probe, set up, repositories, find on server, clone) is now refused in the read-only mode and the test jail before any process starts, like the view and the transfer already were. A test fails when a new `servers_*` command lacks the check.
+- Servers: connections run with `StrictHostKeyChecking=yes` and `UpdateHostKeys=no`, and read the host key from the app's own `servers_known_hosts` and then your `~/.ssh/known_hosts`, whatever your ssh config says. A server already in your `known_hosts` keeps working; an unknown key and a changed key now fail with their own message and hint (`host_key_unknown`, `host_key_changed`). Nothing is accepted on first use.
+- Servers: an SSH target, root folder or repository folder that starts with `-`, contains a control character or `..` (target) is refused when it is saved and again before use.
+
+### Changed
+
+- The shared SSH trust code of the MongoDB tunnel (askpass FIFO helper, app-owned known_hosts file, host key scan and the changed-key refusal) moved to a new crate, `crates/ssh_trust`, which `intely-mongo` re-exports. No behaviour change.
+
 ## [1.15.0] - 2026-11-13
 
 ### Added

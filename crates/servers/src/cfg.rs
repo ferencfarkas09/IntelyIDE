@@ -124,6 +124,18 @@ pub fn validate_destination(d: &str) -> Result<(), CfgError> {
     if d.matches('@').count() > 1 || d.starts_with('@') || d.ends_with('@') {
         return Err(err("destination", "expected host or user@host"));
     }
+    // the user and the host are judged on their own: `user@-host` has a leading `-` that the whole does not show
+    for part in d.split('@') {
+        if part.starts_with('-') {
+            return Err(err(
+                "destination",
+                "the user and the host must not start with '-'",
+            ));
+        }
+        if part.contains("..") {
+            return Err(err("destination", "must not contain '..'"));
+        }
+    }
     Ok(())
 }
 
@@ -338,6 +350,14 @@ mod tests {
             "",
             "-oProxyCommand=touch /tmp/x",
             "-oProxyCommand=x",
+            "user@-oProxyCommand=x",
+            "-user@host",
+            "user@..",
+            "a..b",
+            "../host",
+            "host\u{7f}",
+            "host\0",
+            "host\r",
             "-J evil",
             "--help",
             "host name",
@@ -360,6 +380,68 @@ mod tests {
         ] {
             assert!(validate_destination(d).is_err(), "{d:?}");
         }
+    }
+
+    #[test]
+    fn hostile_names_are_rejected_in_every_field_of_a_config() {
+        let hostile = [
+            "-oProxyCommand=touch /tmp/x",
+            "-",
+            "--",
+            "a\nb",
+            "a\rb",
+            "a\0b",
+            "a\u{1b}[31m",
+            "a\u{85}b",
+            "..",
+            "../x",
+            "x/../y",
+            "user@-host",
+            "-user@host",
+            "a..b",
+        ];
+        for h in hostile {
+            let mut c = good();
+            c.destination = h.into();
+            assert!(c.validate().is_err(), "destination {h:?}");
+            let mut c = good();
+            c.id = h.into();
+            assert!(c.validate().is_err(), "id {h:?}");
+            let mut c = good();
+            c.name = h.into();
+            // a name is free text: only control characters (and blank) are refused
+            assert_eq!(
+                c.validate().is_err(),
+                h.chars().any(char::is_control),
+                "name {h:?}"
+            );
+            for field in ["root", "repo"] {
+                let mut c = good();
+                if field == "root" {
+                    c.root = h.into();
+                } else {
+                    c.repo_paths.insert("k".into(), h.into());
+                }
+                assert!(c.validate().is_err(), "{field} {h:?}");
+            }
+        }
+        // the same, behind a good prefix
+        for tail in ["/..", "/a/../b", "/a\nb", "/a\u{7f}b"] {
+            let mut c = good();
+            c.root = format!("/srv{tail}");
+            assert!(c.validate().is_err(), "root {tail:?}");
+            let mut c = good();
+            c.repo_paths.insert("k".into(), format!("~/code{tail}"));
+            assert!(c.validate().is_err(), "repo path {tail:?}");
+        }
+    }
+
+    #[test]
+    fn a_config_written_before_a_field_existed_still_loads() {
+        // every field except id, name and destination has a serde default: a new field must have one too, or an older settings file stops loading
+        let c: ServerCfg =
+            serde_json::from_str(r#"{"id":"a","name":"A","destination":"h"}"#).unwrap();
+        assert!(c.validate().is_ok());
     }
 
     #[test]

@@ -42,6 +42,9 @@ pub struct Ssh {
     /// Unix socket paths are limited to about 100 bytes and `%C` is 40 chars plus a temporary suffix of 17, so keep
     /// this path short (for example `/tmp/intely-ssh-501`); see [`Ssh::control_path_fits`].
     pub control_dir: PathBuf,
+    /// The app-owned `known_hosts` file, consulted first (the user's own `~/.ssh/known_hosts` always is as well). `None` = only the user's
+    /// file. ssh never writes to either: a key is never accepted on first use, see [`Ssh::base_args`].
+    pub known_hosts: Option<PathBuf>,
 }
 
 impl Ssh {
@@ -56,7 +59,30 @@ impl Ssh {
             Some(b) if !b.is_empty() => PathBuf::from(b),
             _ => PathBuf::from("ssh"),
         };
-        Self { bin, control_dir: control_dir.into() }
+        Self { bin, control_dir: control_dir.into(), known_hosts: None }
+    }
+
+    /// The same, with the app-owned known_hosts file (consulted before `~/.ssh/known_hosts`).
+    pub fn with_known_hosts(mut self, file: impl Into<PathBuf>) -> Self {
+        self.known_hosts = Some(file.into());
+        self
+    }
+
+    /// The value of `UserKnownHostsFile`: the app file (if any) and the user's own file, space separated. A path with a space or a quote is
+    /// double-quoted the way ssh_config reads it.
+    pub fn known_hosts_option(&self) -> OsString {
+        let mut v = OsString::from("UserKnownHostsFile=");
+        if let Some(f) = &self.known_hosts {
+            let text = f.to_string_lossy();
+            if text.contains(|c: char| c.is_whitespace() || c == '"' || c == '\\') {
+                v.push(format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")));
+            } else {
+                v.push(f);
+            }
+            v.push(" ");
+        }
+        v.push("~/.ssh/known_hosts");
+        v
     }
 
     /// True when `<control_dir>/%C` stays under the unix socket path limit (104 on macOS, 108 on Linux).
@@ -79,10 +105,16 @@ impl Ssh {
             "ForwardX11=no",
             "ClearAllForwardings=yes",
             "PermitLocalCommand=no",
+            // Host keys: never accepted on first use (BatchMode would refuse anyway, but a `Host *` line of the user's ssh config must not
+            // loosen it), never rewritten by the server (`UpdateHostKeys`), and read from the app file and the user's own file.
+            "StrictHostKeyChecking=yes",
+            "UpdateHostKeys=no",
         ] {
             a.push("-o".into());
             a.push(o.into());
         }
+        a.push("-o".into());
+        a.push(self.known_hosts_option());
         if self.control_dir.as_os_str().is_empty() {
             for o in ["ControlMaster=no", "ControlPath=none"] {
                 a.push("-o".into());
@@ -230,8 +262,12 @@ impl ExecOut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SshErrorKind {
-    /// Unknown or changed host key.
+    /// A host key problem that is neither of the two below (for example no key type in common).
     HostKey,
+    /// The server's host key is in neither known_hosts file. Nothing is accepted on first use.
+    HostKeyUnknown,
+    /// The server's host key differs from the saved one: a changed server, or someone in between. There is no way around it here.
+    HostKeyChanged,
     /// No key or agent that logs in without a password.
     Auth,
     /// The connection or the command ran into a time limit.
@@ -249,6 +285,8 @@ impl SshErrorKind {
     pub fn code(self) -> &'static str {
         match self {
             Self::HostKey => "host_key",
+            Self::HostKeyUnknown => "host_key_unknown",
+            Self::HostKeyChanged => "host_key_changed",
             Self::Auth => "auth",
             Self::Timeout => "timeout",
             Self::Dns => "dns",
@@ -260,6 +298,8 @@ impl SshErrorKind {
     pub fn message(self) -> &'static str {
         match self {
             Self::HostKey => "The server's host key is not trusted",
+            Self::HostKeyUnknown => "The server's host key is not known yet",
+            Self::HostKeyChanged => "The server's host key has changed",
             Self::Auth => "ssh could not log in",
             Self::Timeout => "The connection timed out",
             Self::Dns => "The host name could not be resolved",
@@ -273,6 +313,12 @@ impl SshErrorKind {
             Self::HostKey => Some(format!(
                 "connect once from a terminal so the host key is trusted: ssh {destination}"
             )),
+            Self::HostKeyUnknown => Some(format!(
+                "check the fingerprint with whoever runs the server, then connect once from a terminal and accept it: ssh {destination}"
+            )),
+            Self::HostKeyChanged => Some(
+                "do not connect until you know why: ask whoever runs the server, and only if the change is expected remove the old line from known_hosts (ssh-keygen -R <host>)".into(),
+            ),
             Self::Auth => Some("ssh needs a key or agent that logs in without a password".into()),
             Self::Timeout => Some("check that the server is up and reachable from this machine".into()),
             Self::Dns => Some("check the host name, or use an alias from ~/.ssh/config".into()),
@@ -290,10 +336,11 @@ pub fn classify(stderr: &str, exit: i32) -> SshErrorKind {
     }
     let s = stderr.to_ascii_lowercase();
     let has = |p: &str| s.contains(p);
-    if has("host key verification failed")
-        || has("remote host identification has changed")
-        || has("no matching host key type")
-    {
+    if has("remote host identification has changed") || (has("host key for") && has("has changed")) {
+        SshErrorKind::HostKeyChanged
+    } else if has("host key is known for") || has("requested strict checking") {
+        SshErrorKind::HostKeyUnknown
+    } else if has("host key verification failed") || has("no matching host key type") {
         SshErrorKind::HostKey
     } else if has("permission denied")
         || has("too many authentication failures")
@@ -621,7 +668,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn base_args_shape() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into() };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None };
         let a = strs(ssh.base_args(&cfg(None)));
         assert_eq!(a[0], "-T");
         // no forwarding of any kind, whatever the user's ssh config says
@@ -638,6 +685,9 @@ mod tests {
             "ControlMaster=auto",
             "ControlPersist=60",
             "ControlPath=/tmp/cd/%C",
+            "StrictHostKeyChecking=yes",
+            "UpdateHostKeys=no",
+            "UserKnownHostsFile=~/.ssh/known_hosts",
         ] {
             let i = a.iter().position(|x| x == o).unwrap_or_else(|| panic!("{o}"));
             assert_eq!(a[i - 1], "-o");
@@ -649,8 +699,51 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn host_keys_come_from_the_app_file_then_the_users_own() {
+        let plain = Ssh::from_bin(None, PathBuf::new()).with_known_hosts("/data/servers_known_hosts");
+        assert_eq!(plain.known_hosts_option(), OsString::from("UserKnownHostsFile=/data/servers_known_hosts ~/.ssh/known_hosts"));
+        let spaced = Ssh::from_bin(None, PathBuf::new()).with_known_hosts("/srv/a b/data/kh");
+        assert_eq!(spaced.known_hosts_option(), OsString::from("UserKnownHostsFile=\"/srv/a b/data/kh\" ~/.ssh/known_hosts"));
+        let quoted = Ssh::from_bin(None, PathBuf::new()).with_known_hosts("/d/a\"b");
+        assert_eq!(quoted.known_hosts_option(), OsString::from("UserKnownHostsFile=\"/d/a\\\"b\" ~/.ssh/known_hosts"));
+        let a = strs(spaced.base_args(&cfg(None)));
+        let i = a.iter().position(|x| x.starts_with("UserKnownHostsFile=")).unwrap();
+        assert_eq!(a[i - 1], "-o");
+        // nothing a config file says can loosen it: the options are on the command line, before the destination
+        assert!(i < a.len() - 2);
+    }
+
+    #[test]
+    fn host_key_failures_are_typed() {
+        let unknown = "No ED25519 host key is known for h and you have requested strict checking.\nHost key verification failed.";
+        assert_eq!(classify(unknown, 255), SshErrorKind::HostKeyUnknown);
+        let changed = "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nHost key verification failed.";
+        assert_eq!(classify(changed, 255), SshErrorKind::HostKeyChanged);
+        assert_eq!(classify("Host key for h has changed and you have requested strict checking.\nHost key verification failed.", 255), SshErrorKind::HostKeyChanged);
+        assert_eq!(classify("Host key verification failed.", 255), SshErrorKind::HostKey);
+        assert_eq!(classify(unknown, 1), SshErrorKind::Other, "only exit 255 is ssh's own");
+        assert_eq!(SshErrorKind::HostKeyUnknown.code(), "host_key_unknown");
+        assert_eq!(SshErrorKind::HostKeyChanged.code(), "host_key_changed");
+        assert!(SshErrorKind::HostKeyUnknown.hint("h").unwrap().ends_with("ssh h"));
+        assert!(!SshErrorKind::HostKeyChanged.hint("h").unwrap().contains("accept"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unknown_or_changed_host_is_a_typed_error_and_never_accepted() {
+        let f = Fake::new();
+        for (dest, kind) in [("unknownkey.test", SshErrorKind::HostKeyUnknown), ("changedkey.test", SshErrorKind::HostKeyChanged)] {
+            let c = ServerCfg { destination: dest.into(), ..f.cfg.clone() };
+            let e = f.ssh.exec(&c, "true", Duration::from_secs(20)).unwrap_err();
+            assert_eq!(e.kind, kind, "{dest}");
+            assert!(e.hint.is_some());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn without_a_control_folder_connections_are_not_shared() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: PathBuf::new() };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: PathBuf::new(), known_hosts: None };
         let a = strs(ssh.base_args(&cfg(None)));
         assert!(a.contains(&"ControlMaster=no".to_string()) && a.contains(&"ControlPath=none".to_string()), "{a:?}");
         assert!(!a.iter().any(|x| x.starts_with("ControlMaster=auto") || x.starts_with("ControlPersist")), "{a:?}");
@@ -722,14 +815,14 @@ mod tests {
         let dirs = default_control_dirs();
         assert!(!dirs.is_empty());
         for d in dirs {
-            assert!(Ssh { bin: "ssh".into(), control_dir: d.clone() }.control_path_fits(), "{}", d.display());
+            assert!(Ssh { bin: "ssh".into(), control_dir: d.clone(), known_hosts: None }.control_path_fits(), "{}", d.display());
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn port_comes_before_the_separator() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into() };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None };
         let a = strs(ssh.base_args(&cfg(Some(2222))));
         let p = a.iter().position(|x| x == "-p").unwrap();
         let d = a.iter().position(|x| x == "--").unwrap();
@@ -740,7 +833,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hostile_destination_stays_after_the_separator_as_one_argument() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into() };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None };
         let c = ServerCfg { destination: "-oProxyCommand=touch /tmp/x".into(), ..test_cfg() };
         let a = strs(ssh.base_args(&c));
         let d = a.iter().position(|x| x == "--").unwrap();
@@ -752,7 +845,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn command_has_one_remote_argument_and_piped_stdio() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into() };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None };
         let cmd = ssh.command(&cfg(Some(22)), "sh -c 'echo; ls'");
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args.last().unwrap(), "sh -c 'echo; ls'");
@@ -781,7 +874,7 @@ mod tests {
             ("Host key verification failed.\r\n", SshErrorKind::HostKey),
             (
                 "@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n@@@@@@@@\r\nHost key verification failed.",
-                SshErrorKind::HostKey,
+                SshErrorKind::HostKeyChanged,
             ),
             ("Unable to negotiate with 1.2.3.4 port 22: no matching host key type found. Their offer: ssh-dss", SshErrorKind::HostKey),
             ("dev@big: Permission denied (publickey,password).", SshErrorKind::Auth),
@@ -894,7 +987,7 @@ mod tests {
     #[test]
     fn exec_with_a_missing_ssh_binary_is_an_error_not_a_panic() {
         let f = Fake::new();
-        let ssh = Ssh { bin: "/nonexistent/ssh-binary".into(), control_dir: f.ssh.control_dir.clone() };
+        let ssh = Ssh { bin: "/nonexistent/ssh-binary".into(), control_dir: f.ssh.control_dir.clone(), known_hosts: None };
         let e = ssh.exec(&f.cfg, "true", Duration::from_secs(5)).unwrap_err();
         assert!(e.detail.contains("cannot start"));
     }
@@ -971,7 +1064,7 @@ mod tests {
         let f = Fake::new();
         let slow = f.dir.path().join("slow-ssh");
         write_exec(&slow, "#!/bin/sh\nsleep 30\n");
-        let ssh = Ssh { bin: slow, control_dir: f.ssh.control_dir.clone() };
+        let ssh = Ssh { bin: slow, control_dir: f.ssh.control_dir.clone(), known_hosts: None };
         let src = f.dir.path().join("s");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("a"), "x").unwrap();
