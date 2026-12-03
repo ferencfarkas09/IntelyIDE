@@ -17,6 +17,10 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 - Editor: a file could open with an empty editor although it had content, every time after "Reveal" on a secret file such as `.env` and whenever the file took a moment to read. The editor now always shows the text, or a message that says why it cannot and what to do.
 
+### Security
+
+- Dependencies: `url` 2.5.9 (RUSTSEC-2026-0592, stack overflow in `Url::origin()`), `cookie` 0.18.3 (RUSTSEC-2026-0594), `snow` 0.10.3 (RUSTSEC-2026-0626, handshake rollback) and, through it, `curve25519-dalek` 5.1.0 (RUSTSEC-2026-0620); `pin-project-lite` 0.2.19 replaces a yanked release. No `deny.toml` ignore was needed.
+
 ## [1.15.0] - 2026-11-13
 
 ### Added
