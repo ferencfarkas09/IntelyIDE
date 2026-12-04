@@ -36,7 +36,7 @@
   "loops.canvas.chip.timeout": "{secs}s limit",
   "loops.canvas.run.pending": "pending",
   "loops.canvas.run.running": "running",
-  "loops.canvas.run.waiting": "waiting for you",
+  "loops.canvas.run.waiting": "needs you",
   "loops.canvas.run.done": "done",
   "loops.canvas.run.failed": "failed",
   "loops.canvas.run.skipped": "skipped",

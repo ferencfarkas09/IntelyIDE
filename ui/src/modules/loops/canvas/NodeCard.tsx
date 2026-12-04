@@ -69,7 +69,7 @@ function chipsFor(spec: NodeSpec, node: Node, runMode: boolean, resolveTitle: (i
     case "script":
       return { row1: [{ text: spec.argv.length ? spec.argv.join(" ") : "—", tone: "plain" }], row2: runMode ? [] : [{ text: t("loops.canvas.chip.timeout", { secs: spec.timeoutSecs }) }] };
     case "humanGate":
-      return { row1: [{ text: t("loops.canvas.chip.gate"), tone: "warn" }], row2: [], line: spec.message };
+      return { row1: [{ text: t("loops.canvas.chip.gate"), tone: "warn" }], row2: [], line: runMode ? undefined : spec.message };
     case "join":
       return { row1: [{ text: t(spec.mode === "all" ? "loops.canvas.chip.joinAll" : "loops.canvas.chip.joinAny") }], row2: [] };
     case "deliver":

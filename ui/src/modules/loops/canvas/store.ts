@@ -332,8 +332,8 @@ export function createCanvasStore(opts: CanvasOptions) {
   }
 
   // ---- viewport ----------------------------------------------------------------------------------------------------
-  function fitAll(): void {
-    setView(fit(boundsOf(basePos()), size()));
+  function fitAll(readable = false): void {
+    setView(fit(boundsOf(basePos()), size(), 56, 1.1, readable ? 0.6 : 0));
   }
   function fitSelection(): void {
     const ids = selection().nodes;
@@ -346,7 +346,7 @@ export function createCanvasStore(opts: CanvasOptions) {
     setSize(s);
     if (!fitted && s.w > 0 && s.h > 0) {
       fitted = true;
-      fitAll();
+      fitAll(true); // the first view stays readable; the Fit button shows everything
     }
   }
   const wheel = (e: Parameters<typeof wheelView>[1], at: Pt) => setView(wheelView(view(), e, at));
@@ -509,7 +509,7 @@ export function createCanvasStore(opts: CanvasOptions) {
       case "0":
         return resetZoom(), true;
       case "f":
-        return e.shiftKey ? fitSelection() : fitAll(), true;
+        return e.shiftKey ? fitSelection() : fitAll(false), true;
       default:
         return false;
     }

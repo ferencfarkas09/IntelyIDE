@@ -368,7 +368,7 @@ describe("<LoopCanvas>", () => {
     const tests = container.querySelector('.lc-node[data-id="tests"]')!;
     expect(tests.getAttribute("data-status")).toBe("failed");
     expect(tests.querySelector(".lc-status")!.textContent).toBe("failed · 1/3");
-    expect(container.querySelector('.lc-node[data-id="approve-result"] .lc-status')!.textContent).toBe("waiting for you · 1/3");
+    expect(container.querySelector('.lc-node[data-id="approve-result"] .lc-status')!.textContent).toBe("needs you · 1/3");
     expect(container.querySelector('.lc-node[data-id="impl-api"]')!.textContent).toContain("v1");
     expect(container.querySelector('.lc-node[data-id="impl-api"]')!.textContent).toContain("v2");
     expect(container.querySelector('.lc-node[data-id="impl-api"]')!.getAttribute("aria-label")).toMatch(/done\. attempt 2\/4/);

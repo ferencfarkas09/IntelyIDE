@@ -29,9 +29,12 @@ export function zoomAt(v: View, at: Pt, factor: number): View {
 export const panBy = (v: View, dx: number, dy: number): View => ({ ...v, x: v.x + dx, y: v.y + dy });
 
 /** The view that shows `bounds` entirely, centred, with `pad` screen pixels around. An empty graph gives the origin at 100%. */
-export function fit(bounds: Rect | null, size: Size, pad = 56, maxK = 1.1): View {
+export function fit(bounds: Rect | null, size: Size, pad = 56, maxK = 1.1, minK = 0): View {
   if (!bounds || size.w <= 0 || size.h <= 0) return { x: pad, y: pad, k: 1 };
-  const k = clampK(Math.min(maxK, (size.w - 2 * pad) / Math.max(1, bounds.w), (size.h - 2 * pad) / Math.max(1, bounds.h)));
+  const natural = Math.min(maxK, (size.w - 2 * pad) / Math.max(1, bounds.w), (size.h - 2 * pad) / Math.max(1, bounds.h));
+  const k = clampK(Math.max(minK, natural));
+  // A floor larger than the natural zoom means the graph does not fit: show its start (top left) at a readable size.
+  if (k > natural + 1e-9) return { k, x: pad - bounds.x * k, y: Math.max(pad, (size.h - bounds.h * k) / 2) - bounds.y * k };
   return { k, x: (size.w - bounds.w * k) / 2 - bounds.x * k, y: (size.h - bounds.h * k) / 2 - bounds.y * k };
 }
 
