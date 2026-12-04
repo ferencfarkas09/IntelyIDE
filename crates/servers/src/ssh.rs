@@ -1,9 +1,13 @@
 //! The system `ssh` binary: argument vectors, one-shot execution with a wall-clock timeout, tar upload, error classes.
 //!
-//! No secrets pass through here. Authentication is the user's key or agent (`BatchMode=yes` forbids prompts), so
-//! stderr is returned as it is (capped).
+//! A server's `auth` decides how ssh signs in. `key` (the default) is the user's key or agent: `BatchMode=yes` forbids prompts and no secret passes
+//! through here. `password` is a password from the OS vault, handed to ssh through askpass and a FIFO ([`crate::auth`]): one attempt, never
+//! retried, and every byte ssh prints is masked with the password before it is kept. See [`Ssh::bootstrap_command`] for the one-time password
+//! of the key install.
 
-use crate::cfg::{validate_remote_path, ServerCfg};
+use crate::auth::{needs_sign_in_error, AskpassSession, Credentials, Password, WRITER_DEADLINE};
+use crate::cfg::{validate_remote_path, AuthMode, ServerCfg};
+use crate::mask::Masker;
 use intely_core::jail::{Jail, Mode};
 use crate::quote::sh_quote_path_for_remote;
 use serde::Serialize;
@@ -12,8 +16,29 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+/// A test double of `ssh` carries this text in its first 4 KiB (a comment line is enough). The test jail runs no other `ssh` program.
+pub const TEST_DOUBLE_MARKER: &str = "intely-ssh-test-double";
+
+/// See [`Ssh::check_jail`]: an absolute path to a regular file that is under the fixture root of the process-wide jail or has the marker.
+pub(crate) fn is_test_double(bin: &Path) -> bool {
+    use std::io::Read;
+    if !bin.is_absolute() {
+        return false;
+    }
+    let Ok(meta) = std::fs::metadata(bin) else { return false };
+    if !meta.is_file() {
+        return false;
+    }
+    if Jail::global().in_fixture(bin) {
+        return true;
+    }
+    let mut head = Vec::new();
+    std::fs::File::open(bin).and_then(|f| f.take(4096).read_to_end(&mut head)).is_ok() && String::from_utf8_lossy(&head).contains(TEST_DOUBLE_MARKER)
+}
 
 /// Own process group on Unix (so the whole tree can be killed); no console window on Windows.
 fn new_group(cmd: &mut Command) -> &mut Command {
@@ -48,6 +73,12 @@ pub struct Ssh {
     pub known_hosts: Option<PathBuf>,
     /// The jail mode this `Ssh` obeys. `None` = the process-wide jail (`INTELY_READONLY`, `INTELY_E2E`); tests set one.
     pub jail_mode: Option<Mode>,
+    /// Where the passwords of `auth: password` servers come from, and where "Needs sign-in" is kept. `None` = no password server can connect.
+    pub credentials: Option<Arc<dyn Credentials>>,
+    /// A private folder of this user for the askpass sessions of password logins ([`crate::auth::private_root`]). `None` = no password login.
+    pub askpass_root: Option<PathBuf>,
+    /// Why the app's own known_hosts file could not be used (set by [`Ssh::with_known_hosts_or_note`]); shown on the server card, never silent.
+    pub known_hosts_problem: Option<String>,
 }
 
 impl Ssh {
@@ -62,7 +93,28 @@ impl Ssh {
             Some(b) if !b.is_empty() => PathBuf::from(b),
             _ => PathBuf::from("ssh"),
         };
-        Self { bin, control_dir: control_dir.into(), known_hosts: None, jail_mode: None }
+        Self { bin, control_dir: control_dir.into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None }
+    }
+
+    /// The same, with the credentials of password servers and the private folder of their askpass sessions.
+    pub fn with_credentials(mut self, credentials: Arc<dyn Credentials>, askpass_root: impl Into<PathBuf>) -> Self {
+        self.credentials = Some(credentials);
+        self.askpass_root = Some(askpass_root.into());
+        self
+    }
+
+    /// [`Ssh::with_known_hosts`], but a refused path is not swallowed: the user's own known_hosts file is still read (strict checking stays on), and
+    /// the reason is kept in [`Ssh::known_hosts_problem`] so the app can log it and the server card can show a warning.
+    pub fn with_known_hosts_or_note(self, file: impl Into<PathBuf>) -> Self {
+        let file = file.into();
+        match self.clone().with_known_hosts(file.clone()) {
+            Ok(ok) => ok,
+            Err(e) => {
+                let mut me = self;
+                me.known_hosts_problem = Some(format!("{}: {}", file.display(), e.detail));
+                me
+            }
+        }
     }
 
     /// The same, with the app-owned known_hosts file (consulted before `~/.ssh/known_hosts`). The path must be absolute and free of quotes,
@@ -82,16 +134,18 @@ impl Ssh {
     }
 
     /// A jail allows no connection to a server. `INTELY_READONLY` refuses always; `INTELY_E2E` refuses unless `INTELY_SSH_BIN` named a
-    /// test double (this `Ssh` was given another program than the plain `ssh`). Every way to start `ssh` (`command`, `exec`, `exec_with`,
-    /// `push_tar`) calls this first, so no caller (probe, setup, the sidecar start, the shim upload ...) can forget it.
+    /// **test double**: an absolute path to a regular file that either sits under the jail's fixture root or carries the marker
+    /// [`TEST_DOUBLE_MARKER`] in its first 4 KiB (a program name such as `ssh` or `/usr/bin/ssh` is never a double). Every way to start `ssh`
+    /// (`command`, `exec`, `exec_with`, `push_tar`, `bootstrap_command`) calls this first, so no caller (probe, setup, the sidecar start, the shim
+    /// upload ...) can forget it.
     pub fn check_jail(&self) -> Result<(), SshError> {
         let mode = self.jail_mode.unwrap_or_else(|| Jail::global().mode());
         let refuse = |why: &str| Err(SshError { kind: SshErrorKind::Jailed, detail: why.into(), hint: SshErrorKind::Jailed.hint("", None) });
         match mode {
             Mode::Off => Ok(()),
             Mode::ReadOnly => refuse("read-only mode (INTELY_READONLY): no connection to a server is made"),
-            Mode::E2e if self.bin == Path::new("ssh") => refuse("test jail (INTELY_E2E): no connection to a server is made (a test double must be named by INTELY_SSH_BIN)"),
-            Mode::E2e => Ok(()),
+            Mode::E2e if is_test_double(&self.bin) => Ok(()),
+            Mode::E2e => refuse("test jail (INTELY_E2E): no connection to a server is made (INTELY_SSH_BIN must name a test double: a file under the fixture root, or one that contains the marker `intely-ssh-test-double`)"),
         }
     }
 
@@ -113,12 +167,34 @@ impl Ssh {
 
     /// Options, optional port, `--` and the destination. The remote command is appended by the caller as ONE argument.
     pub fn base_args(&self, cfg: &ServerCfg) -> Vec<OsString> {
+        self.args(cfg, Login::Normal)
+    }
+
+    /// The host key name ssh looks a server up under when the entry has an explicit port: `host` on port 22, `[host]:port` otherwise, exactly the
+    /// name the wizard saved the key under. It is pinned with `HostKeyAlias`, so a `HostKeyAlias` of the user's ssh config (`Host *
+    /// HostKeyAlias shared`, which would make every server share one key entry) cannot move the lookup. An entry without a port is left to ssh
+    /// (a destination that is an alias of `~/.ssh/config` keeps working with the key a terminal saved under its `HostName`).
+    pub fn host_key_alias(cfg: &ServerCfg) -> Option<String> {
+        let port = cfg.port?;
+        let host = cfg.destination.rsplit('@').next()?;
+        intely_ssh_trust::host_ok(host).then(|| intely_ssh_trust::knownhosts::host_pattern(host, port))
+    }
+
+    fn args(&self, cfg: &ServerCfg, login: Login) -> Vec<OsString> {
+        let password = login == Login::Bootstrap || cfg.auth == AuthMode::Password;
         // `-a` and `-x`, and the options after them, switch off what a `Host *` line of the user's `~/.ssh/config` may have switched on: the agent
         // that is forwarded to a server would let the agent running there sign in as the user to other machines, and a forwarded port or
         // a local command is not what this connection is for. The first value of an option wins, and the command line is read first.
         let mut a: Vec<OsString> = vec!["-T".into(), "-a".into(), "-x".into()];
+        // `KnownHostsCommand` (OpenSSH 8.5+) would let a config line ask a program for host keys; an older ssh does not know the option, which
+        // `IgnoreUnknown` (first, it only applies to what follows) turns from a fatal "Bad configuration option" into nothing.
+        for o in ["IgnoreUnknown=KnownHostsCommand", "KnownHostsCommand=none"] {
+            a.push("-o".into());
+            a.push(o.into());
+        }
+        let batch = if password { "BatchMode=no" } else { "BatchMode=yes" };
         for o in [
-            "BatchMode=yes",
+            batch,
             "ConnectTimeout=10",
             "ServerAliveInterval=15",
             "ServerAliveCountMax=3",
@@ -140,9 +216,29 @@ impl Ssh {
             a.push("-o".into());
             a.push(o.into());
         }
+        if password {
+            // exactly one attempt with exactly one password: no key or agent first, one prompt, one connection attempt. (The FIFO of the askpass
+            // session is read once, so a second prompt gets nothing whatever ssh does.)
+            for o in ["PubkeyAuthentication=no", "PreferredAuthentications=password,keyboard-interactive", "NumberOfPasswordPrompts=1", "ConnectionAttempts=1"] {
+                a.push("-o".into());
+                a.push(o.into());
+            }
+        } else if let Some(f) = cfg.identity_file.as_deref() {
+            // the entry's own key, and no other: an agent holding many keys must not make the server count a dozen failed attempts
+            a.push("-o".into());
+            a.push("IdentitiesOnly=yes".into());
+            a.push("-i".into());
+            a.push(intely_ssh_trust::pct(f).into());
+        }
+        if let Some(alias) = Self::host_key_alias(cfg) {
+            let mut o = OsString::from("HostKeyAlias=");
+            o.push(alias);
+            a.push("-o".into());
+            a.push(o);
+        }
         a.push("-o".into());
         a.push(self.known_hosts_option());
-        if self.control_dir.as_os_str().is_empty() {
+        if self.control_dir.as_os_str().is_empty() || login == Login::Bootstrap {
             for o in ["ControlMaster=no", "ControlPath=none"] {
                 a.push("-o".into());
                 a.push(o.into());
@@ -166,16 +262,80 @@ impl Ssh {
         a
     }
 
-    /// A ready `Command` with piped stdio for a long-running remote process (the sidecar). The remote command is one
-    /// argument and the destination always follows `--`. The caller has validated `cfg`.
-    pub fn command(&self, cfg: &ServerCfg, remote_command: &str) -> Result<Command, SshError> {
+    /// The password of a `password` server, ready for ONE ssh: the askpass session (helper, FIFO, one-shot writer) and the masker. `Ok(None)` for a key
+    /// server. A server that needs a sign-in, a missing password and a missing vault all refuse here, before any process starts.
+    fn prepare_password(&self, cfg: &ServerCfg) -> Result<Option<Prepared>, SshError> {
+        if cfg.auth != AuthMode::Password {
+            return Ok(None);
+        }
+        let creds = self.credentials.as_ref().ok_or_else(|| needs_sign_in_error("no password store is available"))?;
+        if creds.needs_sign_in(&cfg.id) {
+            return Err(needs_sign_in_error("the last password login failed, so nothing connects to this server until you sign in again"));
+        }
+        let root = self.askpass_root.as_deref().ok_or_else(|| SshError::other("password sign-in is not available here".into()))?;
+        // a shared connection means one login for many commands; without one every command would be another password attempt
+        if self.control_dir.as_os_str().is_empty() {
+            return Err(SshError::other("password sign-in needs the shared connection folder, which could not be made".into()));
+        }
+        let password = creds
+            .password(&cfg.id)
+            .map_err(|_| SshError::other("the saved password could not be read from the vault".into()))?
+            .ok_or_else(|| needs_sign_in_error("no password is saved for this server"))?;
+        let (user, host) = login_parts(cfg).ok_or_else(|| SshError::invalid("a password server needs user@host".into()))?;
+        let prompt_host = Self::host_key_alias(cfg).unwrap_or_else(|| host.to_string());
+        let session = AskpassSession::start(root, user, &prompt_host, &password, WRITER_DEADLINE)?;
+        Ok(Some(Prepared { session, masker: Masker::new(&[password.expose()]) }))
+    }
+
+    /// The `Command` of one ssh and what belongs to it (the password session of a `password` server).
+    fn command_prepared(&self, cfg: &ServerCfg, remote_command: &str) -> Result<(Command, Option<Prepared>), SshError> {
         self.check_jail()?;
+        let prepared = self.prepare_password(cfg)?;
         let mut c = Command::new(&self.bin);
         c.args(self.base_args(cfg))
             .arg(remote_command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(p) = &prepared {
+            c.envs(p.session.env().iter().map(|(k, v)| (k, v)));
+        }
+        Ok((c, prepared))
+    }
+
+    /// "Needs sign-in": a failed login of a `password` server stops every further ssh for it until the person signs in.
+    fn note_failure(&self, cfg: &ServerCfg, e: &SshError) {
+        if cfg.auth == AuthMode::Password && e.kind == SshErrorKind::Auth {
+            if let Some(c) = &self.credentials {
+                c.set_needs_sign_in(&cfg.id, true);
+            }
+        }
+    }
+
+    /// Ends a one-shot ssh: the password session stops, everything it printed is masked, and the result is judged.
+    fn conclude(&self, cfg: &ServerCfg, prepared: Option<Prepared>, mut raw: Raw, timeout: Duration) -> Result<ExecOut, SshError> {
+        if let Some(p) = prepared {
+            p.session.finish();
+            raw.stdout = p.masker.mask_bytes(&raw.stdout);
+            raw.stderr = p.masker.mask_bytes(&raw.stderr);
+        }
+        let res = finish(raw, cfg, timeout);
+        if let Err(e) = &res {
+            self.note_failure(cfg, e);
+        }
+        res
+    }
+
+    /// A ready `Command` with piped stdio for a long-running remote process (the sidecar). The remote command is one
+    /// argument and the destination always follows `--`. The caller has validated `cfg`.
+    ///
+    /// For a `password` server the password session is detached: the one-shot writer ends by itself (when ssh has read the password, or after
+    /// [`WRITER_DEADLINE`]). What this process prints is the remote command's own output and cannot be masked here.
+    pub fn command(&self, cfg: &ServerCfg, remote_command: &str) -> Result<Command, SshError> {
+        let (c, prepared) = self.command_prepared(cfg, remote_command)?;
+        if let Some(p) = prepared {
+            p.session.detach();
+        }
         Ok(c)
     }
 
@@ -185,9 +345,9 @@ impl Ssh {
     /// The script reads stdin itself, so any command in it that might read stdin needs `</dev/null`.
     pub fn exec(&self, cfg: &ServerCfg, script: &str, timeout: Duration) -> Result<ExecOut, SshError> {
         cfg.validate().map_err(|e| SshError::invalid(e.to_string()))?;
-        let raw = run(self.command(cfg, "sh -s")?, Input::Bytes(script.as_bytes()), timeout, None)
-            .map_err(|e| SshError::spawn(&self.bin, &e))?;
-        finish(raw, cfg, timeout)
+        let (cmd, prepared) = self.command_prepared(cfg, "sh -s")?;
+        let raw = run(cmd, Input::Bytes(script.as_bytes()), timeout, None).map_err(|e| SshError::spawn(&self.bin, &e))?;
+        self.conclude(cfg, prepared, raw, timeout)
     }
 
     /// Runs `remote_command` (ONE shell word list the caller has quoted) with `input` on its stdin and at most `cap` bytes of stdout kept.
@@ -195,7 +355,42 @@ impl Ssh {
     /// returned in [`ExecOut`]; ssh's own failures, spawn errors and timeouts are errors.
     pub fn exec_with(&self, cfg: &ServerCfg, remote_command: &str, input: &[u8], timeout: Duration, cap: usize) -> Result<ExecOut, SshError> {
         cfg.validate().map_err(|e| SshError::invalid(e.to_string()))?;
-        let raw = run_cap(self.command(cfg, remote_command)?, Input::Bytes(input), timeout, None, cap).map_err(|e| SshError::spawn(&self.bin, &e))?;
+        let (cmd, prepared) = self.command_prepared(cfg, remote_command)?;
+        let raw = run_cap(cmd, Input::Bytes(input), timeout, None, cap).map_err(|e| SshError::spawn(&self.bin, &e))?;
+        self.conclude(cfg, prepared, raw, timeout)
+    }
+
+    /// The ssh of a ONE-TIME password: `BatchMode=no`, no key, no agent, one prompt, one connection attempt, never multiplexed. The password goes to
+    /// ssh through the askpass session only (a FIFO that is read once), never an argument or an environment variable, and it is not saved anywhere
+    /// by this call. Nothing in this crate retries it: a failed attempt is the caller's result, and the next attempt is the person's decision.
+    /// The jail is asked first, like for every other way to start `ssh`. The host key rules are the same as for any connection.
+    pub fn bootstrap_command(&self, cfg: &ServerCfg, remote_command: &str, password: &Password) -> Result<Bootstrap, SshError> {
+        self.check_jail()?;
+        let root = self.askpass_root.as_deref().ok_or_else(|| SshError::other("password sign-in is not available here".into()))?;
+        let (user, host) = login_parts(cfg).ok_or_else(|| SshError::invalid("a password login needs user@host".into()))?;
+        let prompt_host = Self::host_key_alias(cfg).unwrap_or_else(|| host.to_string());
+        let session = AskpassSession::start(root, user, &prompt_host, password, WRITER_DEADLINE)?;
+        let mut c = Command::new(&self.bin);
+        c.args(self.args(cfg, Login::Bootstrap))
+            .arg(remote_command)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .envs(session.env().iter().map(|(k, v)| (k, v)));
+        Ok(Bootstrap { command: c, prepared: Prepared { session, masker: Masker::new(&[password.expose()]) } })
+    }
+
+    /// Runs `script` (on stdin of `sh -s`) with a one-time password: [`Ssh::bootstrap_command`], run once, masked. A non-zero exit of the script is
+    /// returned in [`ExecOut`]; ssh's own failure (exit 255, for example a wrong password) is an error. The password is never kept.
+    pub fn bootstrap_exec(&self, cfg: &ServerCfg, script: &str, password: &Password, timeout: Duration) -> Result<ExecOut, SshError> {
+        cfg.validate().map_err(|e| SshError::invalid(e.to_string()))?;
+        let b = self.bootstrap_command(cfg, "sh -s", password)?;
+        let raw = run(b.command, Input::Bytes(script.as_bytes()), timeout, None).map_err(|e| SshError::spawn(&self.bin, &e))?;
+        // (a failed one-time login is the caller's result; it sets no "Needs sign-in", which is the state of a saved password)
+        let mut raw = raw;
+        b.prepared.session.finish();
+        raw.stdout = b.prepared.masker.mask_bytes(&raw.stdout);
+        raw.stderr = b.prepared.masker.mask_bytes(&raw.stderr);
         finish(raw, cfg, timeout)
     }
 
@@ -216,7 +411,7 @@ impl Ssh {
         }
         let q = sh_quote_path_for_remote(remote_dir);
         // (built, and the jail asked, before the local tar starts)
-        let ssh_cmd = self.command(cfg, &format!("mkdir -p {q} && tar -C {q} -xf -"))?;
+        let (ssh_cmd, prepared) = self.command_prepared(cfg, &format!("mkdir -p {q} && tar -C {q} -xf -"))?;
         let mut tar = Command::new("tar");
         tar.arg("-C")
             .arg(local_dir)
@@ -238,7 +433,12 @@ impl Ssh {
         let raw = run(ssh_cmd, Input::Pipe(tar_out), timeout, Some(tar_pid));
         let tar_status = wait_until(&mut tar_child, Instant::now() + Duration::from_secs(5), tar_pid);
         let tar_stderr = collect(tar_err, Duration::from_secs(1)).0;
-        let raw = raw.map_err(|e| SshError::spawn(&self.bin, &e))?;
+        let mut raw = raw.map_err(|e| SshError::spawn(&self.bin, &e))?;
+        if let Some(p) = prepared {
+            p.session.finish();
+            raw.stdout = p.masker.mask_bytes(&raw.stdout);
+            raw.stderr = p.masker.mask_bytes(&raw.stderr);
+        }
         if raw.timed_out {
             return Err(SshError::timeout(timeout));
         }
@@ -250,10 +450,44 @@ impl Ssh {
             )));
         }
         if raw.code != Some(0) {
-            return Err(SshError::from_raw(&raw, cfg));
+            let e = SshError::from_raw(&raw, cfg);
+            self.note_failure(cfg, &e);
+            return Err(e);
         }
         Ok(())
     }
+}
+
+/// How the arguments are built: for the usual login of the server's `auth`, or for the one-time password login of the key install.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Login {
+    Normal,
+    Bootstrap,
+}
+
+/// What belongs to one `ssh` of a password login.
+struct Prepared {
+    session: AskpassSession,
+    masker: Masker,
+}
+
+/// A prepared one-time password ssh ([`Ssh::bootstrap_command`]).
+pub struct Bootstrap {
+    command: Command,
+    prepared: Prepared,
+}
+
+impl Bootstrap {
+    /// The command (not started yet): for a test that wants to look at its arguments and environment.
+    pub fn command(&self) -> &Command {
+        &self.command
+    }
+}
+
+/// `user` and `host` of a `user@host` destination.
+pub(crate) fn login_parts(cfg: &ServerCfg) -> Option<(&str, &str)> {
+    let (user, host) = cfg.destination.split_once('@')?;
+    (!user.is_empty() && intely_ssh_trust::host_ok(host)).then_some((user, host))
 }
 
 fn tar_entry_ok(e: &str) -> bool {
@@ -307,6 +541,8 @@ pub enum SshErrorKind {
     Refused,
     /// A jail (`INTELY_READONLY`, `INTELY_E2E`) allows no connection to a server; nothing was started.
     Jailed,
+    /// The server's login failed before (or has no saved password), so nothing connects to it until the person signs in; nothing was started.
+    NeedsSignIn,
     /// Anything else (including invalid input and spawn errors).
     Other,
 }
@@ -323,6 +559,7 @@ impl SshErrorKind {
             Self::Dns => "dns",
             Self::Refused => "refused",
             Self::Jailed => "jailed",
+            Self::NeedsSignIn => "needs_sign_in",
             Self::Other => "other",
         }
     }
@@ -337,6 +574,7 @@ impl SshErrorKind {
             Self::Dns => "The host name could not be resolved",
             Self::Refused => "The connection was refused",
             Self::Jailed => "A jail allows no connection to a server",
+            Self::NeedsSignIn => "This server needs you to sign in",
             Self::Other => "The ssh command failed",
         }
     }
@@ -361,7 +599,8 @@ impl SshErrorKind {
                 "do not connect until you know why: ask whoever runs the server, and only if the change is expected remove the old line from known_hosts ({remove})"
             )),
             Self::Jailed => Some("start the app without INTELY_READONLY / INTELY_E2E to connect to a server".into()),
-            Self::Auth => Some("ssh needs a key or agent that logs in without a password".into()),
+            Self::NeedsSignIn => Some("open Settings > Servers and sign in again; nothing connects to this server until you do, so a wrong password is not tried again and again".into()),
+            Self::Auth => Some("ssh needs a key or agent that logs in without a password (or, for a password server, the right password)".into()),
             Self::Timeout => Some("check that the server is up and reachable from this machine".into()),
             Self::Dns => Some("check the host name, or use an alias from ~/.ssh/config".into()),
             Self::Refused => Some("check the port and that sshd is running on the server".into()),
@@ -630,7 +869,7 @@ fn why_not_private(meta: &std::fs::Metadata, uid: u32) -> Option<&'static str> {
 
 #[cfg(unix)]
 /// Makes `dir` a folder of this user that nobody else can enter, or says why it cannot be one.
-fn claim_dir(dir: &Path, uid: u32) -> std::io::Result<()> {
+pub(crate) fn claim_dir(dir: &Path, uid: u32) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     match std::fs::DirBuilder::new().mode(0o700).create(dir) {
@@ -710,7 +949,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn base_args_shape() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
         let a = strs(ssh.base_args(&cfg(None)));
         assert_eq!(a[0], "-T");
         // no forwarding of any kind, whatever the user's ssh config says
@@ -737,6 +976,38 @@ mod tests {
         assert!(!a.contains(&"-p".to_string()));
         assert_eq!(a[a.len() - 2], "--");
         assert_eq!(a[a.len() - 1], "big.example.com");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn host_key_lookup_options_the_key_and_the_password_options_are_on_the_command_line() {
+        let ssh = Ssh::from_bin(None, PathBuf::from("/tmp/cd"));
+        let args = |c: &ServerCfg| strs(ssh.base_args(c));
+        let has = |a: &[String], o: &str| a.iter().position(|x| x == o).is_some_and(|i| a[i - 1] == "-o");
+        // the option that lets a program answer host key questions is switched off, and an old ssh that does not know it is told to ignore it first
+        let a = args(&cfg(None));
+        let (ign, none) = (a.iter().position(|x| x == "IgnoreUnknown=KnownHostsCommand").unwrap(), a.iter().position(|x| x == "KnownHostsCommand=none").unwrap());
+        assert!(ign < none);
+        // the lookup name is pinned only for an entry with a port: `host` on 22, `[host]:port` otherwise
+        assert!(!a.iter().any(|x| x.starts_with("HostKeyAlias=")));
+        assert!(has(&args(&cfg(Some(2222))), "HostKeyAlias=big.example.com") == false && has(&args(&cfg(Some(2222))), "HostKeyAlias=[big.example.com]:2222"));
+        assert!(has(&args(&cfg(Some(22))), "HostKeyAlias=big.example.com"));
+        assert_eq!(Ssh::host_key_alias(&ServerCfg { destination: "dev@Big.Example.com".into(), port: Some(2222), ..test_cfg() }).as_deref(), Some("[big.example.com]:2222"));
+        assert_eq!(Ssh::host_key_alias(&ServerCfg { destination: "dev@[::1]".into(), port: Some(22), ..test_cfg() }), None);
+        // a key of its own: only that one, `%` escaped
+        let key = ServerCfg { identity_file: Some("/s/a b/%d/id".into()), ..cfg(None) };
+        let a = args(&key);
+        assert!(has(&a, "IdentitiesOnly=yes") && has(&a, "BatchMode=yes"));
+        assert_eq!(a[a.iter().position(|x| x == "-i").unwrap() + 1], "/s/a b/%%d/id");
+        // a password server: no key, one prompt, one attempt, BatchMode off
+        let pw = ServerCfg { auth: AuthMode::Password, identity_file: Some("/s/id".into()), destination: "dev@big.example.com".into(), port: Some(22), ..test_cfg() };
+        let a = args(&pw);
+        for o in ["BatchMode=no", "PubkeyAuthentication=no", "NumberOfPasswordPrompts=1", "ConnectionAttempts=1", "PreferredAuthentications=password,keyboard-interactive"] {
+            assert!(has(&a, o), "{o} in {a:?}");
+        }
+        assert!(!a.contains(&"-i".to_string()) && !has(&a, "BatchMode=yes"));
+        // and the secret is nowhere: no argument of any entry carries more than names and paths
+        assert!(a.iter().all(|x| !x.contains("password=")));
     }
 
     #[cfg(unix)]
@@ -795,7 +1066,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn without_a_control_folder_connections_are_not_shared() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: PathBuf::new(), known_hosts: None, jail_mode: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: PathBuf::new(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
         let a = strs(ssh.base_args(&cfg(None)));
         assert!(a.contains(&"ControlMaster=no".to_string()) && a.contains(&"ControlPath=none".to_string()), "{a:?}");
         assert!(!a.iter().any(|x| x.starts_with("ControlMaster=auto") || x.starts_with("ControlPersist")), "{a:?}");
@@ -867,14 +1138,14 @@ mod tests {
         let dirs = default_control_dirs();
         assert!(!dirs.is_empty());
         for d in dirs {
-            assert!(Ssh { bin: "ssh".into(), control_dir: d.clone(), known_hosts: None, jail_mode: None }.control_path_fits(), "{}", d.display());
+            assert!(Ssh { bin: "ssh".into(), control_dir: d.clone(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None }.control_path_fits(), "{}", d.display());
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn port_comes_before_the_separator() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
         let a = strs(ssh.base_args(&cfg(Some(2222))));
         let p = a.iter().position(|x| x == "-p").unwrap();
         let d = a.iter().position(|x| x == "--").unwrap();
@@ -885,7 +1156,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hostile_destination_stays_after_the_separator_as_one_argument() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
         let c = ServerCfg { destination: "-oProxyCommand=touch /tmp/x".into(), ..test_cfg() };
         let a = strs(ssh.base_args(&c));
         let d = a.iter().position(|x| x == "--").unwrap();
@@ -897,7 +1168,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn command_has_one_remote_argument_and_piped_stdio() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
         let cmd = ssh.command(&cfg(Some(22)), "sh -c 'echo; ls'").unwrap();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args.last().unwrap(), "sh -c 'echo; ls'");
@@ -961,7 +1232,7 @@ mod tests {
         );
         assert_eq!(
             SshErrorKind::Auth.hint("x", None).unwrap(),
-            "ssh needs a key or agent that logs in without a password"
+            "ssh needs a key or agent that logs in without a password (or, for a password server, the right password)"
         );
         assert!(SshErrorKind::Other.hint("x", None).is_none());
         for k in [SshErrorKind::HostKey, SshErrorKind::Auth, SshErrorKind::Timeout, SshErrorKind::Dns, SshErrorKind::Refused] {
@@ -1039,7 +1310,7 @@ mod tests {
     #[test]
     fn exec_with_a_missing_ssh_binary_is_an_error_not_a_panic() {
         let f = Fake::new();
-        let ssh = Ssh { bin: "/nonexistent/ssh-binary".into(), control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None };
+        let ssh = Ssh { bin: "/nonexistent/ssh-binary".into(), control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
         let e = ssh.exec(&f.cfg, "true", Duration::from_secs(5)).unwrap_err();
         assert!(e.detail.contains("cannot start"));
     }
@@ -1116,7 +1387,7 @@ mod tests {
         let f = Fake::new();
         let slow = f.dir.path().join("slow-ssh");
         write_exec(&slow, "#!/bin/sh\nsleep 30\n");
-        let ssh = Ssh { bin: slow, control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None };
+        let ssh = Ssh { bin: slow, control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
         let src = f.dir.path().join("s");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("a"), "x").unwrap();

@@ -421,7 +421,7 @@ mod tests {
     #[test]
     fn a_hidden_folder_is_not_a_repository_name() {
         let ssh = Ssh::from_bin(Some("/nonexistent/ssh".into()), std::path::PathBuf::new());
-        let cfg = ServerCfg { id: "s".into(), name: "S".into(), destination: "dev@host".into(), port: None, root: "~".into(), max_agents: 1, enabled: true, repo_paths: Default::default() };
+        let cfg = ServerCfg { id: "s".into(), name: "S".into(), destination: "dev@host".into(), port: None, root: "~".into(), max_agents: 1, enabled: true, repo_paths: Default::default(), ..Default::default() };
         assert!(repo_states(&ssh, &cfg, &[".ssh".to_string()]).is_err());
         assert!(clone_repo(&ssh, &cfg, ".aws", "https://example.com/o/r.git").is_err());
     }

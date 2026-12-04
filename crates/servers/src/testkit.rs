@@ -20,6 +20,7 @@ pub fn test_cfg() -> ServerCfg {
         max_agents: 4,
         enabled: true,
         repo_paths: Default::default(),
+        ..Default::default()
     }
 }
 
@@ -47,6 +48,8 @@ pub struct Fake {
     pub stubs: PathBuf,
     pub ssh: Ssh,
     pub cfg: ServerCfg,
+    /// The fake's own folder (log, switches).
+    pub root: PathBuf,
 }
 
 impl Fake {
@@ -61,10 +64,16 @@ impl Fake {
         let bin = root.join("fake-ssh");
         let script = format!(
             r#"#!/bin/sh
+# intely-ssh-test-double
+FAKE='{root}'
+batch=yes; npp=3; alias=; key=
+{{ printf 'ARGV:'; for a in "$@"; do printf ' [%s]' "$a"; done; printf '\n'; env | sed 's/^/ENV: /'; }} >> "$FAKE/ssh.log"
 while [ $# -gt 0 ]; do
   case "$1" in
     --) shift; break;;
-    -o|-p|-i|-J|-F) shift 2;;
+    -o) case "$2" in BatchMode=*) batch=${{2#*=}};; NumberOfPasswordPrompts=*) npp=${{2#*=}};; HostKeyAlias=*) alias=${{2#*=}};; esac; shift 2;;
+    -i) key="$2"; shift 2;;
+    -p|-J|-F) shift 2;;
     -*) shift;;
     *) break;;
   esac
@@ -77,11 +86,34 @@ case "$dest" in
   badkey.test) echo "Host key verification failed." >&2; exit 255;;
   denied.test) echo "dev@$dest: Permission denied (publickey,password)." >&2; exit 255;;
 esac
+# a server that only takes a password: asks askpass like ssh does (the exact prompt, the number of prompts it was given) and compares the hash
+if [ -f "$FAKE/pwhash" ] && [ "$batch" = no ]; then
+  want=$(cat "$FAKE/pwhash"); i=0; ok=0
+  user=${{dest%%@*}}; host=${{dest#*@}}; phost=${{alias:-$host}}
+  while [ $i -lt $npp ]; do
+    i=$((i+1))
+    got=$("$SSH_ASKPASS" "${{user}}@${{phost}}'s password: " 2>/dev/null); rc=$?
+    echo "ASKPASS try=$i rc=$rc" >> "$FAKE/ssh.log"
+    h=$(printf %s "$got" | sha256sum | cut -d' ' -f1)
+    if [ $rc -eq 0 ] && [ "$h" = "$want" ]; then ok=1; break; fi
+  done
+  if [ $ok != 1 ]; then echo "$dest: Permission denied (publickey,password)." >&2; exit 255; fi
+  if [ -f "$FAKE/echo-pw" ]; then echo "debug1: Authentication succeeded with password $got" >&2; echo "server banner: $got"; fi
+fi
+# BatchMode: no password prompt is possible; the server takes the key installed in its authorized_keys, or nothing
+if [ "$batch" = yes ] && {{ [ -f "$FAKE/pwhash" ] || [ -f "$FAKE/needkey" ]; }}; then
+  ok=0
+  if [ -f "$FAKE/needkey" ] && [ -n "$key" ] && [ -f "$key.pub" ] && [ -f '{home}/.ssh/authorized_keys' ]; then
+    k=$(awk '{{print $2}}' "$key.pub"); grep -qF -- "$k" '{home}/.ssh/authorized_keys' && ok=1
+  fi
+  if [ $ok != 1 ]; then echo "$dest: Permission denied (publickey,password)." >&2; exit 255; fi
+fi
 HOME='{home}'; export HOME
 PATH='{stubs}':/usr/bin:/bin:/usr/sbin:/sbin; export PATH
 cd "$HOME"
 exec sh -c "$*"
 "#,
+            root = root.display(),
             home = home.display(),
             stubs = stubs.display()
         );
@@ -90,8 +122,34 @@ exec sh -c "$*"
         if let Some(git) = find_in_path("git") {
             write_exec(&stubs.join("git"), &format!("#!/bin/sh\nexec '{}' \"$@\"\n", git.display()));
         }
-        let ssh = Ssh { bin, control_dir: root.join("cd"), known_hosts: None, jail_mode: None };
-        Self { dir, home, stubs, ssh, cfg: test_cfg() }
+        let ssh = Ssh { bin, control_dir: root.join("cd"), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
+        Self { dir, home, stubs, ssh, cfg: test_cfg(), root }
+    }
+
+    /// Everything the fake `ssh` was started with: arguments, environment, and what it asked askpass.
+    pub fn log(&self) -> String {
+        std::fs::read_to_string(self.root.join("ssh.log")).unwrap_or_default()
+    }
+
+    /// How many times the fake `ssh` was started.
+    pub fn starts(&self) -> usize {
+        self.log().lines().filter(|l| l.starts_with("ARGV:")).count()
+    }
+
+    /// The "server" now only takes this password (its SHA-256 is kept, not the password).
+    pub fn require_password(&self, password: &str) {
+        let out = std::process::Command::new("sh").arg("-c").arg(format!("printf %s {} | sha256sum | cut -d' ' -f1", crate::quote::sh_quote(password))).output().unwrap();
+        std::fs::write(self.root.join("pwhash"), String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+    }
+
+    /// The "server" echoes the password it received, on stderr and stdout (a hostile or broken server).
+    pub fn echo_password(&self) {
+        std::fs::write(self.root.join("echo-pw"), "").unwrap();
+    }
+
+    /// The "server" takes a key only when its public half is in `authorized_keys`.
+    pub fn require_key(&self) {
+        std::fs::write(self.root.join("needkey"), "").unwrap();
     }
 
     /// A stub program in front of PATH on the "server".
@@ -157,4 +215,100 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
 /// The probe also looks at `/usr/local/bin/claude`, which a test cannot hide. Tests that need "no claude" skip then.
 pub fn fixed_claude_present() -> bool {
     is_exec(Path::new("/usr/local/bin/claude"))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A fake of the OpenSSH tools (`ssh-keyscan`, `ssh-keygen`) for the management steps: no process, no network.
+// ---------------------------------------------------------------------------------------------------------------------
+
+use intely_ssh_trust::knownhosts as kh;
+use intely_ssh_trust::{ToolOutput, ToolRunner};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// A valid ed25519 key (type, canonical base64) that depends on `seed`.
+pub fn ed_key(seed: u8) -> (String, String) {
+    let mut blob = vec![0, 0, 0, 11];
+    blob.extend_from_slice(b"ssh-ed25519");
+    blob.extend_from_slice(&[0, 0, 0, 32]);
+    blob.extend((0..32).map(|i| seed.wrapping_add(i)));
+    ("ssh-ed25519".into(), kh::b64_encode(&blob, true))
+}
+
+pub fn art() -> String {
+    let mut v = vec![format!("+{:-<17}+", "---[ED25519 256]")];
+    for _ in 0..9 {
+        v.push(format!("|{:<17}|", "   .o+ *"));
+    }
+    v.push(format!("+{:-<17}+", "----[SHA256]"));
+    v.join("\n")
+}
+
+/// Answers like the OpenSSH tools do for what the management steps ask. `scan` is what `ssh-keyscan` prints (host column ignored by the code).
+pub struct FakeTools {
+    pub scan: Mutex<String>,
+    pub calls: Mutex<Vec<(String, Vec<String>)>>,
+    /// Makes `ssh-keygen -t ed25519` fail.
+    pub keygen_fails: Mutex<bool>,
+}
+
+impl FakeTools {
+    pub fn new(seed: u8) -> Self {
+        let (t, b) = ed_key(seed);
+        Self { scan: Mutex::new(format!("# comment\nhost {t} {b}\n")), calls: Mutex::new(Vec::new()), keygen_fails: Mutex::new(false) }
+    }
+
+    pub fn offer(&self, seed: u8) {
+        let (t, b) = ed_key(seed);
+        *self.scan.lock().unwrap() = format!("host {t} {b}\n");
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.calls.lock().unwrap().iter().map(|(n, a)| format!("{n} {}", a.first().cloned().unwrap_or_default())).collect()
+    }
+}
+
+impl ToolRunner for FakeTools {
+    fn run(&self, program: &Path, args: &[String], _t: Duration) -> std::io::Result<ToolOutput> {
+        let name = program.file_name().unwrap().to_string_lossy().into_owned();
+        self.calls.lock().unwrap().push((name.clone(), args.to_vec()));
+        let ok = |s: String| Ok(ToolOutput { code: Some(0), stdout: s.into_bytes(), ..Default::default() });
+        let no = |c: i32| Ok(ToolOutput { code: Some(c), ..Default::default() });
+        match (name.as_str(), args.first().map(String::as_str)) {
+            ("ssh-keyscan", _) => ok(self.scan.lock().unwrap().clone()),
+            ("ssh-keygen", Some("-F")) => {
+                let text = std::fs::read_to_string(&args[3]).unwrap_or_default();
+                let hit: String = text.lines().filter(|l| l.split(' ').next() == Some(args[1].as_str())).map(|l| format!("{l}\n")).collect();
+                if hit.is_empty() {
+                    no(1)
+                } else {
+                    ok(hit)
+                }
+            }
+            ("ssh-keygen", Some("-R")) => {
+                let text = std::fs::read_to_string(&args[3]).unwrap_or_default();
+                let keep: String = text.lines().filter(|l| l.split(' ').next() != Some(args[1].as_str())).map(|l| format!("{l}\n")).collect();
+                std::fs::write(format!("{}.old", args[3]), &text)?;
+                std::fs::write(&args[3], keep)?;
+                ok(String::new())
+            }
+            ("ssh-keygen", Some("-l")) => {
+                let text = std::fs::read_to_string(&args[3]).unwrap_or_default();
+                ok(format!("256 SHA256:fake {}\n{}\n\n", text.split(' ').next().unwrap_or(""), art()))
+            }
+            ("ssh-keygen", Some("-q")) => {
+                if *self.keygen_fails.lock().unwrap() {
+                    return Ok(ToolOutput { code: Some(1), stderr: b"Saving key failed: Permission denied".to_vec(), ..Default::default() });
+                }
+                let file = &args[args.iter().position(|a| a == "-f").unwrap() + 1];
+                let comment = &args[args.iter().position(|a| a == "-C").unwrap() + 1];
+                let seed = comment.bytes().fold(0u8, |a, b| a.wrapping_mul(31).wrapping_add(b));
+                let (t, b) = ed_key(seed);
+                std::fs::write(file, "-----BEGIN OPENSSH PRIVATE KEY-----\nZmFrZQ==\n-----END OPENSSH PRIVATE KEY-----\n")?;
+                std::fs::write(format!("{file}.pub"), format!("{t} {b} {comment}\n"))?;
+                ok(String::new())
+            }
+            _ => no(2),
+        }
+    }
 }

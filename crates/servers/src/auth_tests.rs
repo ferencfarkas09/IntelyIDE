@@ -1,0 +1,485 @@
+//! The password path and the management steps against the fake `ssh` and the fake OpenSSH tools (see `testkit`). The properties that matter:
+//! one attempt, never retried, "Needs sign-in" stops every ssh, and the literal password is in no argument, environment, log, output or error.
+
+use crate::auth::{password_key, AskpassSession, Credentials, Password, PasswordVault, SignInFlags, VaultCredentials};
+use crate::cfg::{AuthMode, ServerCfg};
+use crate::manage::{self, Ctx, ServerState, SystemRunner};
+use crate::ssh::{SshErrorKind, TEST_DOUBLE_MARKER};
+use crate::testkit::*;
+use intely_core::jail::{Jail, Mode};
+use intely_ssh_trust::Tools;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const PW: &str = "Tr0ub4dor&3 x!";
+
+#[derive(Default)]
+struct MemVault(Mutex<HashMap<String, String>>);
+
+impl PasswordVault for MemVault {
+    fn get(&self, key: &str) -> Result<Option<Password>, String> {
+        self.0.lock().unwrap().get(key).map(|v| Password::new(v.clone()).map_err(|e| e.to_string())).transpose()
+    }
+    fn set(&self, key: &str, v: &Password) -> Result<(), String> {
+        self.0.lock().unwrap().insert(key.into(), v.expose().into());
+        Ok(())
+    }
+    fn remove(&self, key: &str) -> Result<(), String> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+    fn has(&self, key: &str) -> Result<bool, String> {
+        Ok(self.0.lock().unwrap().contains_key(key))
+    }
+}
+
+struct Rig {
+    f: Fake,
+    creds: Arc<VaultCredentials>,
+    vault: Arc<MemVault>,
+    flags_file: PathBuf,
+    askpass_root: PathBuf,
+    cfg: ServerCfg,
+}
+
+fn rig(stored: Option<&str>) -> Rig {
+    let mut f = Fake::new();
+    let vault = Arc::new(MemVault::default());
+    if let Some(p) = stored {
+        vault.set(&password_key("big"), &Password::new(p).unwrap()).unwrap();
+    }
+    let flags_file = f.root.join("signin.txt");
+    let creds = Arc::new(VaultCredentials::new(vault.clone(), Arc::new(SignInFlags::persisted(&flags_file))));
+    let askpass_root = crate::auth::private_root(&f.root.join("askpass")).unwrap();
+    f.ssh = f.ssh.clone().with_credentials(creds.clone(), &askpass_root);
+    let cfg = ServerCfg { auth: AuthMode::Password, destination: "dev@big.example.com".into(), port: Some(22), ..test_cfg() };
+    f.require_password(PW);
+    Rig { f, creds, vault, flags_file, askpass_root, cfg }
+}
+
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            files_under(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+/// No file below the fake's folder (log included) holds the password, and no askpass folder is left behind once the writer has ended.
+fn nothing_keeps_the_password(r: &Rig) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::fs::read_dir(&r.askpass_root).map(|d| d.count()).unwrap_or(0) > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_dir(&r.askpass_root).unwrap().count(), 0, "the askpass folder was not cleaned up");
+    let mut files = Vec::new();
+    files_under(&r.f.root, &mut files);
+    for p in files {
+        let bytes = std::fs::read(&p).unwrap_or_default();
+        assert!(!String::from_utf8_lossy(&bytes).contains(PW), "{} holds the password", p.display());
+    }
+}
+
+#[test]
+fn a_password_server_logs_in_with_one_attempt_and_the_password_is_in_no_argument_environment_or_log() {
+    let r = rig(Some(PW));
+    let out = r.f.ssh.exec(&r.cfg, "echo hello\n", Duration::from_secs(20)).unwrap();
+    assert_eq!(out.stdout_text().trim(), "hello");
+    let log = r.f.log();
+    assert!(log.contains("[BatchMode=no]") && log.contains("[NumberOfPasswordPrompts=1]") && log.contains("[PubkeyAuthentication=no]") && log.contains("[ConnectionAttempts=1]"), "{log}");
+    assert!(log.contains("[PreferredAuthentications=password,keyboard-interactive]"), "{log}");
+    // the alias pinned for an entry with a port is what ssh prints in its prompt
+    assert!(log.contains("[HostKeyAlias=big.example.com]"), "{log}");
+    assert!(log.contains("ASKPASS try=1 rc=0") && !log.contains("try=2"), "{log}");
+    assert!(log.contains("ENV: SSH_ASKPASS_REQUIRE=force") && log.contains("ENV: INTELY_ASKPASS_PROMPT=dev@big.example.com's password: "), "{log}");
+    assert_eq!(r.f.starts(), 1);
+    assert!(!r.creds.needs_sign_in("big"));
+    nothing_keeps_the_password(&r);
+}
+
+#[test]
+fn the_prompt_follows_the_pinned_alias_for_another_port() {
+    let r = rig(Some(PW));
+    let mut cfg = r.cfg.clone();
+    cfg.port = Some(2222);
+    r.f.ssh.exec(&cfg, "true\n", Duration::from_secs(20)).unwrap();
+    assert!(r.f.log().contains("[HostKeyAlias=[big.example.com]:2222]"), "{}", r.f.log());
+    assert!(r.f.log().contains("ENV: INTELY_ASKPASS_PROMPT=dev@[big.example.com]:2222's password: "));
+}
+
+#[test]
+fn a_wrong_password_is_one_attempt_then_needs_sign_in_stops_every_ssh_even_after_a_restart() {
+    let r = rig(Some("not the password"));
+    let e = r.f.ssh.exec(&r.cfg, "true\n", Duration::from_secs(20)).unwrap_err();
+    assert_eq!(e.kind, SshErrorKind::Auth);
+    let log = r.f.log();
+    assert_eq!(log.matches("ASKPASS try=").count(), 1, "one prompt only: {log}");
+    assert_eq!(r.f.starts(), 1);
+    assert!(r.creds.needs_sign_in("big"));
+    // nothing retries: polling, a probe, an upload, the sidecar start are all refused before a process starts
+    for _ in 0..3 {
+        assert_eq!(r.f.ssh.exec(&r.cfg, "true\n", Duration::from_secs(5)).unwrap_err().kind, SshErrorKind::NeedsSignIn);
+    }
+    assert_eq!(r.f.ssh.exec_with(&r.cfg, "true", b"", Duration::from_secs(5), 100).unwrap_err().kind, SshErrorKind::NeedsSignIn);
+    assert_eq!(r.f.ssh.command(&r.cfg, "true").unwrap_err().kind, SshErrorKind::NeedsSignIn);
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("f"), "x").unwrap();
+    assert_eq!(r.f.ssh.push_tar(&r.cfg, d.path(), &["f"], "~/x", Duration::from_secs(5)).unwrap_err().kind, SshErrorKind::NeedsSignIn);
+    let st = crate::probe::probe(&r.f.ssh, &r.cfg, "1.0.0");
+    assert_eq!(st.error.as_ref().map(|e| e.code.as_str()), Some("needs_sign_in"), "{:?}", st.error);
+    assert_eq!(manage::state_of(r.creds.needs_sign_in("big"), Some(&st)), ServerState::NeedsSignIn);
+    assert_eq!(r.f.starts(), 1, "ssh was started again");
+    // a restart: the flag is read from its file
+    let again = SignInFlags::persisted(&r.flags_file);
+    assert!(again.is_set("big"));
+    // only the person's sign-in clears it, and then it works again
+    r.vault.set(&password_key("big"), &Password::new(PW).unwrap()).unwrap();
+    r.creds.set_needs_sign_in("big", false);
+    assert!(!SignInFlags::persisted(&r.flags_file).is_set("big"));
+    assert!(r.f.ssh.exec(&r.cfg, "true\n", Duration::from_secs(20)).unwrap().success());
+    nothing_keeps_the_password(&r);
+}
+
+#[test]
+fn no_saved_password_or_no_vault_or_no_shared_connection_folder_means_no_ssh() {
+    let r = rig(None);
+    assert_eq!(r.f.ssh.exec(&r.cfg, "true\n", Duration::from_secs(5)).unwrap_err().kind, SshErrorKind::NeedsSignIn);
+    let bare = Fake::new();
+    bare.require_password(PW);
+    assert_eq!(bare.ssh.exec(&r.cfg, "true\n", Duration::from_secs(5)).unwrap_err().kind, SshErrorKind::NeedsSignIn);
+    let r2 = rig(Some(PW));
+    let mut ssh = r2.f.ssh.clone();
+    ssh.control_dir = PathBuf::new();
+    let e = ssh.exec(&r2.cfg, "true\n", Duration::from_secs(5)).unwrap_err();
+    assert!(e.detail.contains("shared connection"), "{e}");
+    assert_eq!(r.f.starts() + bare.starts() + r2.f.starts(), 0);
+}
+
+#[test]
+fn a_server_that_echoes_the_password_cannot_get_it_into_any_output_or_error() {
+    let r = rig(Some(PW));
+    r.f.echo_password();
+    let out = r.f.ssh.exec(&r.cfg, "echo ok\n", Duration::from_secs(20)).unwrap();
+    for text in [out.stdout_text(), out.stderr.clone()] {
+        assert!(!text.contains(PW) && !text.contains("Tr0ub4dor"), "{text:?}");
+    }
+    assert!(out.stdout_text().contains("***") && out.stderr.contains("***"), "{out:?}");
+    // the same through exec_with and the error of a failing remote command
+    let out = r.f.ssh.exec_with(&r.cfg, "echo ok >&2; exit 3", b"", Duration::from_secs(20), 4096).unwrap();
+    assert_eq!(out.code, 3);
+    assert!(!out.stdout_text().contains(PW) && !out.stderr.contains(PW));
+    // and the one-time password of the bootstrap
+    let pw = Password::new(PW).unwrap();
+    let out = r.f.ssh.bootstrap_exec(&r.cfg, "true\n", &pw, Duration::from_secs(20)).unwrap();
+    assert!(!out.stdout_text().contains(PW) && !out.stderr.contains(PW));
+    nothing_keeps_the_password(&r);
+}
+
+#[test]
+fn a_key_server_never_sees_askpass_and_stays_in_batch_mode() {
+    let r = rig(Some(PW));
+    let cfg = ServerCfg { auth: AuthMode::Key, ..r.cfg.clone() };
+    // (this server only takes a password, so the key login is refused: what counts is how it was tried)
+    assert_eq!(r.f.ssh.exec(&cfg, "true\n", Duration::from_secs(20)).unwrap_err().kind, SshErrorKind::Auth);
+    let log = r.f.log();
+    assert!(log.contains("[BatchMode=yes]") && !log.contains("ASKPASS try=") && !log.contains("ENV: SSH_ASKPASS") && !log.contains("ENV: INTELY_ASKPASS"), "{log}");
+}
+
+#[test]
+fn the_secret_fifo_is_read_once_so_a_second_prompt_gets_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::auth::private_root(&dir.path().join("ap")).unwrap();
+    let pw = Password::new(PW).unwrap();
+    let s = AskpassSession::start(&root, "dev", "h", &pw, Duration::from_secs(10)).unwrap();
+    // (once the secret was read the helper is removed with the FIFO: starting it fails, which is as good as an exit 1)
+    let ask = |prompt: &str| {
+        let mut c = std::process::Command::new(&s.env().iter().find(|(k, _)| k == "SSH_ASKPASS").unwrap().1);
+        c.env_clear().envs(s.env().iter().map(|(k, v)| (k.as_str(), v.as_str()))).arg(prompt);
+        c.output().ok().filter(|o| o.status.success())
+    };
+    // another prompt (a server-sent one, or a substring) gets nothing and does not use the secret up
+    assert!(ask("dev@h's password: and more").is_none());
+    assert!(ask("Enter passphrase for key: ").is_none());
+    let first = ask("dev@h's password: ").expect("the exact prompt gets the password");
+    assert_eq!(String::from_utf8_lossy(&first.stdout), PW);
+    assert!(ask("dev@h's password: ").is_none());
+    assert!(ask("Password: ").is_none());
+    drop(s);
+}
+
+#[test]
+fn a_one_time_password_is_one_attempt_in_its_own_connection_and_sets_no_state() {
+    let r = rig(None);
+    let cfg = ServerCfg { auth: AuthMode::Key, ..r.cfg.clone() };
+    let bad = Password::new("wrong").unwrap();
+    let e = r.f.ssh.bootstrap_exec(&cfg, "true\n", &bad, Duration::from_secs(20)).unwrap_err();
+    assert_eq!(e.kind, SshErrorKind::Auth);
+    assert_eq!(r.f.starts(), 1);
+    assert_eq!(r.f.log().matches("ASKPASS try=").count(), 1);
+    assert!(!r.creds.needs_sign_in("big"));
+    let good = Password::new(PW).unwrap();
+    let b = r.f.ssh.bootstrap_command(&cfg, "true", &good).unwrap();
+    let args: Vec<String> = b.command().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    for want in ["BatchMode=no", "NumberOfPasswordPrompts=1", "ControlMaster=no", "ControlPath=none", "StrictHostKeyChecking=yes", "PubkeyAuthentication=no"] {
+        assert!(args.iter().any(|a| a == want), "{want} in {args:?}");
+    }
+    assert!(!args.iter().any(|a| a.contains(PW)));
+    let envs: Vec<String> = b.command().get_envs().map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.map(|v| v.to_string_lossy().into_owned()).unwrap_or_default())).collect();
+    assert!(envs.iter().all(|e| !e.contains(PW)) && envs.iter().any(|e| e.starts_with("SSH_ASKPASS=")), "{envs:?}");
+    drop(b);
+    nothing_keeps_the_password(&r);
+}
+
+#[test]
+fn the_jail_stops_the_bootstrap_before_any_process_or_folder() {
+    let r = rig(None);
+    let cfg = ServerCfg { auth: AuthMode::Key, ..r.cfg.clone() };
+    let jailed = r.f.ssh.clone().with_jail_mode(Mode::ReadOnly);
+    let e = jailed.bootstrap_exec(&cfg, "true\n", &Password::new(PW).unwrap(), Duration::from_secs(5)).unwrap_err();
+    assert_eq!(e.kind, SshErrorKind::Jailed);
+    assert_eq!(r.f.starts(), 0);
+    assert_eq!(std::fs::read_dir(&r.askpass_root).unwrap().count(), 0);
+}
+
+#[test]
+fn the_test_jail_runs_only_a_marked_or_fixture_double() {
+    // the marker is in the fake from the testkit
+    let r = rig(Some(PW));
+    let e2e = r.f.ssh.clone().with_jail_mode(Mode::E2e);
+    assert!(e2e.check_jail().is_ok());
+    // a program that is only called ssh, an absolute path to the real one, a relative path, a directory, and an unmarked file are not doubles
+    let dir = tempfile::tempdir().unwrap();
+    let unmarked = dir.path().join("ssh");
+    std::fs::write(&unmarked, "#!/bin/sh\nexit 0\n").unwrap();
+    for bin in [PathBuf::from("ssh"), PathBuf::from("/usr/bin/ssh"), PathBuf::from("fake-ssh"), dir.path().to_path_buf(), unmarked.clone(), dir.path().join("missing")] {
+        let ssh = crate::ssh::Ssh::from_bin(Some(bin.clone().into_os_string()), PathBuf::new()).with_jail_mode(Mode::E2e);
+        assert_eq!(ssh.check_jail().unwrap_err().kind, SshErrorKind::Jailed, "{}", bin.display());
+    }
+    std::fs::write(&unmarked, format!("#!/bin/sh\n# {TEST_DOUBLE_MARKER}\nexit 0\n")).unwrap();
+    let ssh = crate::ssh::Ssh::from_bin(Some(unmarked.into_os_string()), PathBuf::new()).with_jail_mode(Mode::E2e);
+    assert!(ssh.check_jail().is_ok());
+}
+
+// ---- management steps ----------------------------------------------------------------------------------------------------
+
+struct Env {
+    dir: tempfile::TempDir,
+    tools: FakeTools,
+    jail: Jail,
+}
+
+impl Env {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("home/.ssh")).unwrap();
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        Self { dir, tools: FakeTools::new(1), jail: Jail::off() }
+    }
+    fn root(&self) -> PathBuf {
+        std::fs::canonicalize(self.dir.path()).unwrap()
+    }
+    fn ctx<'a>(&'a self, app: &'a Path, home_kh: &'a Path, keys: &'a Path, home: &'a Path, work: &'a Path) -> Ctx<'a> {
+        Ctx {
+            runner: &self.tools,
+            tools: Tools { keyscan: Path::new("ssh-keyscan"), keygen: Path::new("ssh-keygen") },
+            app_known_hosts: app,
+            home_known_hosts: Some(home_kh),
+            keys_dir: keys,
+            home: Some(home),
+            jail: &self.jail,
+            work_dir: work,
+        }
+    }
+}
+
+fn paths(e: &Env) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+    let r = e.root();
+    (r.join("servers_known_hosts"), r.join("home/.ssh/known_hosts"), r.join("servers_keys"), r.join("home"), r.join("work"))
+}
+
+#[test]
+fn the_host_key_is_scanned_trusted_only_by_click_and_a_changed_key_is_refused() {
+    let e = Env::new();
+    let (app, hk, keys, home, work) = paths(&e);
+    let ctx = e.ctx(&app, &hk, &keys, &home, &work);
+    let rep = manage::hostkey_scan(&ctx, "Build.Example.test", 22).unwrap();
+    assert_eq!(rep.status, manage::HostKeyState::Unknown);
+    assert_eq!(rep.offered.len(), 1);
+    assert!(rep.offered[0].fingerprint.starts_with("SHA256:") && rep.offered[0].randomart.as_deref().is_some_and(|a| a.lines().count() == 11), "{rep:?}");
+    // a scan alone writes nothing, and its temporary file is gone
+    assert!(!app.exists());
+    assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0);
+    // a trust request for a fingerprint the server does not offer is refused
+    let other = manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap().offered[0].fingerprint.replace('A', "B");
+    assert!(manage::hostkey_trust(&ctx, "build.example.test", 22, &other).is_err());
+    assert!(!app.exists());
+    // the click
+    manage::hostkey_trust(&ctx, "build.example.test", 22, &rep.offered[0].fingerprint).unwrap();
+    let text = std::fs::read_to_string(&app).unwrap();
+    assert!(text.starts_with("build.example.test ssh-ed25519 ") && text.lines().count() == 1, "{text}");
+    assert_eq!(manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap().status, manage::HostKeyState::Known);
+    // the server's key changes: refused with a clear code, never replaced
+    e.tools.offer(2);
+    let rep = manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap();
+    assert_eq!(rep.status, manage::HostKeyState::Changed);
+    assert_eq!(rep.saved.len(), 1);
+    assert_eq!(rep.saved[0].source, "app");
+    let err = manage::hostkey_trust(&ctx, "build.example.test", 22, &rep.offered[0].fingerprint).unwrap_err();
+    assert_eq!(err.code, "hostKeyChanged", "{err}");
+    assert_eq!(std::fs::read_to_string(&app).unwrap(), text, "a changed key replaced the saved one");
+    // forget needs the host typed, and only then removes it (and nothing else)
+    assert_eq!(manage::hostkey_forget(&ctx, "build.example.test", 22, "other.example.test").unwrap_err().code, "typedHostMismatch");
+    assert_eq!(std::fs::read_to_string(&app).unwrap(), text);
+    let gone = manage::hostkey_forget(&ctx, "build.example.test", 22, "build.example.test").unwrap();
+    assert_eq!(gone.len(), 1);
+    assert_eq!(manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap().status, manage::HostKeyState::Unknown);
+    // a key saved in the user's own file is reported with its source and is never edited
+    std::fs::write(&hk, format!("{}", intely_ssh_trust::knownhosts::known_hosts_line("build.example.test", 22, &ed_key(9).0, &ed_key(9).1).unwrap())).unwrap();
+    let rep = manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap();
+    assert_eq!((rep.status, rep.saved[0].source), (manage::HostKeyState::Changed, "user"));
+    let before = std::fs::read_to_string(&hk).unwrap();
+    assert!(manage::hostkey_forget(&ctx, "build.example.test", 22, "build.example.test").unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(&hk).unwrap(), before);
+}
+
+#[test]
+fn a_jail_refuses_the_scan_and_every_write() {
+    let e = Env::new();
+    let (app, hk, keys, home, work) = paths(&e);
+    let ro = Jail::read_only();
+    let ctx = Ctx { jail: &ro, ..e.ctx(&app, &hk, &keys, &home, &work) };
+    assert_eq!(manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap_err().code, "jailed");
+    assert_eq!(manage::hostkey_trust(&ctx, "build.example.test", 22, &format!("SHA256:{}", "A".repeat(43))).unwrap_err().code, "jailed");
+    assert_eq!(manage::hostkey_forget(&ctx, "build.example.test", 22, "build.example.test").unwrap_err().code, "jailed");
+    assert_eq!(manage::keygen(&ctx, "big", false).unwrap_err().code, "jailed");
+    assert!(e.tools.names().is_empty(), "a tool was started under the jail: {:?}", e.tools.names());
+    assert!(!app.exists() && !keys.exists());
+    // the test jail refuses a tool that is not a double and a write outside its fixture root
+    let e2e = Jail::e2e(e.root().join("fixture"));
+    let ctx = Ctx { jail: &e2e, ..e.ctx(&app, &hk, &keys, &home, &work) };
+    assert_eq!(manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap_err().code, "jailed");
+}
+
+#[test]
+fn hostile_hosts_never_reach_a_tool() {
+    let e = Env::new();
+    let (app, hk, keys, home, work) = paths(&e);
+    let ctx = e.ctx(&app, &hk, &keys, &home, &work);
+    for h in ["-oProxyCommand=x", "a b", "a;b", "a\nb", "", "*", "[::1]"] {
+        assert!(manage::hostkey_scan(&ctx, h, 22).is_err(), "{h:?}");
+        assert!(manage::hostkey_forget(&ctx, h, 22, h).is_err(), "{h:?}");
+    }
+    assert!(manage::hostkey_scan(&ctx, "ok.example.test", 0).is_err());
+    assert!(e.tools.names().is_empty());
+}
+
+#[test]
+fn a_key_is_generated_private_never_overwritten_and_installed_with_a_one_time_password() {
+    let e = Env::new();
+    let (app, hk, keys, home, work) = paths(&e);
+    let ctx = e.ctx(&app, &hk, &keys, &home, &work);
+    let g = manage::keygen(&ctx, "big", false).unwrap();
+    assert_eq!(g.location, "state");
+    assert!(g.path.starts_with(keys.to_str().unwrap()) && !g.path.contains("/.ssh/"));
+    assert!(g.public_key.starts_with("ssh-ed25519 ") && g.fingerprint.starts_with("SHA256:"));
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&g.path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(keys.join("big")).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    assert_eq!(manage::keygen(&ctx, "big", false).unwrap_err().code, "keyExists");
+    // in ~/.ssh only when asked
+    let g2 = manage::keygen(&ctx, "big", true).unwrap();
+    assert_eq!((g2.location, g2.path.as_str()), ("ssh", home.join(".ssh/intelyide_big_ed25519").to_str().unwrap()));
+    // a failing ssh-keygen leaves no half key
+    *e.tools.keygen_fails.lock().unwrap() = true;
+    assert_eq!(manage::keygen(&ctx, "other", false).unwrap_err().code, "keyFailed");
+    assert!(!keys.join("other/id_ed25519").exists());
+    assert_eq!(manage::keygen(&ctx, "../x", false).unwrap_err().code, "invalidRequest");
+
+    // the install: the server takes the key only after it was installed with the password
+    let f = Fake::new();
+    f.require_password(PW);
+    f.require_key();
+    let cfg = ServerCfg { identity_file: Some(g.path.clone()), destination: "dev@big.example.com".into(), port: Some(22), ..test_cfg() };
+    let mut ssh = f.ssh.clone();
+    ssh.askpass_root = Some(crate::auth::private_root(&f.root.join("askpass")).unwrap());
+    let before = manage::verify(&ssh, &cfg);
+    assert_eq!((before.ok, before.state), (false, ServerState::NeedsSignIn));
+    let pw = Password::new(PW).unwrap();
+    assert_eq!(manage::key_install(&ssh, &cfg, &pw).unwrap(), manage::login::Installed::Added);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ak = f.home.join(".ssh/authorized_keys");
+        assert_eq!(std::fs::metadata(&ak).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(f.home.join(".ssh")).unwrap().permissions().mode() & 0o777, 0o700);
+        let text = std::fs::read_to_string(&ak).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.trim().ends_with(" intelyide-big") && text.starts_with("ssh-ed25519 "), "{text}");
+    }
+    assert!(manage::verify(&ssh, &cfg).ok);
+    assert_eq!(manage::key_install(&ssh, &cfg, &pw).unwrap(), manage::login::Installed::AlreadyThere);
+    assert_eq!(std::fs::read_to_string(f.home.join(".ssh/authorized_keys")).unwrap().lines().count(), 1);
+    // with a wrong password: one attempt, an error, and nothing was installed or retried
+    let f2 = Fake::new();
+    f2.require_password("something else");
+    let mut ssh2 = f2.ssh.clone();
+    ssh2.askpass_root = Some(crate::auth::private_root(&f2.root.join("askpass")).unwrap());
+    let err = manage::key_install(&ssh2, &cfg, &pw).unwrap_err();
+    assert_eq!(err.code, "auth", "{err}");
+    assert_eq!(f2.starts(), 1);
+    assert!(!f2.home.join(".ssh/authorized_keys").exists());
+    for log in [f.log(), f2.log()] {
+        assert!(!log.contains(PW));
+    }
+}
+
+#[test]
+fn the_terminal_command_installs_the_public_key_and_the_keys_in_ssh_are_found() {
+    let e = Env::new();
+    let (app, hk, keys, home, work) = paths(&e);
+    let ctx = e.ctx(&app, &hk, &keys, &home, &work);
+    let g = manage::keygen(&ctx, "big", false).unwrap();
+    let cfg = ServerCfg { identity_file: Some(g.path.clone()), destination: "dev@big.example.com".into(), port: Some(2222), ..test_cfg() };
+    let c = manage::install_command(&cfg).unwrap();
+    assert!(c.starts_with("cat '") && c.contains(".pub' | ssh -p 2222 dev@big.example.com 'umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys'"), "{c}");
+    assert!(manage::install_command(&test_cfg()).is_err());
+    // detection: a private key file (by its first line), its .pub gives the type; a plain file, a .pub and a hidden file are not keys
+    std::fs::write(home.join(".ssh/id_ed25519"), "-----BEGIN OPENSSH PRIVATE KEY-----\nxx\n").unwrap();
+    std::fs::write(home.join(".ssh/id_ed25519.pub"), format!("{} {} me@laptop\n", ed_key(3).0, ed_key(3).1)).unwrap();
+    std::fs::write(home.join(".ssh/config"), "Host *\n").unwrap();
+    std::fs::write(home.join(".ssh/.hidden"), "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
+    let d = manage::detect_keys(Some(&home), true);
+    assert!(d.agent);
+    assert_eq!(d.keys.len(), 1, "{d:?}");
+    assert_eq!((d.keys[0].name.as_str(), d.keys[0].key_type.as_deref()), ("id_ed25519", Some("ssh-ed25519")));
+    assert!(d.keys[0].fingerprint.as_deref().is_some_and(|f| f.starts_with("SHA256:")));
+    assert!(manage::detect_keys(None, false).keys.is_empty());
+}
+
+#[test]
+fn the_state_follows_the_flag_then_the_last_probe() {
+    use crate::probe::{ServerStatus, StatusError};
+    let st = |code: Option<&str>, reachable: bool| ServerStatus { reachable, error: code.map(|c| StatusError { code: c.into(), message: "m".into(), hint: None }), ..Default::default() };
+    assert_eq!(manage::state_of(false, None), ServerState::Unknown);
+    assert_eq!(manage::state_of(false, Some(&st(None, true))), ServerState::Connected);
+    assert_eq!(manage::state_of(true, Some(&st(None, true))), ServerState::NeedsSignIn);
+    assert_eq!(manage::state_of(false, Some(&st(Some("host_key_changed"), false))), ServerState::HostKeyChanged);
+    assert_eq!(manage::state_of(false, Some(&st(Some("auth"), false))), ServerState::NeedsSignIn);
+    assert_eq!(manage::state_of(false, Some(&st(Some("refused"), false))), ServerState::Unreachable);
+    assert_eq!(manage::state_of(false, Some(&st(Some("host_key_unknown"), false))), ServerState::Unreachable);
+}
+
+#[test]
+fn the_system_runner_starts_nothing_it_was_not_given() {
+    // (the real runner, with a harmless program: the environment is cleared and the output is returned)
+    use intely_ssh_trust::ToolRunner;
+    let out = SystemRunner.run(Path::new("/bin/sh"), &["-c".into(), "echo \"[$SSH_AUTH_SOCK][$HOME]\"".into()], Duration::from_secs(5)).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[][]");
+}

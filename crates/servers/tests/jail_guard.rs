@@ -12,12 +12,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Commands that never start ssh: they only read or write the local settings list, or print a command for the user's own terminal.
-const NO_NETWORK: [&str; 5] = ["servers_list", "servers_save", "servers_remove", "servers_ssh_command", "servers_set_repo_path"];
+const NO_NETWORK: [&str; 9] = [
+    "servers_list",
+    "servers_save",
+    "servers_remove",
+    "servers_ssh_command",
+    "servers_set_repo_path",
+    "servers_capabilities",
+    "servers_detect_keys",
+    "servers_install_command",
+    "servers_switch_to_key",
+];
 
 /// Functions of `intely_servers` / the registry that start `ssh` (the first links of the chain; helpers that call them are found by the scan).
-const SSH_ENTRY: [&str; 13] = [
+const SSH_ENTRY: [&str; 23] = [
     ".ssh()", ".ready(", "probe(", "setup(", "find_repos(", "clone_repo_at(", "repo_states_at(", "server_changes(", "server_file(",
     "upload_shim(", "exec(", "exec_with(", "push_tar(",
+    // the management steps: a connection, or an OpenSSH tool (a process the jail also keeps from starting)
+    "bootstrap_exec(", "bootstrap_command(", "hostkey_scan(", "hostkey_trust(", "hostkey_forget(", "keygen(", "key_install(", "password_check(", "manage::verify(", ".command(",
 ];
 
 fn root() -> PathBuf {

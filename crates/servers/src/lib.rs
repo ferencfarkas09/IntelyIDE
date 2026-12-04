@@ -7,8 +7,11 @@
 //! Every value that ends up in a remote script goes through [`sh_quote`] or [`sh_quote_path_for_remote`], and every
 //! config value is checked by [`ServerCfg::validate`] first.
 
+pub mod auth;
 pub mod cfg;
 pub mod list;
+pub mod manage;
+pub mod mask;
 pub mod paths;
 pub mod probe;
 pub mod quote;
@@ -19,6 +22,8 @@ pub mod shim;
 pub mod ssh;
 pub mod transfer;
 pub mod view;
+#[cfg(all(test, unix))]
+mod auth_tests;
 #[cfg(all(test, unix))]
 mod testkit;
 
@@ -35,3 +40,6 @@ pub use setup::{
 pub use shim::{remote_paths, remove_shim, sidecar_command, upload_shim, RemotePaths};
 pub use view::{server_changes, server_file, ServerChanges, ViewState};
 pub use ssh::{classify, default_control_dirs, private_control_dir, ExecOut, Ssh, SshError, SshErrorKind};
+pub use auth::{password_key, Credentials, Password, PasswordVault, SignInFlags, VaultCredentials};
+pub use cfg::{validate_identity_file, AuthMode};
+pub use mask::Masker;

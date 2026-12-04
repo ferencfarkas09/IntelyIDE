@@ -69,7 +69,7 @@ fn server(root: &Path, max_agents: u32, filter: &str) -> Server {
             dests = dest_log.display()
         ),
     );
-    let cfg = Arc::new(Mutex::new(ServerCfg { id: "srv".into(), name: "Test server".into(), destination: "dev@fake".into(), port: None, root: "~/work".into(), max_agents, enabled: true, repo_paths: Default::default() }));
+    let cfg = Arc::new(Mutex::new(ServerCfg { id: "srv".into(), name: "Test server".into(), destination: "dev@fake".into(), port: None, root: "~/work".into(), max_agents, enabled: true, repo_paths: Default::default(), ..Default::default() }));
     let supplied = cfg.clone();
     let registry = Arc::new(ServerRegistry::new(Arc::new(move || vec![supplied.lock().unwrap().clone()]), Ssh::from_bin(Some(ssh.into_os_string()), root.join("ctl")), VERSION));
     registry.set_status(
