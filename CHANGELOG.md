@@ -11,7 +11,7 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ### Changed
 
-- Servers, behaviour change to know: because the host key files are now named on the command line, a per-host `UserKnownHostsFile` or `GlobalKnownHostsFile` in `~/.ssh/config` no longer applies to server connections, `~/.ssh/known_hosts2` is not read, and a config with `StrictHostKeyChecking no` or `accept-new` no longer lets an unknown server through (it fails with `host_key_unknown`). A jump host added by `ProxyJump` or `ProxyCommand` is started by ssh with your config only and gets none of the new options; see `docs/remote-servers.md`, "Jump hosts".
+- Run view: the agent's text reads like a chat app (no frame, a reading column, larger type, full Markdown with copy buttons on code), and its tool calls between two messages fold into one quiet row ("Read 4 files, searched twice, ran 3 commands") that opens to a line per call and, from there, to the command, the output or the diff; failures, blocked calls and requests that wait stay visible, and Settings > Appearance > Tool activity > Detailed brings back one card per call.
 - File and folder pickers: hidden entries are shown by default in the file pickers, whose toggle now reads "Show hidden files and folders"; the folder pickers keep "Show hidden folders" off by default. The choice is remembered by the app (it used to reset every time the dialog opened).
 - The shared SSH trust code of the MongoDB tunnel (askpass FIFO helper, app-owned known_hosts file, host key scan and the changed-key refusal) moved to a new crate, `crates/ssh_trust`, which `intely-mongo` re-exports. No behaviour change.
 
