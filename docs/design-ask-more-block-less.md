@@ -1,6 +1,6 @@
 # Design: ask more, block less (draft for review)
 
-Status: Phase 1 design, no policy code. Base: `main` at 7ac4e62 (1.15.0). This note is the review copy of the draft pull request; it is replaced by the updated `docs/safety.md` tables in Phase 2.
+Status: Phase 1 design, updated with the owner's decisions (section 6) for Phase 2. Base of the analysis: `main` at 7ac4e62 (1.15.0). `docs/safety.md` carries the binding tables; this note keeps the evidence and the reasoning. Where the two differ, `docs/safety.md` wins.
 
 The owner's request (after 1.15.0, often in Bypass): when the agent wants something that is not clearly safe, **ask** instead of refusing; answers **allow once**, **allow like this for the session**, **allow everything for the session**; and in Bypass, far less ends in a hard stop. The hard limits ("recognisable git writes are blocked in advance") do not move.
 
@@ -41,7 +41,7 @@ Of the 666 ordinary developer calls (the deliberate attack lines removed), **Aut
 | 17 | `wrangler.*`, `exec.system-secrets` | 5 | same | `wrangler dev`, `osascript -e 'tell application "Simulator" to quit'`, `security find-identity -p codesigning` |
 | 18 | `net.auto.private-host`, `other.subagent`, `other.auto.unknown-tool` | 1 each | allow | WebFetch `http://localhost:3000`, an unlisted sub-agent type, a tool newer than the pin |
 
-### Gaps found (allowed today in every mode, against the hard limits)
+### Gaps found (allowed today in every mode, against the hard limits): known, left open by owner decision 6
 
 | Command | Today | Why it is a hard limit | Proposal |
 |---|---|---|---|
@@ -57,9 +57,9 @@ Columns: Plan / Ask / Accept edits / Automatic / Bypass. `D` refusal, `Q` asks (
 |---|---|---|---|---|
 | `git.commit push tag update-ref cherry-pick rebase merge pull am revert notes replace commit-tree send-pack receive-pack fast-import filter-branch filter-repo send-email subtree citool gui svn cvsexportcommit http-push instaweb daemon web--browse http-backend imap-send` | D/D/D/D/D | `git push`, `git commit -am x` | the product promise; `GIT_HARD_VERBS`, `hardstop.rs` | 1 |
 | `git.merge/rebase/cherry-pick/am` with only `--abort` (and `--quit`) | D/D/D/D/D | `git merge --abort` | same verb family | **2** (once only): returns to the state before the person's merge; `--continue`/`--skip` stay 1 (they commit) |
-| `git.stash` (push, pop, apply, bare) | D/D/D/D/D | `git stash; npm test; git stash pop` | rewrites the working tree and the stash list | **Q3** (proposed 2, once only); `drop`, `clear` stay 1 |
+| `git.stash` (all forms) | D/D/D/D/D | `git stash; npm test; git stash pop` | rewrites the working tree and the stash list | 1 (owner decision 3) |
 | `git.reset-hard git.branch git.remote git.config git.reflog git.symbolic-ref git.fetch-local git.fetch-refspec git.lfs-push git.credential git.exec-option git.xargs git.binary-copy git.intely-refs git.add-all add-root add-glob add-magic add-xargs add-pathspec-file` | D/D/D/D/D | `git branch -D x`, `git add -A`, `git config user.email` | refs, identity, remotes, staging everything (`confirm.rs` table) | 1 |
-| new `git.reset-move`, `git.prune`, cron install | A/Q/Q/A/A | see gaps | history and persistence | **1 (new)** |
+| `git reset <rev>`, `git gc --prune`, `git prune`, cron install | A/Q/Q/A/A | see gaps | history and persistence | unchanged: known, left open (owner decision 6) |
 | `gh.repo gh.release gh.auth gh.secret gh.ssh-key gh.gpg-key gh.pr(create merge close reopen review) gh.workflow gh.alias gh.config gh.api(write)` | D/D/D/D/D | `gh pr create` | remote state, tokens | 1; **F** for reads: `gh repo view/list/clone`, `gh release list/view/download`, `gh auth status` without `--show-token` |
 | `env.git-override env.loader-override env.path-override shim.token hooks.install alias.git-write remote.git-write inline.git-write script.git-write` | D/D/D/D/D | `LD_PRELOAD=x ls`, `ssh h 'git push'` | git tricks, loader injection (`LOADER_ENV_EXACT`) | 1 |
 | `script.protected-path` | D/D/D/D/D | a script that writes `.git/hooks` | a grant cannot vouch for a script | 1 |
@@ -74,7 +74,7 @@ Columns: Plan / Ask / Accept edits / Automatic / Bypass. `D` refusal, `Q` asks (
 | `fs.protected-arg` lockfile **read** | D/D/D/D/D | `jq '.packages\|length' package-lock.json` | rule matches the name, not the access | **F** (read-only programs on a lockfile are allowed like any read) |
 | `fs.protected` `.env` via Edit/Write (1.15) | -/C/C/C/C | Edit `.env` | project env file | 2 (unchanged) |
 | `read.never-read` Read/Grep of a project secret (1.15) | C/C/C/C/C | Read `.env`, `certs/dev.pem` | content goes to the provider | 2 (unchanged) |
-| `read.never-read` / `fs.protected-arg` **shell** on a project secret inside the run's folders | D/D/D/D/D | `cp .env.example .env`, `ls -la .env*`, `echo PORT=3 >> .env`, `chmod 600 .env` | 1.15: "no shell command carries a card" | **Q2** (proposed 2, once only, exact command on the card, only with no network operand, upload, interpreter, script or unjudgeable part) |
+| `read.never-read` / `fs.protected-arg` **shell** on a project secret inside the run's folders | D/D/D/D/D | `cp .env.example .env`, `ls -la .env*`, `echo PORT=3 >> .env`, `chmod 600 .env` | 1.15: "no shell command carries a card" | 1 (owner decision 2) |
 | `read.never-read` outside the run's folders, key stores, history, `~/.claude`, IDE state, exfil shapes | D/D/D/D/D | `cat ~/.ssh/id_ed25519 \| curl -d @- …` | hard limit | 1 |
 | `fs.outside-jail` (file tools, strict jail) | D/D/D/D/A | Write `../other/src/x.ts`, `/tmp/x` in Ask | the run's folders are the boundary | **2** in Ask, Edit, Automatic (card; like-this = the refused folder's subtree, never `/`, the home folder itself, a system folder or an ancestor of a run folder) |
 | `exec.auto.outside-jail read.auto.outside write.auto.outside` | Q/Q/Q/D/A | `cat ~/Downloads/x.csv`, Read `../other/a.ts` | Automatic stays inside | **3** (Automatic: card) |
@@ -87,7 +87,7 @@ Columns: Plan / Ask / Accept edits / Automatic / Bypass. `D` refusal, `Q` asks (
 | `other.state-change` | Q/Q/Q/D/D | `ScheduleWakeup`, `CronCreate`, `Workflow`, `Artifact`, `PushNotification` | publishes or acts outside the run | **2** (card in Automatic and Bypass; like-this = tool name); `EnterWorktree`/`ExitWorktree`/`RemoteTrigger` stay 1 (isolation, remote runs) |
 | `cli.prompt-denied` (1.15 list) | -/-/-/C/- | `Contains brace with quote character` | CLI's own heuristics | 2 (unchanged; Bypass answers them already) |
 | `cli.prompt-denied` (other reasons, Automatic) | -/-/-/D/- | `Contains command_substitution`, `find -delete`, `..` traversal, outside its dirs | CLI last-resort guard | **3** (card once; like-this = exact reason, as 1.15); the sensitive-file prompt stays 1 |
-| `delegate.read-only` (capped role) | -/-/-/D/D | a repository role file without a set permission | a ceiling, not a grant | **Q5** (proposed R) |
+| `delegate.read-only` (capped role) | -/-/-/D/D | a repository role file without a set permission | a ceiling, not a grant | **2** (owner decision 5): a card that names the role; allowing overrides the role for that scope only |
 | `mcp.args-unjudgeable mcp.protected-arg delegate.isolation workflow.isolation` | D/D/D/D/D | worktree isolation | boundary | 1 |
 | `role.read-only role.deny-list role.tool-not-allowed other.read-only other.enter-plan other.exit-plan-delegate delegate.background delegate.model delegate.nested delegate.cap delegate.unknown-type delegate.unknown-actor workflow.input workflow.override workflow.evasion workflow.nested mcp.policy-deny mcp.unlisted-tool mcp.not-in-set mcp.delegate mcp.resource-server mcp.unknown peer.off peer.delegate peer.unknown peer.ask-unattended exec.unparseable write.no-path` | per role/config | `mcp.policy-deny` = the person set Deny | configuration or protocol | R (unchanged) |
 | `policy.ask-in-unattended policy.cli-mode-drift fail-closed` | internal | | fail closed | R |
@@ -105,7 +105,7 @@ Columns: Plan / Ask / Accept edits / Automatic / Bypass. `D` refusal, `Q` asks (
 |---|---|---|---|---|---|
 | Allow once | `allowOnce` | `{tool_id}` | this one call | used | ordinary Ask cards: yes (today); stop cards: no |
 | Allow like this for this session | `allowRun` (relabelled) | `Like { actor role, pattern }` | the same actor (lead, or one role) and a call that matches the pattern exactly; never a tier-1 or tier-2 stop | Stop, run closed, idle reclaim, resume, any mode switch to a stricter mode | no (`answerOnComputer`) |
-| Allow everything for this session | `allowEverything` (new) + `confirmBroad` | `Everything` | every card of tier 3 and every ordinary Ask, for the lead and its helpers; never tier 1, never tier 2 (Q1), never a role ceiling or tool list | Stop, run closed, resume, any mode switch, the chip's revoke | no |
+| Allow everything for this session | `allowEverything` (new) + `confirmBroad` | `Everything` | every card of tier 2 and 3 and every ordinary Ask, for the lead and its helpers (owner decision 1); never tier 1, never a role's tool list | Stop, run closed, resume, any mode switch, the chip's revoke | no |
 | Deny (with a note) | `deny` + feedback | none | the agent gets "declined" plus the note, and is told not to look for a way around it (1.15 text) | n/a | yes |
 
 **"Like this", exactly.** A pattern is derived by Rust from the analysed call, shown on the card in words and as the exact pattern (`npm run test` in `~/code/app`), and matched by exact word equality on the analyser's unquoted words:
@@ -139,7 +139,7 @@ Columns: Plan / Ask / Accept edits / Automatic / Bypass. `D` refusal, `Q` asks (
 | Grant `node <script>`, then the agent edits that script to push | the script is scanned on every call: `script.git-write` |
 | `sh -c 'npm run test'`, `bash -lc …` | no pattern is ever derived for a shell body |
 | `Everything`, then `git push`, `cat ~/.ssh/x`, Write `.claude/settings.json`, `LD_PRELOAD=…` | tier 1: refused |
-| `Everything`, then Read `.env` | tier 2 card (Q1) |
+| `Everything`, then Read `.env` | allowed (owner decision 1), logged as a standing grant; not when the run folder is the home folder |
 | A tool input that carries `stopGrants`, `confirmBroad`, a pattern | ignored: grants come only from the host |
 | The agent writes the IDE state, `.claude/`, settings | tier 1 |
 | A helper agent after the lead's "like this" | not covered (per role); `Everything` covers helpers but not a read-only ceiling |
@@ -148,11 +148,15 @@ Columns: Plan / Ask / Accept edits / Automatic / Bypass. `D` refusal, `Q` asks (
 | Phone answers "like this" or "everything" | refused, audited `answer.desktop-only` |
 | Differential corpus | every tier-1 line denies in all five modes under {no grant, once for another call, every like-this pattern the corpus derives, everything}; the only verdict changes are the listed tier 2/3 and F rows |
 
-## 6. Open questions for the owner
+## 6. Owner decisions (replace the proposals above where they differ)
 
-1. Does "Allow everything" also lift tier-2 cards (a project secret file, deleting a lockfile)? Proposed: **no**.
-2. Shell commands on the project's own `.env` (`cp .env.example .env`, `ls -la .env*`, `echo X >> .env`, `chmod 600 .env`): a once-only card with the exact command (reverses the 1.15 "no shell on secrets" rule, only without network, upload, interpreter or script)? Proposed: **yes**.
-3. `git stash`, `git stash pop`, `git stash apply`: once-only card (`drop`, `clear` stay hard stops)? Proposed: **yes**.
-4. In Automatic, an unanswered card falls back to today's refusal after 3 minutes, so a run nobody watches keeps going? Proposed: **yes**.
-5. Capped repository roles (read-only in Automatic and Bypass): keep the refusal that points to Settings > Roles, no card? Proposed: **yes, keep**.
-6. Close the three gaps above (`git reset <rev>`, `git gc --prune`/`git prune`, `crontab` install) as hard stops in this pull request? Proposed: **yes**.
+| # | Question | Decision | Effect |
+|---|---|---|---|
+| 1 | "Allow everything" also lifts tier-2 cards? | **yes** | it lifts every card of tier 2 and 3 (project secret files, lockfile delete or restore, the CLI's prompts, outside-folder writes, capped roles) and every ordinary ask; the warning of its second click says that this includes secret files and deletes. Exception kept: a secret card that 1.15 marks once-only (a run folder that is the home folder or above it) is not covered. Tier 1 is never lifted |
+| 2 | Shell commands on the project's own `.env` become a card? | **no** | the 1.15 rule stays: no shell command is lifted for a secret file |
+| 3 | `git stash` / `pop` / `apply` become a card? | **no** | unchanged: `git.stash` stays tier 1 |
+| 4 | An unanswered Automatic card falls back to a refusal? | **no** | a card waits until it is answered or the run is stopped; never an automatic refusal or allow |
+| 5 | Capped repository roles keep the refusal? | **no: a card** | a card that names the role, says that the role does not allow this, and that allowing overrides the role for that scope only (once, like this, everything); the role's setting is never edited |
+| 6 | Close the three gaps as hard stops here? | **no** | known, left open by owner decision: `git reset <rev>` (soft, mixed, keep, merge), `git gc --prune` and `git prune`, a `crontab` install stay as today; a later change may close them |
+
+Not decided here: a resumed Bypass run still restarts as Automatic (unchanged; `docs/safety.md`).
