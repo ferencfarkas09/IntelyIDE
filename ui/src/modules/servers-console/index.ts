@@ -27,6 +27,6 @@ function deactivate(): void {
 }
 
 export function register(): void {
-  registerSettingsSection({ id: "servers-console", get title() { return t("srvc.section.name"); }, order: 48, icon: Server, searchTerms: ["servers", "console", "health", "cpu", "memory", "disk", "update", "uninstall", "ssh"], component: lazy(() => import("./ConsoleSection")) });
+  registerSettingsSection({ id: "servers-console", get title() { return t("srvc.section.name"); }, order: 52, icon: Server, searchTerms: ["servers", "console", "health", "cpu", "memory", "disk", "update", "uninstall", "ssh"], component: lazy(() => import("./ConsoleSection")) });
   createRoot(() => createEffect(() => (serversConsoleEnabled() ? activate() : deactivate())));
 }
