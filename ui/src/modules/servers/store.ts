@@ -24,10 +24,22 @@ function watch(): void {
   if (watching) return;
   const offStatus = ipc.servers.onStatus((id, status) => patch(id, (v) => ({ ...v, status })));
   const offSetup = ipc.servers.onSetup((e) => pushSetup(e));
-  watching = () => (offStatus(), offSetup());
+  // the state, the host key or the sign-in of a server changed in the backend: read the list again (cheap, no ssh)
+  const offChanged = ipc.servers.onChanged(() => void reloadAfterChange());
+  watching = () => (offStatus(), offSetup(), offChanged());
 }
 
 const patch = (id: string, f: (v: ServerView) => ServerView) => setServers((list) => list.map((v) => (v.cfg.id === id ? f(v) : v)));
+
+let reloadAgain = false;
+/** A change that arrives while a read is in flight may not be in it: read once more when it ends. */
+function reloadAfterChange(): Promise<void> {
+  if (pendingLoad) {
+    reloadAgain = true;
+    return pendingLoad;
+  }
+  return loadServers();
+}
 
 /** Reads the servers (cheap: no ssh). Concurrent calls share one request. */
 export function loadServers(): Promise<void> {
@@ -47,6 +59,10 @@ export function loadServers(): Promise<void> {
   pendingLoad = job;
   void job.then(() => {
     if (pendingLoad === job) pendingLoad = undefined;
+    if (reloadAgain) {
+      reloadAgain = false;
+      void loadServers();
+    }
   });
   return job;
 }
@@ -134,6 +150,7 @@ export function resetServers(): void {
   watching?.();
   watching = undefined;
   pendingLoad = undefined;
+  reloadAgain = false;
   ensured = false;
   setServers([]);
   setLoaded(false);
