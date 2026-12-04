@@ -1,0 +1,19 @@
+[package]
+name = "intely-ssh-trust"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.77"
+license.workspace = true
+description = "SSH trust helpers shared by the MongoDB tunnel and the servers: the askpass FIFO helper, the app-owned known_hosts file, host-key scan parsing and the changed-key refusal. No network code: every OpenSSH tool is run through a caller-supplied runner."
+publish = false
+
+[lib]
+name = "intely_ssh_trust"
+
+[dependencies]
+sha2 = "0.11.0"
+libc = "0.2"
+zeroize = "1.8"
+
+[dev-dependencies]
+tempfile = "3.27.0"

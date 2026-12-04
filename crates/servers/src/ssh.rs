@@ -4,6 +4,7 @@
 //! stderr is returned as it is (capped).
 
 use crate::cfg::{validate_remote_path, ServerCfg};
+use intely_core::jail::{Jail, Mode};
 use crate::quote::sh_quote_path_for_remote;
 use serde::Serialize;
 use std::ffi::OsString;
@@ -42,6 +43,11 @@ pub struct Ssh {
     /// Unix socket paths are limited to about 100 bytes and `%C` is 40 chars plus a temporary suffix of 17, so keep
     /// this path short (for example `/tmp/intely-ssh-501`); see [`Ssh::control_path_fits`].
     pub control_dir: PathBuf,
+    /// The app-owned `known_hosts` file, consulted first (the user's own `~/.ssh/known_hosts` always is as well). `None` = only the user's
+    /// file. ssh never writes to either: a key is never accepted on first use, see [`Ssh::base_args`].
+    pub known_hosts: Option<PathBuf>,
+    /// The jail mode this `Ssh` obeys. `None` = the process-wide jail (`INTELY_READONLY`, `INTELY_E2E`); tests set one.
+    pub jail_mode: Option<Mode>,
 }
 
 impl Ssh {
@@ -56,7 +62,48 @@ impl Ssh {
             Some(b) if !b.is_empty() => PathBuf::from(b),
             _ => PathBuf::from("ssh"),
         };
-        Self { bin, control_dir: control_dir.into() }
+        Self { bin, control_dir: control_dir.into(), known_hosts: None, jail_mode: None }
+    }
+
+    /// The same, with the app-owned known_hosts file (consulted before `~/.ssh/known_hosts`). The path must be absolute and free of quotes,
+    /// backslashes and control characters (`%` is escaped), because it becomes an option value of ssh; anything else is refused here
+    /// and the file is not used (the user's own file still is).
+    pub fn with_known_hosts(mut self, file: impl Into<PathBuf>) -> Result<Self, SshError> {
+        let file = file.into();
+        intely_ssh_trust::quoted_path(&file).map_err(|e| SshError::invalid(e.message))?;
+        self.known_hosts = Some(file);
+        Ok(self)
+    }
+
+    /// The same, obeying `mode` instead of the process-wide jail (tests).
+    pub fn with_jail_mode(mut self, mode: Mode) -> Self {
+        self.jail_mode = Some(mode);
+        self
+    }
+
+    /// A jail allows no connection to a server. `INTELY_READONLY` refuses always; `INTELY_E2E` refuses unless `INTELY_SSH_BIN` named a
+    /// test double (this `Ssh` was given another program than the plain `ssh`). Every way to start `ssh` (`command`, `exec`, `exec_with`,
+    /// `push_tar`) calls this first, so no caller (probe, setup, the sidecar start, the shim upload ...) can forget it.
+    pub fn check_jail(&self) -> Result<(), SshError> {
+        let mode = self.jail_mode.unwrap_or_else(|| Jail::global().mode());
+        let refuse = |why: &str| Err(SshError { kind: SshErrorKind::Jailed, detail: why.into(), hint: SshErrorKind::Jailed.hint("", None) });
+        match mode {
+            Mode::Off => Ok(()),
+            Mode::ReadOnly => refuse("read-only mode (INTELY_READONLY): no connection to a server is made"),
+            Mode::E2e if self.bin == Path::new("ssh") => refuse("test jail (INTELY_E2E): no connection to a server is made (a test double must be named by INTELY_SSH_BIN)"),
+            Mode::E2e => Ok(()),
+        }
+    }
+
+    /// The value of `UserKnownHostsFile`: the app file (if any, in double quotes) and the user's own file, space separated.
+    pub fn known_hosts_option(&self) -> OsString {
+        let mut v = OsString::from("UserKnownHostsFile=");
+        if let Some(q) = self.known_hosts.as_deref().and_then(|f| intely_ssh_trust::quoted_path(f).ok()) {
+            v.push(q);
+            v.push(" ");
+        }
+        v.push("~/.ssh/known_hosts");
+        v
     }
 
     /// True when `<control_dir>/%C` stays under the unix socket path limit (104 on macOS, 108 on Linux).
@@ -79,10 +126,22 @@ impl Ssh {
             "ForwardX11=no",
             "ClearAllForwardings=yes",
             "PermitLocalCommand=no",
+            // Host keys: never accepted on first use (BatchMode would refuse anyway, but a `Host *` line of the user's ssh config must not
+            // loosen it), never rewritten by the server (`UpdateHostKeys`), and read from the app file and the user's own file.
+            "StrictHostKeyChecking=yes",
+            "UpdateHostKeys=no",
+            // no host key from DNS (a `Host * VerifyHostKeyDNS yes` line would let a DNS answer vouch for a key) and no second lookup by IP
+            "VerifyHostKeyDNS=no",
+            "CheckHostIP=no",
+            // the system-wide file stays readable (an organisation may ship its keys there), but where it is no config line can change
+            #[cfg(unix)]
+            "GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts",
         ] {
             a.push("-o".into());
             a.push(o.into());
         }
+        a.push("-o".into());
+        a.push(self.known_hosts_option());
         if self.control_dir.as_os_str().is_empty() {
             for o in ["ControlMaster=no", "ControlPath=none"] {
                 a.push("-o".into());
@@ -109,14 +168,15 @@ impl Ssh {
 
     /// A ready `Command` with piped stdio for a long-running remote process (the sidecar). The remote command is one
     /// argument and the destination always follows `--`. The caller has validated `cfg`.
-    pub fn command(&self, cfg: &ServerCfg, remote_command: &str) -> Command {
+    pub fn command(&self, cfg: &ServerCfg, remote_command: &str) -> Result<Command, SshError> {
+        self.check_jail()?;
         let mut c = Command::new(&self.bin);
         c.args(self.base_args(cfg))
             .arg(remote_command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        c
+        Ok(c)
     }
 
     /// Runs `script` with `sh -s` on the server (script on stdin). A non-zero exit of the script is returned in
@@ -125,7 +185,7 @@ impl Ssh {
     /// The script reads stdin itself, so any command in it that might read stdin needs `</dev/null`.
     pub fn exec(&self, cfg: &ServerCfg, script: &str, timeout: Duration) -> Result<ExecOut, SshError> {
         cfg.validate().map_err(|e| SshError::invalid(e.to_string()))?;
-        let raw = run(self.command(cfg, "sh -s"), Input::Bytes(script.as_bytes()), timeout, None)
+        let raw = run(self.command(cfg, "sh -s")?, Input::Bytes(script.as_bytes()), timeout, None)
             .map_err(|e| SshError::spawn(&self.bin, &e))?;
         finish(raw, cfg, timeout)
     }
@@ -135,7 +195,7 @@ impl Ssh {
     /// returned in [`ExecOut`]; ssh's own failures, spawn errors and timeouts are errors.
     pub fn exec_with(&self, cfg: &ServerCfg, remote_command: &str, input: &[u8], timeout: Duration, cap: usize) -> Result<ExecOut, SshError> {
         cfg.validate().map_err(|e| SshError::invalid(e.to_string()))?;
-        let raw = run_cap(self.command(cfg, remote_command), Input::Bytes(input), timeout, None, cap).map_err(|e| SshError::spawn(&self.bin, &e))?;
+        let raw = run_cap(self.command(cfg, remote_command)?, Input::Bytes(input), timeout, None, cap).map_err(|e| SshError::spawn(&self.bin, &e))?;
         finish(raw, cfg, timeout)
     }
 
@@ -154,6 +214,9 @@ impl Ssh {
         if entries.is_empty() || !entries.iter().all(|e| tar_entry_ok(e)) {
             return Err(SshError::invalid("bad tar entry".into()));
         }
+        let q = sh_quote_path_for_remote(remote_dir);
+        // (built, and the jail asked, before the local tar starts)
+        let ssh_cmd = self.command(cfg, &format!("mkdir -p {q} && tar -C {q} -xf -"))?;
         let mut tar = Command::new("tar");
         tar.arg("-C")
             .arg(local_dir)
@@ -172,9 +235,7 @@ impl Ssh {
             let _ = tar_child.wait();
             return Err(SshError::invalid("tar has no stdout".into()));
         };
-        let q = sh_quote_path_for_remote(remote_dir);
-        let remote = format!("mkdir -p {q} && tar -C {q} -xf -");
-        let raw = run(self.command(cfg, &remote), Input::Pipe(tar_out), timeout, Some(tar_pid));
+        let raw = run(ssh_cmd, Input::Pipe(tar_out), timeout, Some(tar_pid));
         let tar_status = wait_until(&mut tar_child, Instant::now() + Duration::from_secs(5), tar_pid);
         let tar_stderr = collect(tar_err, Duration::from_secs(1)).0;
         let raw = raw.map_err(|e| SshError::spawn(&self.bin, &e))?;
@@ -230,8 +291,12 @@ impl ExecOut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SshErrorKind {
-    /// Unknown or changed host key.
+    /// A host key problem that is neither of the two below (for example no key type in common).
     HostKey,
+    /// The server's host key is in neither known_hosts file. Nothing is accepted on first use.
+    HostKeyUnknown,
+    /// The server's host key differs from the saved one: a changed server, or someone in between. There is no way around it here.
+    HostKeyChanged,
     /// No key or agent that logs in without a password.
     Auth,
     /// The connection or the command ran into a time limit.
@@ -240,6 +305,8 @@ pub enum SshErrorKind {
     Dns,
     /// The port is closed.
     Refused,
+    /// A jail (`INTELY_READONLY`, `INTELY_E2E`) allows no connection to a server; nothing was started.
+    Jailed,
     /// Anything else (including invalid input and spawn errors).
     Other,
 }
@@ -249,10 +316,13 @@ impl SshErrorKind {
     pub fn code(self) -> &'static str {
         match self {
             Self::HostKey => "host_key",
+            Self::HostKeyUnknown => "host_key_unknown",
+            Self::HostKeyChanged => "host_key_changed",
             Self::Auth => "auth",
             Self::Timeout => "timeout",
             Self::Dns => "dns",
             Self::Refused => "refused",
+            Self::Jailed => "jailed",
             Self::Other => "other",
         }
     }
@@ -260,19 +330,37 @@ impl SshErrorKind {
     pub fn message(self) -> &'static str {
         match self {
             Self::HostKey => "The server's host key is not trusted",
+            Self::HostKeyUnknown => "The server's host key is not known yet",
+            Self::HostKeyChanged => "The server's host key has changed",
             Self::Auth => "ssh could not log in",
             Self::Timeout => "The connection timed out",
             Self::Dns => "The host name could not be resolved",
             Self::Refused => "The connection was refused",
+            Self::Jailed => "A jail allows no connection to a server",
             Self::Other => "The ssh command failed",
         }
     }
-    /// What the person can do about it.
-    pub fn hint(self, destination: &str) -> Option<String> {
+    /// What the person can do about it. `port` is the server's own port when it is not left to `~/.ssh/config`: the command to type then
+    /// carries `-p`, as the Settings > Servers "ssh command" does.
+    pub fn hint(self, destination: &str, port: Option<u16>) -> Option<String> {
+        let login = match port {
+            Some(p) => format!("ssh -p {p} {destination}"),
+            None => format!("ssh {destination}"),
+        };
+        // the entry of a non-default port is written `[host]:port` in known_hosts
+        let remove = match port {
+            Some(p) if p != 22 => format!("ssh-keygen -R \"[<host>]:{p}\""),
+            _ => "ssh-keygen -R <host>".to_string(),
+        };
         match self {
-            Self::HostKey => Some(format!(
-                "connect once from a terminal so the host key is trusted: ssh {destination}"
+            Self::HostKey => Some(format!("connect once from a terminal so the host key is trusted: {login}")),
+            Self::HostKeyUnknown => Some(format!(
+                "check the fingerprint with whoever runs the server, then connect once from a terminal and accept it: {login}"
             )),
+            Self::HostKeyChanged => Some(format!(
+                "do not connect until you know why: ask whoever runs the server, and only if the change is expected remove the old line from known_hosts ({remove})"
+            )),
+            Self::Jailed => Some("start the app without INTELY_READONLY / INTELY_E2E to connect to a server".into()),
             Self::Auth => Some("ssh needs a key or agent that logs in without a password".into()),
             Self::Timeout => Some("check that the server is up and reachable from this machine".into()),
             Self::Dns => Some("check the host name, or use an alias from ~/.ssh/config".into()),
@@ -290,10 +378,11 @@ pub fn classify(stderr: &str, exit: i32) -> SshErrorKind {
     }
     let s = stderr.to_ascii_lowercase();
     let has = |p: &str| s.contains(p);
-    if has("host key verification failed")
-        || has("remote host identification has changed")
-        || has("no matching host key type")
-    {
+    if has("remote host identification has changed") || (has("host key for") && has("has changed")) {
+        SshErrorKind::HostKeyChanged
+    } else if has("host key is known for") || has("requested strict checking") {
+        SshErrorKind::HostKeyUnknown
+    } else if has("host key verification failed") || has("no matching host key type") {
         SshErrorKind::HostKey
     } else if has("permission denied")
         || has("too many authentication failures")
@@ -352,13 +441,13 @@ impl SshError {
         Self {
             kind: SshErrorKind::Timeout,
             detail: format!("no result after {} s", d.as_secs()),
-            hint: SshErrorKind::Timeout.hint(""),
+            hint: SshErrorKind::Timeout.hint("", None),
         }
     }
     fn from_raw(raw: &Raw, cfg: &ServerCfg) -> Self {
         let stderr = String::from_utf8_lossy(&raw.stderr);
         let kind = classify(&stderr, raw.code.unwrap_or(-1));
-        Self { kind, detail: tail(&stderr), hint: kind.hint(&cfg.destination) }
+        Self { kind, detail: tail(&stderr), hint: kind.hint(&cfg.destination, cfg.port) }
     }
 }
 
@@ -621,7 +710,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn base_args_shape() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into() };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None };
         let a = strs(ssh.base_args(&cfg(None)));
         assert_eq!(a[0], "-T");
         // no forwarding of any kind, whatever the user's ssh config says
@@ -638,6 +727,9 @@ mod tests {
             "ControlMaster=auto",
             "ControlPersist=60",
             "ControlPath=/tmp/cd/%C",
+            "StrictHostKeyChecking=yes",
+            "UpdateHostKeys=no",
+            "UserKnownHostsFile=~/.ssh/known_hosts",
         ] {
             let i = a.iter().position(|x| x == o).unwrap_or_else(|| panic!("{o}"));
             assert_eq!(a[i - 1], "-o");
@@ -649,8 +741,61 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn host_keys_come_from_the_app_file_then_the_users_own() {
+        let plain = Ssh::from_bin(None, PathBuf::new()).with_known_hosts("/data/servers_known_hosts").unwrap();
+        assert_eq!(plain.known_hosts_option(), OsString::from("UserKnownHostsFile=\"/data/servers_known_hosts\" ~/.ssh/known_hosts"));
+        let spaced = Ssh::from_bin(None, PathBuf::new()).with_known_hosts("/srv/a b/data/kh").unwrap();
+        assert_eq!(spaced.known_hosts_option(), OsString::from("UserKnownHostsFile=\"/srv/a b/data/kh\" ~/.ssh/known_hosts"));
+        // `%` is a token character in an ssh option value (`%d` is the home folder, `%h` the host): it is written `%%`
+        let pct = Ssh::from_bin(None, PathBuf::new()).with_known_hosts("/d/%d/%x/%h kh").unwrap();
+        assert_eq!(pct.known_hosts_option(), OsString::from("UserKnownHostsFile=\"/d/%%d/%%x/%%h kh\" ~/.ssh/known_hosts"));
+        // what ssh_config cannot be given safely is refused, and then no app file is used
+        for bad in ["/d/a\"b", "/d/a'b", "/d/a\\b", "/d/a\nb", "/d/a\tb", "/d/a\0b", "rel/kh", "~/kh"] {
+            assert!(Ssh::from_bin(None, PathBuf::new()).with_known_hosts(bad).is_err(), "{bad:?}");
+        }
+        let a = strs(spaced.base_args(&cfg(None)));
+        let i = a.iter().position(|x| x.starts_with("UserKnownHostsFile=")).unwrap();
+        assert_eq!(a[i - 1], "-o");
+        // nothing a config file says can loosen it: the options are on the command line, before the destination
+        assert!(i < a.len() - 2);
+    }
+
+    #[test]
+    fn host_key_failures_are_typed() {
+        let unknown = "No ED25519 host key is known for h and you have requested strict checking.\nHost key verification failed.";
+        assert_eq!(classify(unknown, 255), SshErrorKind::HostKeyUnknown);
+        let changed = "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nHost key verification failed.";
+        assert_eq!(classify(changed, 255), SshErrorKind::HostKeyChanged);
+        assert_eq!(classify("Host key for h has changed and you have requested strict checking.\nHost key verification failed.", 255), SshErrorKind::HostKeyChanged);
+        assert_eq!(classify("Host key verification failed.", 255), SshErrorKind::HostKey);
+        assert_eq!(classify(unknown, 1), SshErrorKind::Other, "only exit 255 is ssh's own");
+        assert_eq!(SshErrorKind::HostKeyUnknown.code(), "host_key_unknown");
+        assert_eq!(SshErrorKind::HostKeyChanged.code(), "host_key_changed");
+        assert!(SshErrorKind::HostKeyUnknown.hint("h", None).unwrap().ends_with("ssh h"));
+        assert!(!SshErrorKind::HostKeyChanged.hint("h", None).unwrap().contains("accept"));
+        // a server on another port: the command to type, and the known_hosts entry to remove, carry the port
+        assert!(SshErrorKind::HostKeyUnknown.hint("u@h", Some(2222)).unwrap().ends_with("ssh -p 2222 u@h"));
+        assert!(SshErrorKind::HostKey.hint("h", Some(2222)).unwrap().ends_with("ssh -p 2222 h"));
+        assert!(SshErrorKind::HostKeyChanged.hint("h", Some(2222)).unwrap().contains("ssh-keygen -R \"[<host>]:2222\""));
+        assert!(SshErrorKind::HostKeyChanged.hint("h", Some(22)).unwrap().contains("ssh-keygen -R <host>"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unknown_or_changed_host_is_a_typed_error_and_never_accepted() {
+        let f = Fake::new();
+        for (dest, kind) in [("unknownkey.test", SshErrorKind::HostKeyUnknown), ("changedkey.test", SshErrorKind::HostKeyChanged)] {
+            let c = ServerCfg { destination: dest.into(), ..f.cfg.clone() };
+            let e = f.ssh.exec(&c, "true", Duration::from_secs(20)).unwrap_err();
+            assert_eq!(e.kind, kind, "{dest}");
+            assert!(e.hint.is_some());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn without_a_control_folder_connections_are_not_shared() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: PathBuf::new() };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: PathBuf::new(), known_hosts: None, jail_mode: None };
         let a = strs(ssh.base_args(&cfg(None)));
         assert!(a.contains(&"ControlMaster=no".to_string()) && a.contains(&"ControlPath=none".to_string()), "{a:?}");
         assert!(!a.iter().any(|x| x.starts_with("ControlMaster=auto") || x.starts_with("ControlPersist")), "{a:?}");
@@ -722,14 +867,14 @@ mod tests {
         let dirs = default_control_dirs();
         assert!(!dirs.is_empty());
         for d in dirs {
-            assert!(Ssh { bin: "ssh".into(), control_dir: d.clone() }.control_path_fits(), "{}", d.display());
+            assert!(Ssh { bin: "ssh".into(), control_dir: d.clone(), known_hosts: None, jail_mode: None }.control_path_fits(), "{}", d.display());
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn port_comes_before_the_separator() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into() };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None };
         let a = strs(ssh.base_args(&cfg(Some(2222))));
         let p = a.iter().position(|x| x == "-p").unwrap();
         let d = a.iter().position(|x| x == "--").unwrap();
@@ -740,7 +885,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hostile_destination_stays_after_the_separator_as_one_argument() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into() };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None };
         let c = ServerCfg { destination: "-oProxyCommand=touch /tmp/x".into(), ..test_cfg() };
         let a = strs(ssh.base_args(&c));
         let d = a.iter().position(|x| x == "--").unwrap();
@@ -752,8 +897,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn command_has_one_remote_argument_and_piped_stdio() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into() };
-        let cmd = ssh.command(&cfg(Some(22)), "sh -c 'echo; ls'");
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None };
+        let cmd = ssh.command(&cfg(Some(22)), "sh -c 'echo; ls'").unwrap();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args.last().unwrap(), "sh -c 'echo; ls'");
         let d = args.iter().position(|x| x == "--").unwrap();
@@ -781,7 +926,7 @@ mod tests {
             ("Host key verification failed.\r\n", SshErrorKind::HostKey),
             (
                 "@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n@@@@@@@@\r\nHost key verification failed.",
-                SshErrorKind::HostKey,
+                SshErrorKind::HostKeyChanged,
             ),
             ("Unable to negotiate with 1.2.3.4 port 22: no matching host key type found. Their offer: ssh-dss", SshErrorKind::HostKey),
             ("dev@big: Permission denied (publickey,password).", SshErrorKind::Auth),
@@ -811,16 +956,16 @@ mod tests {
     #[test]
     fn hints() {
         assert_eq!(
-            SshErrorKind::HostKey.hint("dev@big").unwrap(),
+            SshErrorKind::HostKey.hint("dev@big", None).unwrap(),
             "connect once from a terminal so the host key is trusted: ssh dev@big"
         );
         assert_eq!(
-            SshErrorKind::Auth.hint("x").unwrap(),
+            SshErrorKind::Auth.hint("x", None).unwrap(),
             "ssh needs a key or agent that logs in without a password"
         );
-        assert!(SshErrorKind::Other.hint("x").is_none());
+        assert!(SshErrorKind::Other.hint("x", None).is_none());
         for k in [SshErrorKind::HostKey, SshErrorKind::Auth, SshErrorKind::Timeout, SshErrorKind::Dns, SshErrorKind::Refused] {
-            assert!(!k.message().is_empty() && k.hint("h").is_some());
+            assert!(!k.message().is_empty() && k.hint("h", None).is_some());
         }
     }
 
@@ -894,7 +1039,7 @@ mod tests {
     #[test]
     fn exec_with_a_missing_ssh_binary_is_an_error_not_a_panic() {
         let f = Fake::new();
-        let ssh = Ssh { bin: "/nonexistent/ssh-binary".into(), control_dir: f.ssh.control_dir.clone() };
+        let ssh = Ssh { bin: "/nonexistent/ssh-binary".into(), control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None };
         let e = ssh.exec(&f.cfg, "true", Duration::from_secs(5)).unwrap_err();
         assert!(e.detail.contains("cannot start"));
     }
@@ -971,7 +1116,7 @@ mod tests {
         let f = Fake::new();
         let slow = f.dir.path().join("slow-ssh");
         write_exec(&slow, "#!/bin/sh\nsleep 30\n");
-        let ssh = Ssh { bin: slow, control_dir: f.ssh.control_dir.clone() };
+        let ssh = Ssh { bin: slow, control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None };
         let src = f.dir.path().join("s");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("a"), "x").unwrap();
