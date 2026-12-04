@@ -2909,6 +2909,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "intely-settings",
+ "intely-ssh-trust",
  "libc",
  "mongodb",
  "percent-encoding",
@@ -3100,6 +3101,7 @@ name = "intely-servers"
 version = "0.0.0"
 dependencies = [
  "intely-core",
+ "intely-ssh-trust",
  "libc",
  "serde",
  "serde_json",
@@ -3121,6 +3123,16 @@ dependencies = [
  "tempfile",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "intely-ssh-trust"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "sha2 0.11.1",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]
