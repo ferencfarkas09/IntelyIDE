@@ -1,17 +1,26 @@
 //! The only place a delivery gesture is made. A delivery leaves a loop only after a person's own click, so the token that
-//! proves the click can be made here and nowhere else: the function below is named by the IDE's UI-facing commands (the
-//! Tauri module that answers a button press) and by this crate's tests. The agent host, the permission broker, the MCP
-//! server and the sidecar never name it, and `tests/guards.rs` fails the build if they do.
+//! proves the click can be made here and nowhere else.
 //!
-//! The token cannot be copied, cannot be deserialised and is consumed by value; the engine also records its nonce, checks
-//! that it is bound to the pending request and its content hash, and refuses it after 60 seconds.
+//! * The function that makes a token exists only with the cargo feature `ui-gate`. Only the Tauri app's UI module turns that
+//!   feature on (`src-tauri/src/modules/loops.rs` answers the button press); this crate's own tests turn it on for
+//!   themselves. A crate that depends on `intely-loops` without the feature cannot make a token at all, and
+//!   `tests/guards.rs` fails the build if any other manifest asks for the feature or any other file names the function.
+//! * The token cannot be copied, cannot be deserialised and is consumed by value.
+//! * It is only an invitation to start: `Engine::authorize_deliver` checks it (bound to the pending request and its content
+//!   hash, valid for 60 seconds from the click), spends it and saves a "delivering" mark BEFORE the IDE does anything. The
+//!   result is a [`DeliverPermit`], which has no time limit, so a slow push cannot expire half way.
 
+#[cfg(feature = "ui-gate")]
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(feature = "ui-gate")]
 use crate::engine::Clock;
+#[cfg(feature = "ui-gate")]
 use crate::state::DeliverRequest;
+#[cfg(feature = "ui-gate")]
 use crate::store::sha256_hex;
 
+#[cfg(feature = "ui-gate")]
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Proof that a person confirmed one delivery request. Not `Clone`, not `Copy`, not `Serialize`, not `Deserialize`.
@@ -42,7 +51,29 @@ impl GestureToken {
     }
 }
 
+/// Permission to carry out one delivery, issued by `Engine::authorize_deliver` after it spent the token and saved the
+/// "delivering" mark. It lives in memory only: after a restart a delivery that was under way needs the person's explicit
+/// decision (`Engine::resolve_interrupted_delivery`), never an automatic retry. Not `Clone`, not serialisable.
+#[derive(Debug)]
+pub struct DeliverPermit {
+    run_id: String,
+    request_id: String,
+}
+
+impl DeliverPermit {
+    pub(crate) fn new(run_id: String, request_id: String) -> Self {
+        DeliverPermit { run_id, request_id }
+    }
+    pub fn run_id(&self) -> &str {
+        &self.run_id
+    }
+    pub fn request_id(&self) -> &str {
+        &self.request_id
+    }
+}
+
 /// Call this from the handler of the person's click on "Deliver" (and only there), with the request the person was shown.
+#[cfg(feature = "ui-gate")]
 pub fn mint_gesture_token(request: &DeliverRequest, clock: &dyn Clock) -> GestureToken {
     let now = clock.now_ms();
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);

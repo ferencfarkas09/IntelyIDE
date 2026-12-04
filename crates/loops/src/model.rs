@@ -37,10 +37,19 @@ pub struct LoopDef {
     pub inputs: Vec<InputDef>,
     /// The loop's approval mode. It can only narrow the user's setting; no node may widen it.
     pub approval: ApprovalMode,
-    #[serde(default)]
+    /// Both caps are required. A file that leaves `budget` out gets [`default_loop_budget`].
+    #[serde(default = "default_loop_budget")]
     pub budget: RunBudget,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+}
+
+/// What a loop gets when its file names no budget: two million tokens and four hours.
+pub fn default_loop_budget() -> RunBudget {
+    RunBudget {
+        max_tokens: Some(2_000_000),
+        max_seconds: Some(14_400),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -132,7 +141,7 @@ impl NodeSpec {
 }
 
 /// Where an agent step runs.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Place {
@@ -143,6 +152,31 @@ pub enum Place {
         id: String,
     },
     Sandbox,
+}
+
+/// Read by hand because serde ignores extra fields next to the tag of a variant without fields.
+impl<'de> Deserialize<'de> for Place {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Raw {
+            kind: String,
+            #[serde(default)]
+            id: Option<String>,
+        }
+        let r = Raw::deserialize(d)?;
+        match (r.kind.as_str(), r.id) {
+            ("local", None) => Ok(Place::Local),
+            ("sandbox", None) => Ok(Place::Sandbox),
+            ("server", Some(id)) => Ok(Place::Server { id }),
+            ("server", None) => Err(serde::de::Error::missing_field("id")),
+            ("local" | "sandbox", Some(_)) => Err(serde::de::Error::unknown_field("id", &["kind"])),
+            (other, _) => Err(serde::de::Error::unknown_variant(
+                other,
+                &["local", "server", "sandbox"],
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

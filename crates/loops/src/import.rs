@@ -23,10 +23,8 @@ pub enum ReviewFlag {
     UsesServer { id: String, nodes: Vec<String> },
     /// Agents of the loop work without asking, inside the run's folders.
     AutomaticApproval { nodes: Vec<String> },
-    /// A shell runs an inline program.
+    /// A shell or interpreter runs program text given inline (the validator refuses these; shown for a hand-built review).
     ShellInline { nodes: Vec<String> },
-    /// The loop sets no token or time cap of its own.
-    NoRunBudget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,28 +148,11 @@ pub fn summarise(def: &LoopDef) -> LoopSummary {
             }
             NodeSpec::Script(s) => {
                 let prog = s.argv.first().cloned().unwrap_or_default();
-                let base = prog
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if [
-                    "sh",
-                    "bash",
-                    "zsh",
-                    "dash",
-                    "fish",
-                    "ksh",
-                    "cmd",
-                    "cmd.exe",
-                    "powershell",
-                    "pwsh",
-                ]
-                .contains(&base.as_str())
-                    && s.argv.iter().skip(1).any(|a| {
-                        matches!(a.to_ascii_lowercase().as_str(), "-c" | "-command" | "/c")
-                    })
-                {
+                if crate::validate::runs_inline_program(
+                    &crate::validate::program_name(&prog),
+                    &s.argv,
+                    s.stdin.is_some(),
+                ) {
                     shell.push(n.id.clone());
                 }
                 scripts.push(ScriptReview {
@@ -200,9 +181,6 @@ pub fn summarise(def: &LoopDef) -> LoopSummary {
     }
     if !shell.is_empty() {
         flags.push(ReviewFlag::ShellInline { nodes: shell });
-    }
-    if def.budget.max_tokens.is_none() && def.budget.max_seconds.is_none() {
-        flags.push(ReviewFlag::NoRunBudget);
     }
     LoopSummary {
         id: def.id.clone(),

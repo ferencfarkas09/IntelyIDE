@@ -2873,6 +2873,7 @@ dependencies = [
 name = "intely-loops"
 version = "0.0.0"
 dependencies = [
+ "intely-loops",
  "serde",
  "serde_json",
  "sha2 0.11.1",

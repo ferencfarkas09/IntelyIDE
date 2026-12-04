@@ -81,6 +81,11 @@ fn the_loops_crate_spawns_no_process_and_opens_no_socket() {
         needle(&["Udp", "Socket"]),
         needle(&["std::", "net"]),
         needle(&["libc", "::"]),
+        // aliasing and the bare name: `use std::process::{Command as C}` / `Command::new` through any path
+        needle(&["Command", " as "]),
+        needle(&["process", "::{"]),
+        needle(&["::", "process"]),
+        needle(&["extern ", "crate"]),
     ];
     let root = repo_root();
     for f in loops_sources() {
@@ -216,7 +221,6 @@ fn only_the_gesture_module_the_ui_commands_and_the_loops_tests_name_the_minting_
     let allowed = [
         "crates/loops/src/ui_gate.rs",
         "src-tauri/src/modules/loops.rs",
-        "src-tauri/src/lib.rs",
     ];
     let allowed_prefix = ["crates/loops/tests/"];
     let root = repo_root();
@@ -320,4 +324,72 @@ fn no_agent_side_crate_or_package_depends_on_the_loops_crate() {
             rel(&root, &f)
         );
     }
+}
+
+#[test]
+fn the_crate_forbids_unsafe_and_clippy_bans_the_process_type() {
+    let root = repo_root();
+    let lib = fs::read_to_string(root.join("crates/loops/src/lib.rs")).unwrap();
+    assert!(
+        lib.contains(&needle(&["#![forbid(", "unsafe_code", ")]"])),
+        "lib.rs must forbid unsafe code"
+    );
+    let clippy = fs::read_to_string(root.join("crates/loops/clippy.toml")).unwrap();
+    assert!(
+        clippy.contains("disallowed-types")
+            && clippy.contains(&needle(&["std::process::", "Command"])),
+        "clippy.toml must ban the process type"
+    );
+}
+
+#[test]
+fn only_the_ui_module_of_the_app_may_turn_on_the_gesture_feature() {
+    // the token function exists only with the `ui-gate` feature; no manifest but the app's (and this crate's own, for its
+    // tests) may ask for it
+    let feature = needle(&["ui", "-gate"]);
+    let root = repo_root();
+    let mut manifests = Vec::new();
+    files(&root.join("crates"), &["toml"], &mut manifests);
+    files(&root.join("src-tauri"), &["toml"], &mut manifests);
+    files(&root.join("sidecar"), &["toml", "json"], &mut manifests);
+    files(&root.join("packages"), &["toml", "json"], &mut manifests);
+    manifests.push(root.join("Cargo.toml"));
+    let allowed = ["crates/loops/Cargo.toml", "src-tauri/Cargo.toml"];
+    for m in manifests {
+        let r = rel(&root, &m);
+        if !r.ends_with("Cargo.toml") && !r.ends_with("package.json") {
+            continue;
+        }
+        let text = fs::read_to_string(&m).unwrap_or_default();
+        if text.contains(feature.as_str()) {
+            assert!(
+                allowed.contains(&r.as_str()),
+                "{r} asks for the gesture feature; only the app may"
+            );
+        }
+    }
+    // and the crate's default features leave the function out
+    let manifest = fs::read_to_string(root.join("crates/loops/Cargo.toml")).unwrap();
+    let default_line = manifest
+        .lines()
+        .find(|l| l.trim_start().starts_with("default"));
+    assert!(
+        default_line.map_or(true, |l| !l.contains(feature.as_str())),
+        "the feature must not be a default"
+    );
+}
+
+#[test]
+fn the_documents_do_not_promise_more_than_the_code_does() {
+    // docs/loops.md must say what is and is not promised about scripts
+    let doc = fs::read_to_string(repo_root().join("docs/loops.md")).unwrap();
+    assert!(
+        doc.contains("What is promised and what is not"),
+        "docs/loops.md lost its promises section"
+    );
+    assert!(
+        !doc.to_lowercase()
+            .contains("loops never change a repository"),
+        "the docs must not claim that loops never change a repository"
+    );
 }

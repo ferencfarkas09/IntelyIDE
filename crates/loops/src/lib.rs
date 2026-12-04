@@ -10,6 +10,8 @@
 //! The crate has no network, starts no process and never touches a repository: it has no git-write path at all
 //! (`tests/guards.rs` checks it). See `docs/loops.md`.
 
+#![forbid(unsafe_code)]
+
 pub mod approval;
 pub mod engine;
 pub mod graph;
@@ -26,9 +28,10 @@ pub mod validate;
 
 pub use approval::{effective_mode, ApprovalMode};
 pub use engine::{
-    AgentOutcome, AgentRequest, AgentRunner, Clock, DeliverOutcome, Engine, EngineError,
-    GateAnswer, GateRequest, GateWaiter, NeedsYou, Ports, RunnerError, ScriptOutcome,
-    ScriptRequest, ScriptRunner, StartParams, StepSummary, Tick,
+    script_request_hash, AgentOutcome, AgentRequest, AgentRunner, CancelToken, Clock,
+    DeliverOutcome, Engine, EngineError, GateAnswer, GateRequest, GateWaiter, InterruptedDelivery,
+    NeedsYou, Ports, RunnerError, ScriptConfirm, ScriptOutcome, ScriptRequest, ScriptRunner,
+    StartParams, StepSummary, Tick,
 };
 pub use import::{review_import, summarise, ImportReview, LoopSummary, ReviewFlag};
 pub use library::{Library, LibraryEntry, LibraryError};
@@ -36,7 +39,7 @@ pub use model::*;
 pub use stages::{derive_stages, Stage};
 pub use state::*;
 pub use store::{loops_root, FsStore, MemStore, Store, StoreError};
-pub use ui_gate::GestureToken;
+pub use ui_gate::{DeliverPermit, GestureToken};
 pub use validate::{require_valid, validate, IdKind, Issue, Report, Severity};
 
 #[cfg(feature = "specta")]

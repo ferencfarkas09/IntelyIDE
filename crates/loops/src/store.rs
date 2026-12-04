@@ -93,25 +93,100 @@ fn to_json<T: serde::Serialize>(v: &T) -> Result<Vec<u8>, StoreError> {
 
 static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Writes a file next to its final name, flushes it, then renames it into place.
+/// The most a stored file may hold when it is read back (a state, a loop or a deliverable is far smaller; a file this big
+/// was not written by this crate).
+pub const MAX_READ_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Reads a file of at most [`MAX_READ_BYTES`], refusing a larger one without reading it.
+pub(crate) fn read_capped(path: &Path) -> Result<Vec<u8>, StoreError> {
+    use std::io::Read;
+    let f = fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    if len > MAX_READ_BYTES {
+        return Err(StoreError::Corrupt(format!(
+            "{} is larger than {} KiB",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("a file"),
+            MAX_READ_BYTES / 1024
+        )));
+    }
+    let mut v = Vec::with_capacity(len as usize);
+    f.take(MAX_READ_BYTES + 1).read_to_end(&mut v)?;
+    if v.len() as u64 > MAX_READ_BYTES {
+        return Err(StoreError::Corrupt(
+            "the file grew while it was read".into(),
+        ));
+    }
+    Ok(v)
+}
+
+/// Creates a folder (and its parents) readable by the user only.
+pub(crate) fn create_private_dir(dir: &Path) -> Result<(), StoreError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(dir)?;
+    Ok(())
+}
+
+fn open_private(path: &Path, mode: u32) -> std::io::Result<fs::File> {
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    o.open(path)
+}
+
+/// Makes a rename durable: the folder's own entry is flushed too.
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// Writes a file (mode 0600) next to its final name, flushes it, renames it into place and flushes the folder.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let dir = path
         .parent()
         .ok_or_else(|| StoreError::Io("no parent folder".into()))?;
-    fs::create_dir_all(dir)?;
+    create_private_dir(dir)?;
     let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
     let tmp = dir.join(format!(
-        ".{}.tmp{n}",
+        ".{}.tmp{n}-{nanos}",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("f")
     ));
-    {
-        let mut f = fs::File::create(&tmp)?;
+    let written = (|| -> std::io::Result<()> {
+        let mut f = open_private(&tmp, 0o600)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
     }
     fs::rename(&tmp, path).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })?;
+    sync_dir(dir);
     Ok(())
 }
 
@@ -153,16 +228,31 @@ impl FsStore {
 impl Store for FsStore {
     fn create_run(&mut self, state: &RunState, def: &LoopDef) -> Result<(), StoreError> {
         let dir = self.run_dir(&state.run_id)?;
-        if dir.exists() {
-            return Err(StoreError::Exists(state.run_id.clone()));
+        create_private_dir(&self.root.join("runs"))?;
+        // `create_dir` fails when the folder exists, so two starts of one id cannot both win
+        match fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(StoreError::Exists(state.run_id.clone()))
+            }
+            Err(e) => return Err(e.into()),
         }
-        fs::create_dir_all(&dir)?;
-        write_atomic(&dir.join("def.json"), &to_json(def)?)?;
-        write_atomic(&dir.join("state.json"), &to_json(state)?)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        }
+        let written = write_atomic(&dir.join("def.json"), &to_json(def)?)
+            .and_then(|_| write_atomic(&dir.join("state.json"), &to_json(state)?));
+        if written.is_err() {
+            // a half-made run would block its id for ever
+            let _ = fs::remove_dir_all(&dir);
+        }
+        written
     }
 
     fn load_state(&self, run_id: &str) -> Result<RunState, StoreError> {
-        let bytes = fs::read(self.run_dir(run_id)?.join("state.json"))?;
+        let bytes = read_capped(&self.run_dir(run_id)?.join("state.json"))?;
         serde_json::from_slice(&bytes).map_err(|e| StoreError::Corrupt(format!("state.json: {e}")))
     }
 
@@ -175,7 +265,7 @@ impl Store for FsStore {
     }
 
     fn load_def(&self, run_id: &str) -> Result<LoopDef, StoreError> {
-        let bytes = fs::read(self.run_dir(run_id)?.join("def.json"))?;
+        let bytes = read_capped(&self.run_dir(run_id)?.join("def.json"))?;
         serde_json::from_slice(&bytes).map_err(|e| StoreError::Corrupt(format!("def.json: {e}")))
     }
 
@@ -191,18 +281,17 @@ impl Store for FsStore {
             return Err(StoreError::BadId("v0".into()));
         }
         let dir = self.run_dir(run_id)?.join(step);
-        fs::create_dir_all(&dir)?;
+        create_private_dir(&dir)?;
         let path = dir.join(format!("v{version}"));
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
+        // mode 0400: readable by the user only, and read-only from the start
+        let mut f = open_private(&path, 0o400)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
         let mut perm = fs::metadata(&path)?.permissions();
         perm.set_readonly(true);
         fs::set_permissions(&path, perm)?;
+        sync_dir(&dir);
         Ok(())
     }
 
@@ -214,7 +303,7 @@ impl Store for FsStore {
         expect_hash: &str,
     ) -> Result<Vec<u8>, StoreError> {
         check_id(step)?;
-        let bytes = fs::read(self.run_dir(run_id)?.join(step).join(format!("v{version}")))?;
+        let bytes = read_capped(&self.run_dir(run_id)?.join(step).join(format!("v{version}")))?;
         if sha256_hex(&bytes) != expect_hash {
             return Err(StoreError::Corrupt(format!(
                 "{step}/v{version} no longer matches its hash"

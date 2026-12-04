@@ -1,0 +1,4 @@
+# The loops crate starts no process. The engine talks to the IDE through traits; anything that runs is the IDE's code.
+disallowed-types = [
+    { path = "std::process::Command", reason = "the loops crate starts no process (tests/guards.rs)" },
+]

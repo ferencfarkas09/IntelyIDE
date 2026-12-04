@@ -761,7 +761,7 @@ fn scripts_get_variables_only_through_the_environment() {
     d.inputs = vec![input("x")];
     d.nodes[0] = script_with("build", |s| {
         s.env = vec![EnvBinding {
-            name: "TICKET".into(),
+            name: "LOOP_VAR_TICKET".into(),
             value: "id={{inputs.x}}".into(),
         }]
     });
@@ -801,6 +801,7 @@ fn gate_with_message(m: &str) -> Node {
 
 #[test]
 fn environment_names() {
+    // only names that start with the loop prefix may be bound: nothing a program reads for its own purposes is reachable
     for bad in [
         "path",
         "PATH",
@@ -809,29 +810,38 @@ fn environment_names() {
         "GIT_DIR",
         "NODE_OPTIONS",
         "LOOP_RETURN_FEEDBACK",
+        "LOOP_RUN_ID",
+        "LOOP_VAR_",
+        "LOOP_VAR_lower",
+        "LOOP_VAR_A-B",
         "BASH_ENV",
         "1A",
         "",
-        "A-B",
+        "TICKET",
         "HOME",
         "PYTHONPATH",
         "SSH_AUTH_SOCK",
-        &"A".repeat(65),
+        &format!("LOOP_VAR_{}", "A".repeat(60)),
     ] {
         assert!(!valid_env_name(bad), "{bad}");
     }
-    for ok in ["TICKET", "A", "MY_VAR_2", "TARGET_BRANCH"] {
+    for ok in [
+        "LOOP_VAR_TICKET",
+        "LOOP_VAR_A",
+        "LOOP_VAR_MY_2",
+        "LOOP_VAR_TARGET_BRANCH",
+    ] {
         assert!(valid_env_name(ok), "{ok}");
     }
     let mut d = simple();
     d.nodes[0] = script_with("build", |s| {
         s.env = vec![
             EnvBinding {
-                name: "A".into(),
+                name: "LOOP_VAR_A".into(),
                 value: "1".into(),
             },
             EnvBinding {
-                name: "A".into(),
+                name: "LOOP_VAR_A".into(),
                 value: "2".into(),
             },
         ]
@@ -869,18 +879,12 @@ fn scripts_never_run_git_or_publishers() {
 }
 
 #[test]
-fn shell_with_inline_program_warns_and_empty_argv_is_refused() {
+fn inline_programs_and_empty_argv_are_refused() {
     let mut d = simple();
     d.nodes[0] = script_with("build", |s| {
         s.argv = vec!["bash".into(), "-c".into(), "make".into()]
     });
-    let r = validate(&d);
-    assert!(
-        r.ok()
-            && r.warnings
-                .iter()
-                .any(|i| matches!(i, Issue::ShellInline { .. }))
-    );
+    assert!(has(&d, |i| matches!(i, Issue::ShellInline { .. })));
     let mut d = simple();
     d.nodes[0] = script_with("build", |s| s.argv = vec![]);
     assert!(has(
@@ -1003,7 +1007,7 @@ fn issues_point_at_nodes_and_edges() {
     assert_eq!(json["code"], "unknownEndpoint");
     assert_eq!(
         Issue::ShellInline { node: "x".into() }.severity(),
-        Severity::Warning
+        Severity::Error
     );
 }
 
@@ -1031,4 +1035,214 @@ fn validation_is_deterministic_and_total_on_garbage() {
     let b = validate(&d);
     assert_eq!(a, b);
     assert!(!a.ok());
+}
+
+fn script_argv(argv: &[&str], stdin: Option<&str>) -> LoopDef {
+    let mut d = simple();
+    d.nodes[0] = script_with("build", |s| {
+        s.argv = argv.iter().map(|a| a.to_string()).collect();
+        s.stdin = stdin.map(str::to_string);
+    });
+    d
+}
+
+#[test]
+fn programs_are_compared_by_their_real_name() {
+    // launcher suffixes, case, paths, versions and trailing dots do not hide a program
+    for prog in [
+        "git",
+        "git.exe",
+        "GIT.EXE",
+        "git.cmd",
+        "git.bat",
+        "git.com",
+        "C:\\Program Files\\Git\\cmd\\git.exe",
+        "/usr/bin/git",
+        "./git",
+        "git.",
+        "git .exe",
+        "gh.exe",
+        "hub",
+        "git-lfs",
+        "git.sh",
+    ] {
+        assert!(
+            has(&script_argv(&[prog, "push"], None), |i| matches!(
+                i,
+                Issue::ScriptProgramForbidden { .. }
+            )),
+            "{prog}"
+        );
+    }
+    assert_eq!(program_name("/usr/bin/python3.12"), "python");
+    assert_eq!(program_name("C:\\x\\Bash.EXE"), "bash");
+    assert!(validate(&script_argv(&["cargo", "test"], None)).ok());
+    assert!(validate(&script_argv(&["./scripts/check.sh"], None)).ok());
+}
+
+#[test]
+fn programs_that_start_other_programs_are_refused() {
+    for prog in [
+        "env",
+        "/usr/bin/env",
+        "xargs",
+        "sudo",
+        "doas",
+        "nice",
+        "nohup",
+        "timeout",
+        "command",
+        "exec",
+        "busybox",
+        "time",
+        "setsid",
+        "stdbuf",
+        "find",
+        "parallel",
+        "ssh",
+        "watch",
+        "script",
+        "flock",
+        "strace",
+        "ENV.EXE",
+    ] {
+        assert!(
+            has(&script_argv(&[prog, "git", "push"], None), |i| matches!(
+                i,
+                Issue::ScriptProgramForbidden { .. }
+            )),
+            "{prog}"
+        );
+    }
+}
+
+#[test]
+fn shells_and_interpreters_never_run_inline_text() {
+    let inline: [(&[&str], Option<&str>); 18] = [
+        (&["bash", "-c", "git push"], None),
+        (&["sh", "-c", "git push"], None),
+        (&["bash", "-lc", "git push"], None),
+        (&["bash", "-ec", "git push"], None),
+        (&["zsh", "-c", "x"], None),
+        (&["bash"], Some("git push\n")),
+        (&["sh"], None),
+        (&["bash", "-"], None),
+        (&["cmd", "/c", "git push"], None),
+        (&["cmd.exe", "/C", "git push"], None),
+        (&["powershell", "-Command", "git push"], None),
+        (&["pwsh", "-EncodedCommand", "Zg=="], None),
+        (&["python3", "-c", "import os"], None),
+        (&["python3.12", "-c", "import os"], None),
+        (&["python"], Some("import os")),
+        (&["node", "-e", "x"], None),
+        (&["node", "--eval", "x"], None),
+        (&["perl", "-e", "x"], None),
+    ];
+    for (argv, stdin) in inline {
+        assert!(
+            has(&script_argv(argv, stdin), |i| matches!(
+                i,
+                Issue::ShellInline { .. }
+            )),
+            "{argv:?}"
+        );
+    }
+    // a program file is fine: it can be read, and it is the loop author's own file
+    for argv in [
+        &["bash", "scripts/check.sh"][..],
+        &["python3", "tools/run.py", "--fast"][..],
+        &["node", "scripts/x.mjs"][..],
+    ] {
+        assert!(
+            !has(&script_argv(argv, None), |i| matches!(
+                i,
+                Issue::ShellInline { .. }
+            )),
+            "{argv:?}"
+        );
+    }
+}
+
+#[test]
+fn a_loop_needs_both_budget_caps_and_a_file_without_one_gets_defaults() {
+    let mut d = simple();
+    d.budget = RunBudget::default();
+    assert!(has(&d, |i| matches!(i, Issue::NoRunBudget)));
+    d.budget.max_tokens = Some(10);
+    assert!(has(&d, |i| matches!(i, Issue::NoRunBudget)));
+    d.budget.max_seconds = Some(10);
+    assert!(validate(&d).ok());
+    let mut v: serde_json::Value = serde_json::to_value(simple()).unwrap();
+    v.as_object_mut().unwrap().remove("budget");
+    let d: LoopDef = serde_json::from_value(v).unwrap();
+    assert_eq!(d.budget, default_loop_budget());
+    assert!(validate(&d).ok());
+}
+
+#[test]
+fn a_loop_over_the_limits_is_refused_fast_and_without_graph_work() {
+    use std::time::Instant;
+    // 4500 steps in one cycle, as an import would deliver it
+    let n = 4500;
+    let nodes: Vec<Node> = (0..n).map(|i| agent(&format!("n{i}"))).collect();
+    let edges: Vec<Edge> = (0..n)
+        .map(|i| {
+            edge(
+                &format!("e{i}"),
+                &format!("n{i}"),
+                &format!("n{}", (i + 1) % n),
+                EdgeKind::Success,
+            )
+        })
+        .collect();
+    let d = def(nodes, edges);
+    let t = Instant::now();
+    let r = validate(&d);
+    assert!(t.elapsed().as_millis() < 500, "took {:?}", t.elapsed());
+    assert!(r
+        .errors
+        .iter()
+        .any(|i| matches!(i, Issue::TooMany { what, .. } if what == "steps")));
+    assert!(r
+        .errors
+        .iter()
+        .any(|i| matches!(i, Issue::TooMany { what, .. } if what == "edges")));
+    let t = Instant::now();
+    let _ = crate::import::review_import(&d.to_json());
+    assert!(t.elapsed().as_secs() < 5);
+}
+
+#[test]
+fn long_ids_and_values_are_cut_in_messages_and_bounded() {
+    let mut d = simple();
+    d.id = "X".repeat(5000);
+    let e = errs(&d)
+        .into_iter()
+        .find(|i| {
+            matches!(
+                i,
+                Issue::BadId {
+                    kind: IdKind::Loop,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert!(e.to_string().len() < 200);
+    let mut d = simple();
+    d.nodes[0] = script_with("build", |s| {
+        s.env = vec![EnvBinding {
+            name: "LOOP_VAR_X".into(),
+            value: "v".repeat(5000),
+        }]
+    });
+    assert!(has(&d, |i| matches!(i, Issue::TooLong { .. })));
+}
+
+#[test]
+fn a_place_refuses_unknown_fields() {
+    let ok: Place = serde_json::from_str(r#"{"kind":"server","id":"box"}"#).unwrap();
+    assert_eq!(ok, Place::Server { id: "box".into() });
+    assert!(serde_json::from_str::<Place>(r#"{"kind":"server","id":"box","extra":1}"#).is_err());
+    assert!(serde_json::from_str::<Place>(r#"{"kind":"local","extra":1}"#).is_err());
 }

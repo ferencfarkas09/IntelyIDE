@@ -168,7 +168,7 @@ export type InputDef = {
 
 export type Issue = { code: "unsupportedSchema"; found: number } | { code: "badId"; kind: IdKind; id: string } | { code: "duplicateId"; kind: IdKind; id: string } | { code: "tooMany"; what: string; max: number } | 
 /**  A value of a field is not acceptable. `node` is set when the field belongs to a node. */
-{ code: "field"; node: string | null; field: string; reason: string } | { code: "noStart" } | { code: "multipleStarts"; nodes: string[] } | { code: "unknownEndpoint"; edge: string; node: string } | { code: "selfLoop"; edge: string } | { code: "edgeNotAllowed"; edge: string; node: string; kind: EdgeKind; from_type: string } | { code: "duplicateOutcomeEdge"; node: string; kind: EdgeKind; edges: string[] } | { code: "unreachable"; node: string } | { code: "cycleWithoutReturn"; nodes: string[] } | { code: "returnAttempts"; edge: string; found: number | null } | { code: "attemptsOnNonReturn"; edge: string } | { code: "returnNotBackEdge"; edge: string } | { code: "returnCrossesParallel"; edge: string } | { code: "deadEnd"; node: string } | { code: "deliverNotAfterGate"; node: string } | { code: "fanOutNotJoined"; node: string } | { code: "implicitJoin"; node: string } | { code: "joinTooFewInputs"; node: string } | { code: "orphanJoin"; node: string } | { code: "badPlaceholder"; node: string; field: string; reason: string } | { code: "unknownInput"; node: string; name: string } | { code: "unknownStep"; node: string; step: string } | { code: "stepNotUpstream"; node: string; step: string } | { code: "placeholderNotAllowed"; node: string; field: string } | { code: "badEnvName"; node: string; name: string } | { code: "scriptProgramForbidden"; node: string; program: string } | { code: "approvalWidens"; node: string } | { code: "bypassNotAllowed"; node: string | null } | { code: "badPath"; node: string; path: string } | { code: "shellInline"; node: string } | { code: "parallelWriteOverlap"; a: string; b: string; path: string } | { code: "unusedInput"; input: string };
+{ code: "field"; node: string | null; field: string; reason: string } | { code: "noStart" } | { code: "multipleStarts"; nodes: string[] } | { code: "unknownEndpoint"; edge: string; node: string } | { code: "selfLoop"; edge: string } | { code: "edgeNotAllowed"; edge: string; node: string; kind: EdgeKind; from_type: string } | { code: "duplicateOutcomeEdge"; node: string; kind: EdgeKind; edges: string[] } | { code: "unreachable"; node: string } | { code: "cycleWithoutReturn"; nodes: string[] } | { code: "returnAttempts"; edge: string; found: number | null } | { code: "attemptsOnNonReturn"; edge: string } | { code: "returnNotBackEdge"; edge: string } | { code: "returnCrossesParallel"; edge: string } | { code: "deadEnd"; node: string } | { code: "deliverNotAfterGate"; node: string } | { code: "fanOutNotJoined"; node: string } | { code: "implicitJoin"; node: string } | { code: "joinTooFewInputs"; node: string } | { code: "orphanJoin"; node: string } | { code: "badPlaceholder"; node: string; field: string; reason: string } | { code: "unknownInput"; node: string; name: string } | { code: "unknownStep"; node: string; step: string } | { code: "stepNotUpstream"; node: string; step: string } | { code: "placeholderNotAllowed"; node: string; field: string } | { code: "badEnvName"; node: string; name: string } | { code: "scriptProgramForbidden"; node: string; program: string } | { code: "approvalWidens"; node: string } | { code: "bypassNotAllowed"; node: string | null } | { code: "badPath"; node: string; path: string } | { code: "shellInline"; node: string } | { code: "parallelWriteOverlap"; a: string; b: string; path: string } | { code: "unusedInput"; input: string } | { code: "noRunBudget" } | { code: "tooLong"; node: string; field: string };
 
 export type JoinMode = 
 /**  Waits for every incoming branch to succeed. */
@@ -201,6 +201,7 @@ export type LoopDef = {
 	inputs?: InputDef[],
 	/**  The loop's approval mode. It can only narrow the user's setting; no node may widen it. */
 	approval: ApprovalMode,
+	/**  Both caps are required. A file that leaves `budget` out gets [`default_loop_budget`]. */
 	budget?: RunBudget,
 	nodes: Node[],
 	edges: Edge[],
@@ -288,10 +289,8 @@ export type ReviewFlag =
 { flag: "usesServer"; id: string; nodes: string[] } | 
 /**  Agents of the loop work without asking, inside the run's folders. */
 { flag: "automaticApproval"; nodes: string[] } | 
-/**  A shell runs an inline program. */
-{ flag: "shellInline"; nodes: string[] } | 
-/**  The loop sets no token or time cap of its own. */
-{ flag: "noRunBudget" };
+/**  A shell or interpreter runs program text given inline (the validator refuses these; shown for a hand-built review). */
+{ flag: "shellInline"; nodes: string[] };
 
 export type RunBudget = {
 	/**  Stops the run when the agents together used more tokens than this. `None`: no cap of the loop itself. */
@@ -338,6 +337,11 @@ export type RunState = {
 	/**  How often each return edge was taken. */
 	returns: { [key in string]: number },
 	pendingDeliver: DeliverRequest | null,
+	/**
+	 *  The id of the delivery request whose gesture was spent and whose effect may be under way. Saved BEFORE the IDE acts;
+	 *  a run that finds it set after a restart waits for the person's decision.
+	 */
+	delivering?: string | null,
 	/**  Nonces of the gesture tokens already spent. */
 	spentGestures: string[],
 	nextSeq: number,

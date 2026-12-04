@@ -6,6 +6,18 @@ use intely_loops::testkit::*;
 use intely_loops::ui_gate::mint_gesture_token;
 use intely_loops::*;
 
+/// Both phases of a delivery, the way the IDE does them: authorise with the person's gesture, act, record the result.
+fn complete(
+    e: &mut Engine,
+    store: &mut dyn Store,
+    clock: &dyn Clock,
+    token: GestureToken,
+    outcome: DeliverOutcome,
+) -> Result<(), EngineError> {
+    let permit = e.authorize_deliver(store, clock, token)?;
+    e.complete_deliver(store, clock, permit, outcome)
+}
+
 const FIXTURES: [(&str, &str); 3] = [
     (
         "build-and-review",
@@ -44,7 +56,7 @@ fn every_example_is_valid_without_warnings_and_round_trips() {
             .iter()
             .any(|f| matches!(f, ReviewFlag::RunsScripts { .. })));
         assert!(
-            !s.flags.iter().any(|f| matches!(f, ReviewFlag::NoRunBudget)),
+            d.budget.max_tokens.is_some() && d.budget.max_seconds.is_some(),
             "{name} sets a budget"
         );
     }
@@ -149,7 +161,8 @@ fn every_example_runs_to_a_delivery() {
             "{name}"
         );
         let t = mint_gesture_token(&req, &clock);
-        e.complete_deliver(
+        complete(
+            &mut e,
             &mut store,
             &clock,
             t,
@@ -259,7 +272,6 @@ const MAX_IMPORT_BYTES_PLUS_ONE: usize = 512 * 1024 + 1;
 #[test]
 fn the_review_flags_what_a_person_should_look_at() {
     let mut d = load(FIXTURES[0].1);
-    d.budget = RunBudget::default();
     d.approval = ApprovalMode::Automatic;
     d.nodes[0] = agent_with("build", |a| {
         a.place = Place::Server {
@@ -269,8 +281,9 @@ fn the_review_flags_what_a_person_should_look_at() {
     d.nodes[1] = script_with("tests", |s| {
         s.argv = vec!["bash".into(), "-c".into(), "make".into()]
     });
-    let s = review_import(&d.to_json()).summary.unwrap();
-    assert!(s.flags.contains(&ReviewFlag::NoRunBudget));
+    let review = review_import(&d.to_json());
+    assert!(!review.can_save, "an inline shell cannot be saved");
+    let s = review.summary.unwrap();
     assert!(s.flags.iter().any(|f| matches!(f, ReviewFlag::UsesServer { id, nodes } if id == "build-box" && nodes == &["build"])));
     assert!(s.flags.iter().any(|f| matches!(f, ReviewFlag::AutomaticApproval { nodes } if nodes.contains(&"build".to_string()) && !nodes.contains(&"review".to_string()))));
     assert!(s

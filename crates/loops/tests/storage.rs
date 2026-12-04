@@ -64,7 +64,7 @@ fn a_run_lives_under_the_loops_folder_and_resumes_from_disk() {
     // a new process: open from disk only
     drop(e);
     let mut store2 = FsStore::new(&root);
-    let e2 = Engine::open(&mut store2, &clock, "run-1").unwrap();
+    let e2 = Engine::open(&mut store2, &clock, "run-1", ApprovalMode::Automatic).unwrap();
     assert_eq!(e2.state().nodes["review"].status, NodeStatus::WaitingGate);
     assert_eq!(store2.list_runs(), vec!["run-1".to_string()]);
     // nothing is written outside the loops folder

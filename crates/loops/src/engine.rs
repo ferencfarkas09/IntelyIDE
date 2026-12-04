@@ -4,6 +4,8 @@
 //! closed a runner answers [`RunnerError::IdeUnavailable`] and the step simply stays ready.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,11 +15,13 @@ use crate::model::*;
 use crate::state::*;
 use crate::store::{sha256_hex, Store, StoreError};
 use crate::template::{self, Lookup, VarRef};
-use crate::ui_gate::GestureToken;
+use crate::ui_gate::{DeliverPermit, GestureToken};
 use crate::validate::{find_regions, require_valid, Issue, Region};
 
 /// How long a gesture token stays valid after the person's click.
 pub const GESTURE_TTL_MS: u64 = 60_000;
+/// Spent gesture nonces kept in the state.
+pub const MAX_SPENT_GESTURES: usize = 64;
 /// Characters of a step's full output kept in its deliverable file.
 pub const MAX_STORED_OUTPUT_CHARS: usize = 2_000_000;
 /// Characters of one variable a step receives.
@@ -46,6 +50,8 @@ pub struct AgentRequest {
     pub timeout_secs: u32,
     pub token_budget: u32,
     pub writes: Vec<String>,
+    /// Set when the run is cancelled; a runner stops the step soon after.
+    pub cancel: CancelToken,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +76,62 @@ pub struct ScriptRequest {
     pub stdin: Option<String>,
     pub env: Vec<(String, String)>,
     pub timeout_secs: u32,
+    /// The mode this script runs under (never wider than the user's setting). `readOnly` runs no script at all.
+    pub mode: ApprovalMode,
+    /// Paths the loop declares this script writes (informational: the engine cannot see what a program does).
+    pub writes: Vec<String>,
+    pub cancel: CancelToken,
+}
+
+/// A flag the IDE sets (from any thread) to stop a running step; the engine hands a clone to every request.
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl PartialEq for CancelToken {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_cancelled() == other.is_cancelled()
+    }
+}
+impl Eq for CancelToken {}
+
+/// The answer of the person (or the IDE's own policy) to "run this script?" in Ask mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptConfirm {
+    Allowed,
+    Denied,
+    /// Not answered yet; the engine asks again on the next tick.
+    Pending,
+    Unavailable,
+}
+
+/// The hash a person confirms: mode, program and arguments, input, environment (names and values) and time limit.
+pub fn script_request_hash(r: &ScriptRequest) -> String {
+    let mut s = format!("{:?}\0{}\0{}\0", r.mode, r.timeout_secs, r.attempt);
+    for a in &r.argv {
+        s.push_str(a);
+        s.push('\0');
+    }
+    s.push('\x01');
+    s.push_str(r.stdin.as_deref().unwrap_or(""));
+    for (k, v) in &r.env {
+        s.push('\x01');
+        s.push_str(k);
+        s.push('=');
+        s.push_str(v);
+    }
+    sha256_hex(s.as_bytes())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +158,9 @@ pub trait AgentRunner {
 }
 
 pub trait ScriptRunner {
+    /// Called in `ask` mode before every run, with the hash of exactly what would run ([`script_request_hash`]). Put the
+    /// question in front of the person on the first call and answer `Pending` until they decide.
+    fn confirm(&mut self, req: &ScriptRequest, request_hash: &str) -> ScriptConfirm;
     fn run(&mut self, req: &ScriptRequest) -> Result<ScriptOutcome, RunnerError>;
 }
 
@@ -178,6 +243,8 @@ pub enum EngineError {
     GestureExpired,
     #[error("there is no delivery waiting")]
     NoDelivery,
+    #[error("a delivery is already under way; its result must be recorded or decided first")]
+    DeliveryInProgress,
     #[error("stored run data is inconsistent: {0}")]
     Inconsistent(String),
 }
@@ -205,10 +272,24 @@ pub enum Tick {
     WaitingForIde { node: String },
     /// A delivery waits for the person's click (see `ui_gate`).
     AwaitingDeliver(DeliverRequest),
+    /// A delivery was authorised and its result is not recorded yet. After a restart this needs the person's decision
+    /// (`resolve_interrupted_delivery`).
+    DeliveryInProgress(DeliverRequest),
     /// Paused, or nothing to do.
     Idle,
     /// The run ended (this tick or earlier).
     Finished(RunStatus),
+}
+
+/// What the person says about a delivery that was under way when the run stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InterruptedDelivery {
+    /// It did happen.
+    Delivered { reference: String },
+    /// It did not happen; ask again (a new click is needed).
+    NotDelivered,
+    /// Leave it; the delivery is declined.
+    Declined,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +316,7 @@ pub struct Engine {
     def: LoopDef,
     state: RunState,
     regions: Vec<Region>,
+    cancel: CancelToken,
 }
 
 struct Vars<'a> {
@@ -329,6 +411,7 @@ impl Engine {
             edges: BTreeMap::new(),
             returns: BTreeMap::new(),
             pending_deliver: None,
+            delivering: None,
             spent_gestures: vec![],
             next_seq: 0,
             events: vec![],
@@ -339,6 +422,7 @@ impl Engine {
             def,
             state,
             regions,
+            cancel: CancelToken::new(),
         };
         e.event(clock, None, "started");
         e.save(store, clock)?;
@@ -346,30 +430,34 @@ impl Engine {
     }
 
     /// Loads a run after a restart. A step that was running when the IDE stopped is made ready again.
+    ///
+    /// `user_mode` is the user's approval setting NOW. A run only ever gets stricter: its saved setting is narrowed to the
+    /// current one, so tightening the setting while a run was stopped takes effect when it resumes, and loosening it does not.
     pub fn open(
         store: &mut dyn Store,
         clock: &dyn Clock,
         run_id: &str,
+        user_mode: ApprovalMode,
     ) -> Result<Engine, EngineError> {
-        let state = store.load_state(run_id)?;
+        let mut state = store.load_state(run_id)?;
         let def = store.load_def(run_id)?;
         if def_hash(&def) != state.def_hash {
             return Err(EngineError::DefChanged);
         }
         require_valid(&def).map_err(EngineError::InvalidDef)?;
-        for n in &def.nodes {
-            if !state.nodes.contains_key(&n.id) {
-                return Err(EngineError::Inconsistent(format!(
-                    "no state for step {}",
-                    n.id
-                )));
-            }
-        }
+        state
+            .validate_against(&def, run_id)
+            .map_err(EngineError::Inconsistent)?;
+        let narrowed = state.user_mode.min(user_mode);
+        let tightened = narrowed != state.user_mode;
+        state.user_mode = narrowed;
+        state.run_mode = effective_mode(narrowed, def.approval, None);
         let regions = find_regions(&def);
         let mut e = Engine {
             def,
             state,
             regions,
+            cancel: CancelToken::new(),
         };
         let interrupted: Vec<String> = e
             .state
@@ -378,7 +466,10 @@ impl Engine {
             .filter(|(_, n)| n.status == NodeStatus::Running)
             .map(|(id, _)| id.clone())
             .collect();
-        if !interrupted.is_empty() {
+        if tightened {
+            e.event(clock, None, "mode-tightened");
+        }
+        if !interrupted.is_empty() || tightened {
             for id in &interrupted {
                 e.state.nodes.get_mut(id).expect("listed").status = NodeStatus::Ready;
                 e.event(clock, Some(id), "recovered");
@@ -420,12 +511,19 @@ impl Engine {
         }
     }
 
+    /// A flag to hand to the IDE: setting it (from any thread) stops the running step soon and ends the run as cancelled.
+    pub fn cancel_token(&self) -> CancelToken {
+        self.cancel.clone()
+    }
+
     pub fn cancel(&mut self, store: &mut dyn Store, clock: &dyn Clock) -> Result<(), EngineError> {
         if self.state.status.is_terminal() {
             return Err(self.bad("cancel"));
         }
+        self.cancel.cancel();
         self.state.status = RunStatus::Cancelled;
         self.state.pending_deliver = None;
+        self.state.delivering = None;
         for n in self.state.nodes.values_mut() {
             if matches!(
                 n.status,
@@ -452,6 +550,9 @@ impl Engine {
         if self.state.status == RunStatus::Cancelled {
             return Err(self.bad("re-run"));
         }
+        if self.state.delivering.is_some() {
+            return Err(EngineError::DeliveryInProgress);
+        }
         let g = Graph::new(&self.def);
         let i = g
             .index(node)
@@ -463,7 +564,10 @@ impl Engine {
         self.state.nodes.get_mut(node).expect("known").status = NodeStatus::Ready;
         self.state.baseline_tokens = self.state.tokens_used;
         self.state.baseline_elapsed_ms = self.state.elapsed_ms;
-        self.state.status = RunStatus::Running;
+        // a paused run stays paused: only a person's resume starts it again
+        if self.state.status != RunStatus::Paused {
+            self.state.status = RunStatus::Running;
+        }
         self.event(clock, Some(node), "rerun");
         self.save(store, clock)
     }
@@ -489,21 +593,28 @@ impl Engine {
 
     // ------------------------------------------------------------------------------------------------------ delivery
 
-    /// Finishes a delivery the person confirmed. The token is single-use, bound to this run's pending request and its content
-    /// hash, and expires after [`GESTURE_TTL_MS`]. The engine does not deliver anything itself: the IDE does what the person
-    /// confirmed and then tells the engine the result here.
-    pub fn complete_deliver(
+    /// First phase of a delivery: checks the person's gesture, spends it and saves the "delivering" mark. The IDE does what the
+    /// person confirmed only AFTER this returns, then reports the result with [`Engine::complete_deliver`]. The gesture is
+    /// single-use, bound to this run's pending request and its content hash, and valid for [`GESTURE_TTL_MS`] after the click
+    /// (that limit applies here, before anything happens; the permit it returns does not expire). The engine delivers nothing
+    /// itself.
+    pub fn authorize_deliver(
         &mut self,
         store: &mut dyn Store,
         clock: &dyn Clock,
         token: GestureToken,
-        outcome: DeliverOutcome,
-    ) -> Result<(), EngineError> {
+    ) -> Result<DeliverPermit, EngineError> {
+        if self.state.status != RunStatus::Running {
+            return Err(self.bad("deliver"));
+        }
         let req = self
             .state
             .pending_deliver
             .clone()
             .ok_or(EngineError::NoDelivery)?;
+        if self.state.delivering.is_some() {
+            return Err(EngineError::DeliveryInProgress);
+        }
         if token.run_id() != req.run_id
             || token.request_id() != req.request_id
             || token.content_hash() != req.content_hash
@@ -522,7 +633,87 @@ impl Engine {
         // the deliverable must still be exactly what the person was shown
         store.read_deliverable(&req.run_id, &req.from_step, req.version, &req.content_hash)?;
         self.state.spent_gestures.push(token.nonce().to_string());
+        if self.state.spent_gestures.len() > MAX_SPENT_GESTURES {
+            let drop = self.state.spent_gestures.len() - MAX_SPENT_GESTURES;
+            self.state.spent_gestures.drain(..drop);
+        }
+        self.state.delivering = Some(req.request_id.clone());
+        let node = req.node_id.clone();
+        self.event(clock, Some(&node), "delivery-authorized");
+        self.save(store, clock)?;
+        Ok(DeliverPermit::new(req.run_id, req.request_id))
+    }
+
+    /// Second phase: records what the IDE did. The permit is consumed. Works while the run is running or paused (the effect
+    /// already happened, so its result must be recorded); a paused run stays paused.
+    pub fn complete_deliver(
+        &mut self,
+        store: &mut dyn Store,
+        clock: &dyn Clock,
+        permit: DeliverPermit,
+        outcome: DeliverOutcome,
+    ) -> Result<(), EngineError> {
+        if !matches!(self.state.status, RunStatus::Running | RunStatus::Paused) {
+            return Err(self.bad("complete a delivery of"));
+        }
+        let req = self
+            .state
+            .pending_deliver
+            .clone()
+            .ok_or(EngineError::NoDelivery)?;
+        if self.state.delivering.as_deref() != Some(req.request_id.as_str())
+            || permit.run_id() != req.run_id
+            || permit.request_id() != req.request_id
+        {
+            return Err(EngineError::GestureMismatch);
+        }
+        self.finish_delivery(clock, &req, outcome);
+        self.save(store, clock)
+    }
+
+    /// After a restart (or a crash) a delivery may have been under way without a recorded result. Nothing is retried by
+    /// itself: the person says what happened.
+    pub fn resolve_interrupted_delivery(
+        &mut self,
+        store: &mut dyn Store,
+        clock: &dyn Clock,
+        decision: InterruptedDelivery,
+    ) -> Result<(), EngineError> {
+        if !matches!(self.state.status, RunStatus::Running | RunStatus::Paused) {
+            return Err(self.bad("resolve a delivery of"));
+        }
+        let req = self
+            .state
+            .pending_deliver
+            .clone()
+            .ok_or(EngineError::NoDelivery)?;
+        if self.state.delivering.is_none() {
+            return Err(EngineError::NoDelivery);
+        }
+        match decision {
+            InterruptedDelivery::Delivered { reference } => {
+                self.finish_delivery(clock, &req, DeliverOutcome::Delivered { reference })
+            }
+            InterruptedDelivery::Declined => {
+                self.finish_delivery(clock, &req, DeliverOutcome::Declined)
+            }
+            // nothing left the loop: ask again, which needs a new gesture
+            InterruptedDelivery::NotDelivered => {
+                self.state.delivering = None;
+                self.event(clock, Some(&req.node_id), "delivery-reopened");
+            }
+        }
+        self.save(store, clock)
+    }
+
+    fn finish_delivery(
+        &mut self,
+        clock: &dyn Clock,
+        req: &DeliverRequest,
+        outcome: DeliverOutcome,
+    ) {
         self.state.pending_deliver = None;
+        self.state.delivering = None;
         let node = req.node_id.clone();
         match outcome {
             DeliverOutcome::Delivered { reference } => {
@@ -545,20 +736,26 @@ impl Engine {
             }
         }
         self.finish_if_idle(clock);
-        self.save(store, clock)
     }
 
     // ------------------------------------------------------------------------------------------------------ tick
 
     /// Does the next piece of work: runs one ready step, or asks a waiting gate. Saves the state before and after a step.
     pub fn tick(&mut self, p: &mut Ports) -> Result<Tick, EngineError> {
+        if self.cancel.is_cancelled() && !self.state.status.is_terminal() {
+            self.cancel(p.store, p.clock)?;
+        }
         match &self.state.status {
             RunStatus::Paused => return Ok(Tick::Idle),
             s if s.is_terminal() => return Ok(Tick::Finished(s.clone())),
             _ => {}
         }
         if let Some(r) = &self.state.pending_deliver {
-            return Ok(Tick::AwaitingDeliver(r.clone()));
+            return Ok(if self.state.delivering.is_some() {
+                Tick::DeliveryInProgress(r.clone())
+            } else {
+                Tick::AwaitingDeliver(r.clone())
+            });
         }
         if let Some(fail) = self.budget_exceeded() {
             self.state.status = RunStatus::Failed {
@@ -719,6 +916,8 @@ impl Engine {
             &extra,
         );
         let attempt = self.state.nodes[id].attempts + 1;
+        // a step never gets more than what is left of the run's budget
+        let (timeout_secs, token_budget) = self.clamp_limits(a.timeout_secs, a.token_budget);
         let req = AgentRequest {
             run_id: self.state.run_id.clone(),
             node_id: id.to_string(),
@@ -729,12 +928,15 @@ impl Engine {
             model: a.model.clone(),
             place: a.place.clone(),
             mode,
-            timeout_secs: a.timeout_secs,
-            token_budget: a.token_budget,
+            timeout_secs,
+            token_budget,
             writes: a.writes.clone(),
+            cancel: self.cancel.clone(),
         };
         self.mark_running(id, p)?;
+        let t0 = p.clock.now_ms();
         let result = p.agents.run(&req);
+        let wall = p.clock.now_ms().saturating_sub(t0);
         let out = match result {
             Err(RunnerError::IdeUnavailable) => {
                 self.unstart(id);
@@ -753,7 +955,7 @@ impl Engine {
             },
             Ok(o) => o,
         };
-        let over_budget = out.tokens > a.token_budget as u64;
+        let over_budget = out.tokens > token_budget as u64;
         let mut error = out.error.clone();
         let success = out.success && !over_budget;
         if over_budget && out.success {
@@ -765,7 +967,11 @@ impl Engine {
             &[("tokens", out.tokens.to_string())],
         );
         self.put_version(id, &content, &out.summary, p)?;
-        self.account(id, out.tokens, out.duration_ms);
+        // the clock is the engine's own: a runner that under-reports its time does not get free time
+        self.account(id, out.tokens, out.duration_ms.max(wall));
+        if let Some(t) = self.cancelled_during_step(p)? {
+            return Ok(t);
+        }
         let fb = (!success).then(|| error.clone().unwrap_or_else(|| out.summary.clone()));
         let n = self.state.nodes.get_mut(id).expect("known");
         n.error = error;
@@ -783,6 +989,10 @@ impl Engine {
     }
 
     fn run_script(&mut self, id: &str, s: &ScriptSpec, p: &mut Ports) -> Result<Tick, EngineError> {
+        let mode = effective_mode(self.state.user_mode, self.def.approval, None);
+        if !mode.narrows(self.state.user_mode) {
+            return Err(EngineError::ModeWidened);
+        }
         let attempt = self.state.nodes[id].attempts + 1;
         let vars = Vars { state: &self.state };
         let mut env: Vec<(String, String)> = Vec::new();
@@ -803,6 +1013,7 @@ impl Engine {
             ));
             env.push(("LOOP_RETURN_FROM".into(), f.from.clone()));
         }
+        let (timeout_secs, _) = self.clamp_limits(s.timeout_secs, 1);
         let req = ScriptRequest {
             run_id: self.state.run_id.clone(),
             node_id: id.to_string(),
@@ -810,10 +1021,58 @@ impl Engine {
             argv: s.argv.clone(),
             stdin: s.stdin.clone(),
             env,
-            timeout_secs: s.timeout_secs,
+            timeout_secs,
+            mode,
+            writes: s.writes.clone(),
+            cancel: self.cancel.clone(),
         };
+        // A script is a program nobody reviews while it runs, so the mode decides whether it runs at all:
+        // read-only never runs one, ask runs one only after the person confirmed exactly this request.
+        match mode {
+            ApprovalMode::ReadOnly => {
+                let n = self.state.nodes.get_mut(id).expect("known");
+                n.attempts += 1;
+                let why = "scripts are not allowed in read-only mode".to_string();
+                n.error = Some(why.clone());
+                self.finish_node(id, Outcome::Failure, Some(why), p.clock);
+                self.save(p.store, p.clock)?;
+                return Ok(Tick::Ran {
+                    node: id.to_string(),
+                    outcome: Outcome::Failure,
+                });
+            }
+            ApprovalMode::Ask => match p.scripts.confirm(&req, &script_request_hash(&req)) {
+                ScriptConfirm::Allowed => {}
+                ScriptConfirm::Pending => {
+                    return Ok(Tick::Waiting {
+                        node: id.to_string(),
+                    })
+                }
+                ScriptConfirm::Unavailable => {
+                    return Ok(Tick::WaitingForIde {
+                        node: id.to_string(),
+                    })
+                }
+                ScriptConfirm::Denied => {
+                    let n = self.state.nodes.get_mut(id).expect("known");
+                    n.attempts += 1;
+                    let why = "the person did not confirm this script".to_string();
+                    n.error = Some(why.clone());
+                    self.finish_node(id, Outcome::Failure, Some(why), p.clock);
+                    self.save(p.store, p.clock)?;
+                    return Ok(Tick::Ran {
+                        node: id.to_string(),
+                        outcome: Outcome::Failure,
+                    });
+                }
+            },
+            _ => {}
+        }
         self.mark_running(id, p)?;
-        let out = match p.scripts.run(&req) {
+        let t0 = p.clock.now_ms();
+        let result = p.scripts.run(&req);
+        let wall = p.clock.now_ms().saturating_sub(t0);
+        let out = match result {
             Err(RunnerError::IdeUnavailable) => {
                 self.unstart(id);
                 self.save(p.store, p.clock)?;
@@ -854,7 +1113,10 @@ impl Engine {
             ],
         );
         self.put_version(id, &content, &summary, p)?;
-        self.account(id, 0, out.duration_ms);
+        self.account(id, 0, out.duration_ms.max(wall));
+        if let Some(t) = self.cancelled_during_step(p)? {
+            return Ok(t);
+        }
         let fb = (!success).then(|| {
             let why = if out.timed_out {
                 "The script timed out.".to_string()
@@ -887,6 +1149,32 @@ impl Engine {
             node: id.to_string(),
             outcome,
         })
+    }
+
+    /// What is left of the run's budget caps a step's own limits (never below one second or one token).
+    fn clamp_limits(&self, timeout_secs: u32, token_budget: u32) -> (u32, u32) {
+        let st = &self.state;
+        let tokens = st.budget.max_tokens.map_or(token_budget as u64, |m| {
+            (m as u64).saturating_sub(st.tokens_used.saturating_sub(st.baseline_tokens))
+        });
+        let secs = st.budget.max_seconds.map_or(timeout_secs as u64, |m| {
+            (m as u64 * 1000)
+                .saturating_sub(st.elapsed_ms.saturating_sub(st.baseline_elapsed_ms))
+                .div_ceil(1000)
+        });
+        (
+            (timeout_secs as u64).min(secs).max(1) as u32,
+            (token_budget as u64).min(tokens).max(1) as u32,
+        )
+    }
+
+    /// When the IDE asked to cancel while a step ran: the step's result is kept, then the run ends as cancelled.
+    fn cancelled_during_step(&mut self, p: &mut Ports) -> Result<Option<Tick>, EngineError> {
+        if !self.cancel.is_cancelled() {
+            return Ok(None);
+        }
+        self.cancel(p.store, p.clock)?;
+        Ok(Some(Tick::Finished(self.state.status.clone())))
     }
 
     fn raise_delivery(

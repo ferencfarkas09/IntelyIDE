@@ -6,6 +6,18 @@ use intely_loops::testkit::*;
 use intely_loops::ui_gate::mint_gesture_token;
 use intely_loops::*;
 
+/// Both phases of a delivery, the way the IDE does them: authorise with the person's gesture, act, record the result.
+fn complete(
+    e: &mut Engine,
+    store: &mut dyn Store,
+    clock: &dyn Clock,
+    token: GestureToken,
+    outcome: DeliverOutcome,
+) -> Result<(), EngineError> {
+    let permit = e.authorize_deliver(store, clock, token)?;
+    e.complete_deliver(store, clock, permit, outcome)
+}
+
 #[derive(Default)]
 struct Rig {
     store: MemStore,
@@ -153,7 +165,8 @@ fn a_run_goes_through_a_gate_and_a_delivery() {
     // the engine waits for the person's click and does not move on without it
     assert_eq!(r.drive(&mut e), Tick::AwaitingDeliver(req.clone()));
     let token = mint_gesture_token(&req, &r.clock);
-    e.complete_deliver(
+    complete(
+        &mut e,
         &mut r.store,
         &r.clock,
         token,
@@ -180,7 +193,7 @@ fn the_state_is_saved_after_every_step_and_a_restart_resumes_it() {
     let saves = r.store.saves;
     // restart: open the run from storage only
     drop(e);
-    let mut e = Engine::open(&mut r.store, &r.clock, "r1").unwrap();
+    let mut e = Engine::open(&mut r.store, &r.clock, "r1", ApprovalMode::Automatic).unwrap();
     assert_eq!(status(&e, "review"), NodeStatus::WaitingGate);
     r.gates.push("review", GateAnswer::Approved { note: None });
     let Tick::AwaitingDeliver(req) = r.drive(&mut e) else {
@@ -188,14 +201,15 @@ fn the_state_is_saved_after_every_step_and_a_restart_resumes_it() {
     };
     assert!(r.store.saves > saves);
     drop(e);
-    let mut e = Engine::open(&mut r.store, &r.clock, "r1").unwrap();
+    let mut e = Engine::open(&mut r.store, &r.clock, "r1", ApprovalMode::Automatic).unwrap();
     assert_eq!(
         e.state().pending_deliver.as_ref(),
         Some(&req),
         "the open delivery survives a restart"
     );
     let t = mint_gesture_token(&req, &r.clock);
-    e.complete_deliver(
+    complete(
+        &mut e,
         &mut r.store,
         &r.clock,
         t,
@@ -206,7 +220,7 @@ fn the_state_is_saved_after_every_step_and_a_restart_resumes_it() {
     .unwrap();
     drop(e);
     assert_eq!(
-        Engine::open(&mut r.store, &r.clock, "r1")
+        Engine::open(&mut r.store, &r.clock, "r1", ApprovalMode::Automatic)
             .unwrap()
             .state()
             .status,
@@ -224,7 +238,7 @@ fn a_step_that_was_running_when_the_ide_stopped_is_ready_again() {
     s.nodes.get_mut("build").unwrap().status = NodeStatus::Running;
     s.nodes.get_mut("build").unwrap().attempts = 1;
     r.store.save_state(&s).unwrap();
-    let mut e = Engine::open(&mut r.store, &r.clock, "r1").unwrap();
+    let mut e = Engine::open(&mut r.store, &r.clock, "r1", ApprovalMode::Automatic).unwrap();
     assert_eq!(status(&e, "build"), NodeStatus::Ready);
     assert!(e.state().events.iter().any(|x| x.what == "recovered"));
     assert_eq!(
@@ -246,7 +260,7 @@ fn an_edited_copy_of_the_loop_is_refused_on_open() {
     r.start(simple());
     r.store.runs.get_mut("r1").unwrap().1.name = "Tampered".into();
     assert_eq!(
-        Engine::open(&mut r.store, &r.clock, "r1").err(),
+        Engine::open(&mut r.store, &r.clock, "r1", ApprovalMode::Automatic).err(),
         Some(EngineError::DefChanged)
     );
 }
@@ -658,7 +672,7 @@ fn the_callers_cap_can_only_make_the_budget_smaller() {
     let mut d = simple();
     d.budget = RunBudget {
         max_tokens: Some(100),
-        max_seconds: None,
+        max_seconds: Some(3600),
     };
     let e = Engine::start(
         &mut r.store,
@@ -788,7 +802,13 @@ fn a_run_can_be_started_again_from_a_step() {
     // a stale token for the first delivery does not work for the second
     let stale = mint_gesture_token(&first, &r.clock);
     assert_eq!(
-        e.complete_deliver(&mut r.store, &r.clock, stale, DeliverOutcome::Declined),
+        complete(
+            &mut e,
+            &mut r.store,
+            &r.clock,
+            stale,
+            DeliverOutcome::Declined
+        ),
         Err(EngineError::GestureMismatch)
     );
 }
@@ -915,7 +935,7 @@ fn inputs_reach_a_prompt_only_inside_untrusted_blocks_and_a_script_only_through_
             agent_with("build", |a| a.prompt = "Fix {{inputs.ticket}} now".into()),
             script_with("check", |s| {
                 s.env = vec![EnvBinding {
-                    name: "TICKET".into(),
+                    name: "LOOP_VAR_TICKET".into(),
                     value: "id={{inputs.ticket}}; build said {{steps.build.summary}}".into(),
                 }]
             }),
@@ -962,7 +982,7 @@ fn inputs_reach_a_prompt_only_inside_untrusted_blocks_and_a_script_only_through_
     assert_eq!(req.stdin, None);
     let env: BTreeMap<_, _> = req.env.iter().cloned().collect();
     assert_eq!(
-        env["TICKET"],
+        env["LOOP_VAR_TICKET"],
         format!("id={hostile}; build said done; echo pwned"),
         "plain text, no quoting games, no shell"
     );
@@ -1072,14 +1092,14 @@ fn a_delivery_gesture_is_bound_single_use_and_short_lived() {
     other.request_id = "r1-ship-9".into();
     let t = mint_gesture_token(&other, &r.clock);
     assert_eq!(
-        e.complete_deliver(&mut r.store, &r.clock, t, DeliverOutcome::Declined),
+        complete(&mut e, &mut r.store, &r.clock, t, DeliverOutcome::Declined),
         Err(EngineError::GestureMismatch)
     );
     let mut other = req.clone();
     other.content_hash = "0".repeat(64);
     let t = mint_gesture_token(&other, &r.clock);
     assert_eq!(
-        e.complete_deliver(&mut r.store, &r.clock, t, DeliverOutcome::Declined),
+        complete(&mut e, &mut r.store, &r.clock, t, DeliverOutcome::Declined),
         Err(EngineError::GestureMismatch),
         "a token for other content"
     );
@@ -1093,14 +1113,15 @@ fn a_delivery_gesture_is_bound_single_use_and_short_lived() {
     let t = mint_gesture_token(&req, &r.clock);
     r.clock.0.set(1_000 + engine::GESTURE_TTL_MS + 1);
     assert_eq!(
-        e.complete_deliver(&mut r.store, &r.clock, t, DeliverOutcome::Declined),
+        complete(&mut e, &mut r.store, &r.clock, t, DeliverOutcome::Declined),
         Err(EngineError::GestureExpired)
     );
     assert!(e.state().pending_deliver.is_some());
 
     // used once: the second use has nothing to deliver
     let t = mint_gesture_token(&req, &r.clock);
-    e.complete_deliver(
+    complete(
+        &mut e,
         &mut r.store,
         &r.clock,
         t,
@@ -1111,7 +1132,8 @@ fn a_delivery_gesture_is_bound_single_use_and_short_lived() {
     .unwrap();
     let t = mint_gesture_token(&req, &r.clock);
     assert_eq!(
-        e.complete_deliver(
+        complete(
+            &mut e,
             &mut r.store,
             &r.clock,
             t,
@@ -1119,7 +1141,10 @@ fn a_delivery_gesture_is_bound_single_use_and_short_lived() {
                 reference: "again".into()
             }
         ),
-        Err(EngineError::NoDelivery)
+        Err(EngineError::InvalidState {
+            op: "deliver",
+            status: "Done".into()
+        })
     );
     assert_eq!(e.state().spent_gestures.len(), 1);
 }
@@ -1133,7 +1158,8 @@ fn a_changed_deliverable_cannot_be_delivered() {
         .insert(("r1".into(), "build".into(), 1), b"something else".to_vec());
     let t = mint_gesture_token(&req, &r.clock);
     assert!(matches!(
-        e.complete_deliver(
+        complete(
+            &mut e,
             &mut r.store,
             &r.clock,
             t,
@@ -1151,8 +1177,7 @@ fn declining_a_delivery_ends_the_run_without_delivering() {
     let mut r = Rig::default();
     let (mut e, req) = at_delivery(&mut r);
     let t = mint_gesture_token(&req, &r.clock);
-    e.complete_deliver(&mut r.store, &r.clock, t, DeliverOutcome::Declined)
-        .unwrap();
+    complete(&mut e, &mut r.store, &r.clock, t, DeliverOutcome::Declined).unwrap();
     assert_eq!(
         e.state().status,
         RunStatus::Failed {
@@ -1202,7 +1227,7 @@ fn a_restart_after_every_single_step_ends_in_the_same_place() {
             let mut p = r.ports();
             e.tick(&mut p).unwrap()
         };
-        e = Engine::open(&mut r.store, &r.clock, "r1").unwrap();
+        e = Engine::open(&mut r.store, &r.clock, "r1", ApprovalMode::Automatic).unwrap();
         match t {
             Tick::Waiting { .. } if !answered => {
                 answered = true;
@@ -1252,7 +1277,7 @@ fn nothing_to_deliver_fails_the_run() {
     let mut s = e.state().clone();
     s.nodes.get_mut("x").unwrap().versions.clear();
     r.store.save_state(&s).unwrap();
-    let mut e = Engine::open(&mut r.store, &r.clock, "r1").unwrap();
+    let mut e = Engine::open(&mut r.store, &r.clock, "r1", ApprovalMode::Automatic).unwrap();
     r.gates.push("g", GateAnswer::Approved { note: None });
     assert_eq!(
         r.drive(&mut e),

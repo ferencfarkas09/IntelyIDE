@@ -69,7 +69,7 @@ impl Library {
     }
 
     pub fn load(&self, id: &str) -> Result<LoopDef, LibraryError> {
-        let bytes = fs::read(self.path(id)?).map_err(StoreError::from)?;
+        let bytes = crate::store::read_capped(&self.path(id)?)?;
         let def: LoopDef = serde_json::from_slice(&bytes)
             .map_err(|e| StoreError::Corrupt(format!("{id}.json: {e}")))?;
         if def.id != id {

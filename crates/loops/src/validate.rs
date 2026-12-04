@@ -108,7 +108,7 @@ pub enum Issue {
     PlaceholderNotAllowed { node: String, field: String },
     #[error("environment variable name `{name}` is not allowed")]
     BadEnvName { node: String, name: String },
-    #[error("a script may not run `{program}`: loops never change a repository or publish anything themselves")]
+    #[error("a script may not run `{program}`: it is git or a publisher, or a program that starts another program from its arguments")]
     ScriptProgramForbidden { node: String, program: String },
     #[error("`{node}` asks for a wider approval mode than its parent")]
     ApprovalWidens { node: String },
@@ -116,20 +116,22 @@ pub enum Issue {
     BypassNotAllowed { node: Option<String> },
     #[error("`{path}` is not a relative path inside the repository")]
     BadPath { node: String, path: String },
-    #[error("`{node}` runs a shell with an inline program; prefer a program and its arguments")]
+    #[error("`{node}` runs a shell or interpreter on program text given inline or on standard input; name a program file instead")]
     ShellInline { node: String },
     #[error("parallel steps `{a}` and `{b}` both write `{path}`")]
     ParallelWriteOverlap { a: String, b: String, path: String },
     #[error("the input `{input}` is never used")]
     UnusedInput { input: String },
+    #[error("a loop needs both a token cap and a time cap in `budget`")]
+    NoRunBudget,
+    #[error("`{node}`: {field} is longer than allowed")]
+    TooLong { node: String, field: String },
 }
 
 impl Issue {
     pub fn severity(&self) -> Severity {
         match self {
-            Issue::ShellInline { .. }
-            | Issue::ParallelWriteOverlap { .. }
-            | Issue::UnusedInput { .. } => Severity::Warning,
+            Issue::ParallelWriteOverlap { .. } | Issue::UnusedInput { .. } => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -223,6 +225,10 @@ impl Report {
 pub fn validate(def: &LoopDef) -> Report {
     let mut r = Report::default();
     check_header(def, &mut r);
+    // a loop over the limits is refused on that alone: nothing below is worth running on a file built to be slow
+    if def.nodes.len() > MAX_NODES || def.edges.len() > MAX_EDGES || def.inputs.len() > MAX_INPUTS {
+        return r;
+    }
     check_nodes(def, &mut r);
     check_edges(def, &mut r);
     check_graph(def, &mut r);
@@ -254,7 +260,7 @@ fn check_header(def: &LoopDef, r: &mut Report) {
     if !valid_id(&def.id) {
         r.push(Issue::BadId {
             kind: IdKind::Loop,
-            id: def.id.clone(),
+            id: def.id.chars().take(40).collect(),
         });
     }
     if def.name.trim().is_empty()
@@ -294,6 +300,9 @@ fn check_header(def: &LoopDef, r: &mut Report) {
     if def.nodes.is_empty() {
         r.push(Issue::NoStart);
     }
+    if def.budget.max_tokens.is_none() || def.budget.max_seconds.is_none() {
+        r.push(Issue::NoRunBudget);
+    }
     if def.budget.max_tokens == Some(0) {
         r.push(field(None, "budget.maxTokens", "must be above 0"));
     }
@@ -305,7 +314,7 @@ fn check_header(def: &LoopDef, r: &mut Report) {
         if !valid_id(&i.id) {
             r.push(Issue::BadId {
                 kind: IdKind::Input,
-                id: i.id.clone(),
+                id: i.id.chars().take(40).collect(),
             });
         } else if !seen.insert(i.id.as_str()) {
             r.push(Issue::DuplicateId {
@@ -339,44 +348,73 @@ fn check_header(def: &LoopDef, r: &mut Report) {
     }
 }
 
-const ENV_DENY_EXACT: &[&str] = &[
-    "PATH",
-    "HOME",
-    "SHELL",
-    "IFS",
-    "ENV",
-    "PS4",
-    "CDPATH",
-    "CLASSPATH",
-    "PWD",
-    "OLDPWD",
-    "USER",
-    "LOGNAME",
-    "TMPDIR",
-    "TERM",
-    "TZ",
-    "LANG",
-];
-const ENV_DENY_PREFIX: &[&str] = &[
-    "LD_", "DYLD_", "GIT_", "NODE_", "NPM_", "PYTHON", "PERL", "RUBY", "JAVA", "_JAVA", "BASH",
-    "CARGO", "RUST", "LOOP_", "SSH_", "GH_", "GITHUB_",
-];
+/// The prefix every environment variable a loop binds must carry. The engine's own variables (`LOOP_RUN_ID` and so on) have no
+/// `VAR_` after the prefix, so a loop cannot shadow them, and nothing a loop binds can be `PATH`, `LD_PRELOAD`, `GIT_DIR`,
+/// `NODE_OPTIONS` or any other name a program reads for its own purposes.
+pub const ENV_PREFIX: &str = "LOOP_VAR_";
 
-/// A name a script may bind: upper case, and not one that changes how a process loads code, finds programs or talks to git.
+/// A name a script may bind: `LOOP_VAR_` and then upper-case letters, digits and `_`, at most 64 characters.
 pub fn valid_env_name(n: &str) -> bool {
-    let b = n.as_bytes();
-    !b.is_empty()
-        && b.len() <= 64
-        && b[0].is_ascii_uppercase()
-        && b.iter()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
-        && !ENV_DENY_EXACT.contains(&n)
-        && !ENV_DENY_PREFIX.iter().any(|p| n.starts_with(p))
+    let Some(rest) = n.strip_prefix(ENV_PREFIX) else {
+        return false;
+    };
+    !rest.is_empty()
+        && n.len() <= 64
+        && rest
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
 }
 
 /// Programs a script may never start: they are how a repository changes or something is published.
 const FORBIDDEN_PROGRAMS: &[&str] = &["git", "gh", "hub"];
-const SHELLS: &[&str] = &[
+/// Programs that start another program from their arguments, so the real program is not the one named in `argv[0]`.
+const WRAPPERS: &[&str] = &[
+    "env",
+    "xargs",
+    "sudo",
+    "doas",
+    "su",
+    "runuser",
+    "nice",
+    "ionice",
+    "nohup",
+    "timeout",
+    "command",
+    "exec",
+    "busybox",
+    "toybox",
+    "time",
+    "setsid",
+    "stdbuf",
+    "chroot",
+    "watch",
+    "script",
+    "unbuffer",
+    "flock",
+    "nsenter",
+    "find",
+    "parallel",
+    "eval",
+    "builtin",
+    "start",
+    "call",
+    "wsl",
+    "ssh",
+    "taskset",
+    "chrt",
+    "caffeinate",
+    "arch",
+    "unshare",
+    "firejail",
+    "bwrap",
+    "proot",
+    "fakeroot",
+    "strace",
+    "ltrace",
+    "gdb",
+    "lldb",
+];
+pub const SHELLS: &[&str] = &[
     "sh",
     "bash",
     "zsh",
@@ -385,19 +423,97 @@ const SHELLS: &[&str] = &[
     "ksh",
     "csh",
     "tcsh",
+    "ash",
     "cmd",
-    "cmd.exe",
     "powershell",
-    "powershell.exe",
     "pwsh",
-    "pwsh.exe",
+];
+/// Programs that run text given on the command line or on standard input as a program.
+pub const INTERPRETERS: &[&str] = &[
+    "python",
+    "python2",
+    "python3",
+    "node",
+    "nodejs",
+    "deno",
+    "bun",
+    "perl",
+    "ruby",
+    "php",
+    "lua",
+    "luajit",
+    "osascript",
+    "awk",
+    "gawk",
+    "mawk",
+    "sed",
+    "tclsh",
+    "wish",
+    "rscript",
 ];
 
-fn base_name(p: &str) -> String {
-    p.rsplit(['/', '\\'])
+/// The program's name as a person would compare it: the last path part, lower case, without a Windows launcher suffix, a
+/// version suffix (`python3.12`), trailing dots or spaces.
+pub fn program_name(p: &str) -> String {
+    let mut n = p
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(p)
-        .to_ascii_lowercase()
+        .trim_end_matches(['.', ' '])
+        .to_ascii_lowercase();
+    for ext in [".exe", ".cmd", ".bat", ".com", ".ps1", ".sh"] {
+        if let Some(stripped) = n.strip_suffix(ext) {
+            n = stripped.trim_end_matches(['.', ' ']).to_string();
+        }
+    }
+    // python3.12, ruby3.2
+    let trimmed = n.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if !trimmed.is_empty() && INTERPRETERS.contains(&trimmed) {
+        n = trimmed.to_string();
+    }
+    n
+}
+
+/// Whether a shell or interpreter would run program text that the loop gives it inline, on standard input, or interactively:
+/// text a person cannot review as a file, and the usual way to hide `git push` behind an allowed program name.
+pub fn runs_inline_program(prog: &str, argv: &[String], stdin: bool) -> bool {
+    let is_shell = SHELLS.contains(&prog);
+    let is_interp = INTERPRETERS.contains(&prog);
+    if !is_shell && !is_interp {
+        return false;
+    }
+    let args = &argv[1..];
+    if args.is_empty() || stdin {
+        return true;
+    }
+    args.iter().any(|a| {
+        let l = a.to_ascii_lowercase();
+        if matches!(
+            l.as_str(),
+            "-" | "-command"
+                | "-c"
+                | "/c"
+                | "/k"
+                | "-encodedcommand"
+                | "--eval"
+                | "--command"
+                | "-e"
+                | "-p"
+                | "-r"
+                | "-x"
+                | "--print"
+                | "--exec"
+                | "-i"
+        ) {
+            return true;
+        }
+        // clustered short flags: -ec, -lc, -xc
+        l.starts_with('-')
+            && !l.starts_with("--")
+            && l.len() > 2
+            && (is_shell && l.contains('c')
+                || is_interp && (l.contains('e') || l.contains('c') && prog.starts_with("python")))
+    })
 }
 
 /// A repository-relative path: no `..`, not absolute, forward slashes only.
@@ -595,21 +711,18 @@ fn check_script(id: &str, s: &ScriptSpec, r: &mut Report) {
             ));
         }
     }
-    let prog = base_name(&s.argv[0]);
-    if FORBIDDEN_PROGRAMS.contains(&prog.as_str()) || prog.starts_with("git-") {
+    let prog = program_name(&s.argv[0]);
+    if FORBIDDEN_PROGRAMS.contains(&prog.as_str())
+        || prog.starts_with("git-")
+        || prog.starts_with("git.")
+        || WRAPPERS.contains(&prog.as_str())
+    {
         r.push(Issue::ScriptProgramForbidden {
             node: id.to_string(),
-            program: prog.clone(),
+            program: prog.chars().take(40).collect(),
         });
     }
-    if SHELLS.contains(&prog.as_str())
-        && s.argv.iter().skip(1).any(|a| {
-            matches!(
-                a.to_ascii_lowercase().as_str(),
-                "-c" | "-command" | "/c" | "-lc" | "-ic"
-            )
-        })
-    {
+    if runs_inline_program(&prog, &s.argv, s.stdin.is_some()) {
         r.push(Issue::ShellInline {
             node: id.to_string(),
         });
@@ -625,6 +738,12 @@ fn check_script(id: &str, s: &ScriptSpec, r: &mut Report) {
     }
     let mut names = BTreeSet::new();
     for e in &s.env {
+        if e.value.chars().count() > 4096 {
+            r.push(Issue::TooLong {
+                node: id.to_string(),
+                field: format!("env.{}", e.name.chars().take(40).collect::<String>()),
+            });
+        }
         if !valid_env_name(&e.name) || !names.insert(e.name.as_str()) {
             r.push(Issue::BadEnvName {
                 node: id.to_string(),

@@ -80,7 +80,11 @@ impl<'a> Graph<'a> {
         if out.len() == self.len() {
             return Ok(out);
         }
-        let left: Vec<usize> = (0..self.len()).filter(|i| !out.contains(i)).collect();
+        let mut done = vec![false; self.len()];
+        for &n in &out {
+            done[n] = true;
+        }
+        let left: Vec<usize> = (0..self.len()).filter(|&i| !done[i]).collect();
         let on_cycle: Vec<usize> = left
             .iter()
             .copied()

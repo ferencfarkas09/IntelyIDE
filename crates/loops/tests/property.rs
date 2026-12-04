@@ -6,6 +6,18 @@ use std::collections::BTreeMap;
 use intely_loops::testkit::*;
 use intely_loops::*;
 
+/// Both phases of a delivery, the way the IDE does them: authorise with the person's gesture, act, record the result.
+fn complete(
+    e: &mut Engine,
+    store: &mut dyn Store,
+    clock: &dyn Clock,
+    token: GestureToken,
+    outcome: DeliverOutcome,
+) -> Result<(), EngineError> {
+    let permit = e.authorize_deliver(store, clock, token)?;
+    e.complete_deliver(store, clock, permit, outcome)
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -164,7 +176,8 @@ fn whatever_validates_terminates_and_keeps_the_engines_promises() {
                 Tick::AwaitingDeliver(req) => {
                     delivered += 1;
                     let token = ui_gate::mint_gesture_token(&req, &clock);
-                    e.complete_deliver(
+                    complete(
+                        &mut e,
                         &mut store,
                         &clock,
                         token,

@@ -231,8 +231,122 @@ pub struct RunState {
     /// How often each return edge was taken.
     pub returns: BTreeMap<String, u8>,
     pub pending_deliver: Option<DeliverRequest>,
+    /// The id of the delivery request whose gesture was spent and whose effect may be under way. Saved BEFORE the IDE acts;
+    /// a run that finds it set after a restart waits for the person's decision.
+    #[serde(default)]
+    pub delivering: Option<String>,
     /// Nonces of the gesture tokens already spent.
     pub spent_gestures: Vec<String>,
     pub next_seq: u32,
     pub events: Vec<RunEvent>,
+}
+
+impl RunState {
+    /// Checks a state read from storage against the loop it belongs to, so a damaged or hand-edited file is an error the
+    /// caller can show and not a panic half way through a run.
+    pub fn validate_against(
+        &self,
+        def: &crate::model::LoopDef,
+        run_id: &str,
+    ) -> Result<(), String> {
+        use crate::model::{EdgeKind, NodeSpec};
+        let bad = |m: String| -> Result<(), String> { Err(m) };
+        if self.schema != STATE_SCHEMA {
+            return bad(format!("state schema {} is not supported", self.schema));
+        }
+        if self.run_id != run_id {
+            return bad("the state belongs to another run".into());
+        }
+        if self.loop_id != def.id {
+            return bad("the state belongs to another loop".into());
+        }
+        if self.nodes.len() != def.nodes.len() {
+            return bad("the state does not list the loop's steps".into());
+        }
+        if self.baseline_tokens > self.tokens_used || self.baseline_elapsed_ms > self.elapsed_ms {
+            return bad("the budget baseline is above the totals".into());
+        }
+        for n in &def.nodes {
+            let Some(st) = self.nodes.get(&n.id) else {
+                return bad(format!("no state for step {}", n.id));
+            };
+            for (i, v) in st.versions.iter().enumerate() {
+                if v.version as usize <= i || (i > 0 && v.version <= st.versions[i - 1].version) {
+                    return bad(format!("step {} has versions out of order", n.id));
+                }
+            }
+            match (st.status, &n.spec) {
+                (NodeStatus::WaitingGate, NodeSpec::HumanGate(_)) => {}
+                (NodeStatus::WaitingGate, _) => {
+                    return bad(format!("step {} waits at a gate but is not one", n.id))
+                }
+                (NodeStatus::WaitingDeliver, NodeSpec::Deliver(_)) => {
+                    if self.pending_deliver.as_ref().map(|r| r.node_id.as_str())
+                        != Some(n.id.as_str())
+                    {
+                        return bad(format!(
+                            "step {} waits to deliver without a pending request",
+                            n.id
+                        ));
+                    }
+                }
+                (NodeStatus::WaitingDeliver, _) => {
+                    return bad(format!(
+                        "step {} waits to deliver but is not a delivery",
+                        n.id
+                    ))
+                }
+                _ => {}
+            }
+        }
+        if let Some(r) = &self.pending_deliver {
+            let Some(node) = def.node(&r.node_id) else {
+                return bad("the pending delivery names an unknown step".into());
+            };
+            let NodeSpec::Deliver(d) = &node.spec else {
+                return bad("the pending delivery is not at a delivery step".into());
+            };
+            if r.run_id != self.run_id || r.from_step != d.from {
+                return bad("the pending delivery does not match its step".into());
+            }
+            let known = self.nodes.get(&r.from_step).is_some_and(|n| {
+                n.versions
+                    .iter()
+                    .any(|v| v.version == r.version && v.hash == r.content_hash)
+            });
+            if !known {
+                return bad("the pending delivery names a result that is not recorded".into());
+            }
+            if self.nodes.get(&r.node_id).map(|n| n.status) != Some(NodeStatus::WaitingDeliver) {
+                return bad("the pending delivery's step is not waiting".into());
+            }
+        } else if self.delivering.is_some() {
+            return bad("a delivery is marked as under way without a pending request".into());
+        }
+        if let Some(d) = &self.delivering {
+            if self.pending_deliver.as_ref().map(|r| &r.request_id) != Some(d) {
+                return bad("the delivery mark does not match the pending request".into());
+            }
+        }
+        for (id, st) in &self.edges {
+            let Some(e) = def.edge(id) else {
+                return bad(format!("the state settles an unknown edge {id}"));
+            };
+            let _ = st;
+            if e.kind == EdgeKind::Return {
+                return bad(format!("the state settles the return edge {id}"));
+            }
+        }
+        for (id, n) in &self.returns {
+            match def.edge(id) {
+                Some(e) if e.kind == EdgeKind::Return && *n <= e.max_attempts.unwrap_or(0) => {}
+                _ => {
+                    return bad(format!(
+                        "the state counts returns on {id}, which is not a return edge it allows"
+                    ))
+                }
+            }
+        }
+        Ok(())
+    }
 }

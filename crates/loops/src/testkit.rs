@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use crate::approval::ApprovalMode;
 use crate::engine::{
     AgentOutcome, AgentRequest, AgentRunner, Clock, GateAnswer, GateRequest, GateWaiter,
-    RunnerError, ScriptOutcome, ScriptRequest, ScriptRunner,
+    RunnerError, ScriptConfirm, ScriptOutcome, ScriptRequest, ScriptRunner,
 };
 use crate::model::*;
 
@@ -119,7 +119,7 @@ pub fn def(nodes: Vec<Node>, edges: Vec<Edge>) -> LoopDef {
         description: String::new(),
         inputs: vec![],
         approval: ApprovalMode::Automatic,
-        budget: RunBudget::default(),
+        budget: crate::model::default_loop_budget(),
         nodes,
         edges,
     }
@@ -196,6 +196,9 @@ impl AgentRunner for FakeAgents {
 pub struct FakeScripts {
     pub answers: BTreeMap<String, VecDeque<Result<ScriptOutcome, RunnerError>>>,
     pub requests: Vec<ScriptRequest>,
+    /// Answers to `confirm` (empty: allowed) and what was asked.
+    pub confirm_answers: VecDeque<ScriptConfirm>,
+    pub confirms: Vec<(String, String)>,
 }
 
 impl FakeScripts {
@@ -214,6 +217,14 @@ impl FakeScripts {
 }
 
 impl ScriptRunner for FakeScripts {
+    fn confirm(&mut self, req: &ScriptRequest, request_hash: &str) -> ScriptConfirm {
+        self.confirms
+            .push((req.node_id.clone(), request_hash.to_string()));
+        self.confirm_answers
+            .pop_front()
+            .unwrap_or(ScriptConfirm::Allowed)
+    }
+
     fn run(&mut self, req: &ScriptRequest) -> Result<ScriptOutcome, RunnerError> {
         self.requests.push(req.clone());
         let q = self.answers.entry(req.node_id.clone()).or_default();

@@ -12,6 +12,8 @@ name = "intely_loops"
 
 [features]
 specta = ["dep:specta", "dep:specta-typescript", "dep:specta-serde"]
+# Makes the delivery gesture token function exist. Only the Tauri app's UI module may enable it (tests/guards.rs checks).
+ui-gate = []
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
@@ -24,6 +26,8 @@ thiserror = "2.0.21"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# the crate's own tests make gesture tokens
+intely-loops = { path = ".", features = ["ui-gate"] }
 
 [[example]]
 name = "gen_bindings"
