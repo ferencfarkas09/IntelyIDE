@@ -71,7 +71,7 @@ describe("the list", () => {
 
   it("explains that the IDE uses the person's ssh keys and never accepts an unknown host key", async () => {
     await open();
-    expect(screen.getByText(/never asks for a password and never accepts an unknown host key/)).toBeTruthy();
+    expect(screen.getByText(/never accepts an unknown host key by itself/)).toBeTruthy();
   });
 
   it("shows an empty state when there is no server", async () => {
