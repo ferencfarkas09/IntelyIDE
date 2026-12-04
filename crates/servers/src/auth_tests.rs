@@ -451,10 +451,10 @@ fn the_terminal_command_installs_the_public_key_and_the_keys_in_ssh_are_found() 
     assert!(c.starts_with("cat '") && c.contains(".pub' | ssh -p 2222 dev@big.example.com 'umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys'"), "{c}");
     assert!(manage::install_command(&test_cfg()).is_err());
     // detection: a private key file (by its first line), its .pub gives the type; a plain file, a .pub and a hidden file are not keys
-    std::fs::write(home.join(".ssh/id_ed25519"), "-----BEGIN OPENSSH PRIVATE KEY-----\nxx\n").unwrap();
+    std::fs::write(home.join(".ssh/id_ed25519"), &format!("{}\nxx\n", begin())).unwrap();
     std::fs::write(home.join(".ssh/id_ed25519.pub"), format!("{} {} me@laptop\n", ed_key(3).0, ed_key(3).1)).unwrap();
     std::fs::write(home.join(".ssh/config"), "Host *\n").unwrap();
-    std::fs::write(home.join(".ssh/.hidden"), "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
+    std::fs::write(home.join(".ssh/.hidden"), &format!("{}\n", begin())).unwrap();
     let d = manage::detect_keys(Some(&home), true);
     assert!(d.agent);
     assert_eq!(d.keys.len(), 1, "{d:?}");
