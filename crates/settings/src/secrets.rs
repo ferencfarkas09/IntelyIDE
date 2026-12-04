@@ -77,14 +77,21 @@ pub fn provider_key(provider_id: &str) -> String {
     format!("providers.{provider_id}:default")
 }
 
+/// The key of the password of a managed server, `servers/<id>/password` (`<id>` is `[a-z0-9][a-z0-9-]{0,31}`): the only key shape that contains a `/`.
+pub fn is_server_password_key(key: &str) -> bool {
+    key.strip_prefix("servers/")
+        .and_then(|r| r.strip_suffix("/password"))
+        .is_some_and(|id| !id.is_empty() && id.len() <= 32 && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+}
+
 /// Keys are short ASCII identifiers (`providers.openai:default`, `happy.token`); anything else is refused so a key can
-/// never carry a path, a URL or free text.
+/// never carry a path, a URL or free text. The one exception is `servers/<id>/password` ([`is_server_password_key`]).
 pub fn validate_key(key: &str) -> Result<()> {
     let ok = !key.is_empty()
         && key.len() <= 128
         && key.starts_with(|c: char| c.is_ascii_alphanumeric())
         && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'));
-    ok.then_some(()).ok_or_else(|| SettingsError::new(code::INVALID_KEY, "a secret key is 1 to 128 characters of letters, digits and . _ : -"))
+    (ok || is_server_password_key(key)).then_some(()).ok_or_else(|| SettingsError::new(code::INVALID_KEY, "a secret key is 1 to 128 characters of letters, digits and . _ : -"))
 }
 
 #[derive(Default)]
@@ -903,6 +910,17 @@ mod tests {
             assert_eq!(store.has(key).err().unwrap().code, code::INVALID_KEY, "{key}");
             assert_eq!(store.set(key, Secret::new("v")).err().unwrap().code, code::INVALID_KEY);
             assert_eq!(store.remove(key).err().unwrap().code, code::INVALID_KEY);
+        }
+    }
+
+    #[test]
+    fn the_password_of_a_managed_server_is_the_only_key_with_a_slash() {
+        let store = MemorySecretStore::new();
+        store.set("servers/big-1/password", Secret::new("v")).unwrap();
+        assert!(store.has("servers/big-1/password").unwrap());
+        store.remove("servers/big-1/password").unwrap();
+        for key in ["servers//password", "servers/../password", "servers/Big/password", "servers/-a/password", "servers/a/b/password", "servers/a/password/", "servers/a/token", "/servers/a/password", "servers/a b/password", &format!("servers/{}/password", "a".repeat(33))] {
+            assert_eq!(store.has(key).err().unwrap().code, code::INVALID_KEY, "{key}");
         }
     }
 
