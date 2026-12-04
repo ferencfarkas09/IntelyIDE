@@ -502,10 +502,9 @@ fn commit_and_push(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     fn sh(dir: &Path, args: &[&str]) -> String {
-        let o = Command::new("git")
+        let o = hardened_git("git")
             .current_dir(dir)
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
