@@ -54,9 +54,10 @@ impl SettingsState {
 /// confirmation dialog, and write the Keychain proof of a server. `settings_get`, `secrets_has` and the status commands stay open.
 /// Every future generic write path (a reset, an import of settings or secrets) checks these lists too. `sentry` is on them so the
 /// webview cannot point the saved Sentry token at another address (`sentry_set_config` forgets the token when the address changes), and
-/// `servers` so that a server is saved only through `servers_save` (validated destination and folders, a unique id).
+/// `servers` so that a server is saved only through `servers_save` (validated destination and folders, a unique id); the `servers/` secrets (the
+/// password of a server) are written only by the sign-in commands of `modules::servers`, which check the login before they save it.
 pub(crate) const RESERVED_NS: [&str; 3] = ["mcp", "sentry", "servers"];
-pub(crate) const RESERVED_SECRET_PREFIXES: [&str; 2] = ["mcp.", "sentry."];
+pub(crate) const RESERVED_SECRET_PREFIXES: [&str; 3] = ["mcp.", "sentry.", "servers/"];
 
 pub(crate) fn check_writable_ns(ns: &str) -> Res<()> {
     if RESERVED_NS.contains(&ns) {
