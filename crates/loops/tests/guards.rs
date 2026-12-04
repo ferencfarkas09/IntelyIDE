@@ -15,22 +15,77 @@ fn repo_root() -> PathBuf {
         .unwrap()
 }
 
+/// Every file with one of `exts` below `dir`. A guard that skips a folder by name can be dodged by putting a file in a folder
+/// of that name, so ONLY build output and vendored or version-control folders are skipped (`target`, `node_modules`, `.git`),
+/// at any depth; `gen`, `dist`, `build` and the like are scanned like any other. Links are not followed.
 fn files(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
         let name = e.file_name().to_string_lossy().into_owned();
-        if p.is_dir() {
-            if !matches!(
-                name.as_str(),
-                "target" | "node_modules" | ".git" | "gen" | "dist" | "build"
-            ) {
+        let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+        if is_dir {
+            if !matches!(name.as_str(), "target" | "node_modules" | ".git") {
                 files(&p, exts, out);
             }
         } else if p.extension().is_some_and(|x| exts.iter().any(|w| x == *w)) {
             out.push(p);
         }
     }
+}
+
+/// The folders and files that are scanned for the name of the gesture function: everything of the app that is built from
+/// source, tests and build scripts included (a build script or an integration test of `src-tauri` runs code too).
+const MINT_SCAN_DIRS: &[&str] = &[
+    "crates",
+    "src-tauri/src",
+    "src-tauri/tests",
+    "sidecar",
+    "packages",
+    "ui/src",
+    "remote-relay",
+    "remote-web",
+];
+const MINT_SCAN_FILES: &[&str] = &["src-tauri/build.rs"];
+const MINT_SCAN_EXTS: &[&str] = &["rs", "ts", "tsx", "js", "mjs", "cjs", "mts", "json"];
+/// The only files that may name the function.
+const MINT_ALLOWED: &[&str] = &[
+    "crates/loops/src/ui_gate.rs",
+    "src-tauri/src/modules/loops.rs",
+];
+const MINT_ALLOWED_PREFIX: &[&str] = &["crates/loops/tests/"];
+
+/// Paths (relative to `root`) of scanned files that name the gesture function although they may not, and whether the
+/// definition itself was seen.
+fn minting_violations(root: &Path, name: &str) -> (Vec<String>, bool) {
+    let mut all = Vec::new();
+    for d in MINT_SCAN_DIRS {
+        files(&root.join(d), MINT_SCAN_EXTS, &mut all);
+    }
+    for f in MINT_SCAN_FILES {
+        if root.join(f).is_file() {
+            all.push(root.join(f));
+        }
+    }
+    let mut bad = Vec::new();
+    let mut seen_in_definition = false;
+    for f in all {
+        let r = rel(root, &f);
+        if r.ends_with("loops/tests/guards.rs") {
+            continue;
+        }
+        let text = fs::read_to_string(&f).unwrap_or_default();
+        if text.contains(name) {
+            if !(MINT_ALLOWED.contains(&r.as_str())
+                || MINT_ALLOWED_PREFIX.iter().any(|p| r.starts_with(p)))
+            {
+                bad.push(r.clone());
+            }
+            seen_in_definition |= r == "crates/loops/src/ui_gate.rs";
+        }
+    }
+    bad.sort();
+    (bad, seen_in_definition)
 }
 
 /// Built from pieces so this file does not contain the needles it searches for.
@@ -218,47 +273,63 @@ fn scripts_that_run_git_are_refused_by_validation() {
 #[test]
 fn only_the_gesture_module_the_ui_commands_and_the_loops_tests_name_the_minting_function() {
     let name = needle(&["mint_", "gesture_", "token"]);
-    let allowed = [
-        "crates/loops/src/ui_gate.rs",
-        "src-tauri/src/modules/loops.rs",
-    ];
-    let allowed_prefix = ["crates/loops/tests/"];
-    let root = repo_root();
-    let mut all = Vec::new();
-    for d in [
-        "crates",
-        "src-tauri/src",
-        "sidecar",
-        "packages",
-        "ui/src",
-        "remote-relay",
-        "remote-web",
-    ] {
-        files(
-            &root.join(d),
-            &["rs", "ts", "tsx", "js", "mjs", "cjs", "mts", "json"],
-            &mut all,
-        );
-    }
-    let mut seen_in_definition = false;
-    for f in all {
-        let r = rel(&root, &f);
-        if r.ends_with("loops/tests/guards.rs") {
-            continue;
-        }
-        let text = fs::read_to_string(&f).unwrap_or_default();
-        if text.contains(name.as_str()) {
-            assert!(
-                allowed.contains(&r.as_str()) || allowed_prefix.iter().any(|p| r.starts_with(p)),
-                "{r} names the delivery gesture function; only the UI commands may"
-            );
-            seen_in_definition |= r == "crates/loops/src/ui_gate.rs";
-        }
-    }
+    let (bad, seen_in_definition) = minting_violations(&repo_root(), &name);
+    assert!(
+        bad.is_empty(),
+        "{bad:?} name the delivery gesture function; only the UI commands may"
+    );
     assert!(
         seen_in_definition,
         "the guard no longer finds the function: update it with the rename"
     );
+}
+
+#[test]
+fn the_minting_guard_sees_files_in_gen_dist_and_build_folders_and_the_app_build_script_and_tests() {
+    // a planted file in a folder the guard once skipped by name must fail it
+    let name = needle(&["mint_", "gesture_", "token"]);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let plant = |rel_path: &str, text: &str| {
+        let p = root.join(rel_path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    };
+    // the legitimate places do not trip it
+    plant(
+        "crates/loops/src/ui_gate.rs",
+        &format!("pub fn {name}() {{}}"),
+    );
+    plant("src-tauri/src/modules/loops.rs", &format!("use x::{name};"));
+    plant("crates/loops/tests/engine.rs", &format!("use x::{name};"));
+    plant("crates/other/src/lib.rs", "pub fn nothing() {}");
+    let (bad, seen) = minting_violations(root, &name);
+    assert!(bad.is_empty(), "{bad:?}");
+    assert!(seen);
+    // skipped folders stay skipped: build output and vendored code are not source
+    plant("src-tauri/target/zz.rs", &format!("x::{name}();"));
+    plant("packages/a/node_modules/zz.js", &format!("{name}();"));
+    plant("crates/zzz/.git/zz.rs", &format!("{name}();"));
+    assert!(minting_violations(root, &name).0.is_empty());
+    // everything else is scanned, at any depth
+    let planted = [
+        "src-tauri/src/gen/zz.rs",
+        "crates/zzz/dist/zz.rs",
+        "crates/zzz/build/zz.rs",
+        "crates/zzz/src/deep/gen/dist/zz.rs",
+        "packages/a/dist/zz.js",
+        "ui/src/build/zz.ts",
+        "src-tauri/build.rs",
+        "src-tauri/tests/zz.rs",
+        "src-tauri/tests/gen/zz.rs",
+    ];
+    for p in planted {
+        plant(p, &format!("x::{name}();"));
+    }
+    let (bad, _) = minting_violations(root, &name);
+    for p in planted {
+        assert!(bad.iter().any(|b| b == p), "{p} was not found: {bad:?}");
+    }
 }
 
 #[test]

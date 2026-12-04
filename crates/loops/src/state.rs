@@ -14,6 +14,14 @@ pub const MAX_SUMMARY_CHARS: usize = 4000;
 pub const MAX_FEEDBACK_CHARS: usize = 8000;
 /// Events kept in the state for the run view.
 pub const MAX_EVENTS: usize = 400;
+/// Versions of one step kept in `state.json`. Older versions stay on disk as files (`<step>/v<N>`), they are only no longer
+/// listed, so a long run cannot grow its state past the size a state may be read back at.
+pub const MAX_VERSIONS_KEPT: usize = 16;
+/// Characters of the summary kept for a version that is no longer the latest (the latest keeps [`MAX_SUMMARY_CHARS`]).
+pub const OLD_SUMMARY_CHARS: usize = 240;
+/// A stored counter (attempts, sequence numbers, versions) at or above this is not something this crate wrote: a damaged or
+/// hand-edited state is refused, so no counter can overflow while a run goes on.
+pub const COUNTER_LIMIT: u32 = 1 << 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -174,7 +182,10 @@ pub struct RunEvent {
     pub at_ms: u64,
     pub node: Option<String>,
     /// A short code: `started`, `step-started`, `step-finished:success`, `return:<edge>`, `paused`, `resumed`, `cancelled`,
-    /// `rerun`, `failed:<reason>`, `done`, `delivery-requested`, `delivered`, `declined`, `recovered`.
+    /// `rerun`, `failed:<reason>`, `done`, `gate-opened`, `delivery-requested`,
+    /// `delivery-authorized` (a gesture was spent and the "delivering" mark saved), `delivery-reopened` (the person said an
+    /// interrupted delivery did not happen, so a new click is needed), `delivered`, `declined`, `recovered`, and
+    /// `mode-tightened` (the user's approval setting was stricter than the run's saved one when it was opened or resumed).
     pub what: String,
 }
 
@@ -239,6 +250,11 @@ pub struct RunState {
     pub spent_gestures: Vec<String>,
     pub next_seq: u32,
     pub events: Vec<RunEvent>,
+    /// Counts the saves of this state. A save succeeds only when the stored state is the one this one was made from (see
+    /// `Store::save_state`), so two handles on one run cannot both act on the same decision.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(type = f64))]
+    pub revision: u64,
 }
 
 impl RunState {
@@ -263,6 +279,9 @@ impl RunState {
         if self.nodes.len() != def.nodes.len() {
             return bad("the state does not list the loop's steps".into());
         }
+        if self.next_seq >= COUNTER_LIMIT || self.revision >= u64::MAX / 2 {
+            return bad("a counter of the state is out of range".into());
+        }
         if self.baseline_tokens > self.tokens_used || self.baseline_elapsed_ms > self.elapsed_ms {
             return bad("the budget baseline is above the totals".into());
         }
@@ -270,6 +289,11 @@ impl RunState {
             let Some(st) = self.nodes.get(&n.id) else {
                 return bad(format!("no state for step {}", n.id));
             };
+            if st.attempts >= COUNTER_LIMIT
+                || st.versions.iter().any(|v| v.version >= COUNTER_LIMIT)
+            {
+                return bad(format!("step {} has a counter out of range", n.id));
+            }
             for (i, v) in st.versions.iter().enumerate() {
                 if v.version as usize <= i || (i > 0 && v.version <= st.versions[i - 1].version) {
                     return bad(format!("step {} has versions out of order", n.id));
@@ -322,6 +346,9 @@ impl RunState {
             }
         } else if self.delivering.is_some() {
             return bad("a delivery is marked as under way without a pending request".into());
+        }
+        if self.delivering.is_some() && self.spent_gestures.is_empty() {
+            return bad("a delivery is marked as under way but no gesture was spent".into());
         }
         if let Some(d) = &self.delivering {
             if self.pending_deliver.as_ref().map(|r| &r.request_id) != Some(d) {
