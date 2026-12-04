@@ -102,7 +102,12 @@ confirm?: ConfirmOffer | null } | { kind: "permission.resolved"; reqId: string; 
  *  A tier-2 card that was allowed: how far the person's yes reaches. The run log, the run summary and the Needs-You inbox
  *  read "you allowed reading .env once" from this and the request's `confirm`.
  */
-grant?: StopGrantScope | null } | { kind: "question.request"; reqId: string; toolId?: string | null; prompt: string; options?: QuestionOption[] } | { kind: "plan"; items: PlanItem[] } | 
+grant?: StopGrantScope | null } | 
+/**
+ *  What the person allowed for the whole session changed (host-made): "Allow everything for this session" was given, revoked, or
+ *  ended by Stop, a mode switch or the end of the session. The run header shows "Accepting everything this session" while it is on.
+ */
+{ kind: "permission.grants"; acceptAll?: boolean } | { kind: "question.request"; reqId: string; toolId?: string | null; prompt: string; options?: QuestionOption[] } | { kind: "plan"; items: PlanItem[] } | 
 /**  A note the user added to a running agent, the lead or one sub-agent. One event per state, joined by `note_id`. */
 { kind: "note"; noteId: string; state: NoteState; 
 /**  The sub-agent's `Agent` tool call; absent for the lead. */
@@ -186,8 +191,13 @@ export type PeerCard = {
 
 /**  What the user can answer a permission request with; `once` variants only for shell and write. */
 export type PermissionOption = "allow_once" | 
-/**  "Allow always in this session" (a saved allow the host keeps for the run). Offered only when `session_allow` is present. */
-"allow_run" | "deny";
+/**
+ *  "Allow like this for this session" (a saved allow, or the pattern of a card, the host keeps for the run). Offered only when
+ *  `session_allow` or the card's `like` is present (for a 1.15 secret card: every secret file of the run).
+ */
+"allow_run" | 
+/**  "Allow everything for this session" (a second click on a warning; the host refuses it without `confirmBroad`). */
+"allow_all" | "deny";
 
 export type PermissionOutcome = "allow" | "deny" | "cancelled";
 
@@ -209,7 +219,14 @@ export type StopGrantScope =
 /**  This one tool call. */
 "once" | 
 /**  Every stop of the same kind until Stop is pressed or the session ends. */
-"run";
+"run" | 
+/**  "Allow like this for this session": every later call that matches the card's pattern, until Stop or the end of the session. */
+"like" | 
+/**
+ *  "Allow everything for this session": every card and every question of the run except the hard stops, until Stop, the end of the
+ *  session, a mode switch or the revoke on the run header.
+ */
+"all";
 
 export type StopReason = "endTurn" | "maxTokens" | "maxTurns" | "refusal" | "cancelled" | "error";
 

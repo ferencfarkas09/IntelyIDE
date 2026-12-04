@@ -25,6 +25,7 @@ const KIND_SET: Record<EventKindName, true> = {
   "tool.result": true,
   "permission.request": true,
   "permission.resolved": true,
+  "permission.grants": true,
   "question.request": true,
   plan: true,
   usage: true,

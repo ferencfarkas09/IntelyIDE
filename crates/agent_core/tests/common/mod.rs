@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod corpus;
+
 use std::path::PathBuf;
 
 use intely_agent_core::policy::decide::{decide, PolicyContext, PolicyDecision};

@@ -63,6 +63,11 @@ wire_enums! {
         Once,
         /// Every stop of the same kind until Stop is pressed or the session ends.
         Run,
+        /// "Allow like this for this session": every later call that matches the card's pattern, until Stop or the end of the session.
+        Like,
+        /// "Allow everything for this session": every card and every question of the run except the hard stops, until Stop, the end of the
+        /// session, a mode switch or the revoke on the run header.
+        All,
     }
 
     pub enum PermissionOutcome {
@@ -75,9 +80,13 @@ wire_enums! {
     pub enum PermissionOption {
         #[serde(rename = "allow_once")]
         AllowOnce,
-        /// "Allow always in this session" (a saved allow the host keeps for the run). Offered only when `session_allow` is present.
+        /// "Allow like this for this session" (a saved allow, or the pattern of a card, the host keeps for the run). Offered only when
+        /// `session_allow` or the card's `like` is present (for a 1.15 secret card: every secret file of the run).
         #[serde(rename = "allow_run")]
         AllowRun,
+        /// "Allow everything for this session" (a second click on a warning; the host refuses it without `confirmBroad`).
+        #[serde(rename = "allow_all")]
+        AllowAll,
         #[serde(rename = "deny")]
         Deny,
     }
@@ -357,6 +366,13 @@ wire_types! {
             #[cfg_attr(feature = "specta", specta(optional))]
             grant: Option<StopGrantScope>,
         },
+        /// What the person allowed for the whole session changed (host-made): "Allow everything for this session" was given, revoked, or
+        /// ended by Stop, a mode switch or the end of the session. The run header shows "Accepting everything this session" while it is on.
+        #[serde(rename = "permission.grants")]
+        PermissionGrants {
+            #[serde(default)]
+            accept_all: bool,
+        },
         #[serde(rename = "question.request")]
         QuestionRequest {
             req_id: String,
@@ -553,7 +569,7 @@ impl BatchEvent {
 
 /// Every `kind` string; `EventKind::name` is an exhaustive match, so a new variant cannot be forgotten
 /// (the samples test compares both lists).
-pub const ALL_KINDS: [&str; 18] = [
+pub const ALL_KINDS: [&str; 19] = [
     "session.started",
     "user.message",
     "text.delta",
@@ -564,6 +580,7 @@ pub const ALL_KINDS: [&str; 18] = [
     "tool.result",
     "permission.request",
     "permission.resolved",
+    "permission.grants",
     "question.request",
     "plan",
     "note",
@@ -587,6 +604,7 @@ impl EventKind {
             EventKind::ToolResult { .. } => "tool.result",
             EventKind::PermissionRequest { .. } => "permission.request",
             EventKind::PermissionResolved { .. } => "permission.resolved",
+            EventKind::PermissionGrants { .. } => "permission.grants",
             EventKind::QuestionRequest { .. } => "question.request",
             EventKind::Plan { .. } => "plan",
             EventKind::Note { .. } => "note",

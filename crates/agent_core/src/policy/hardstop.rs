@@ -33,6 +33,18 @@ pub struct HardStop {
     pub reason: String,
 }
 
+/// A lockfile inside a folder of the run that the command deletes (`rm`, `unlink`) or restores from git (`git checkout`, `git restore`): a
+/// tier-2 stop a person may lift on a card (`fs.protected` / `fs.protected-arg`). Any other write to a lockfile stays a hard stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockOp {
+    /// `rm`, `unlink`, `git checkout` or `git restore`.
+    pub program: String,
+    /// The lockfile, resolved (symlinks of the existing part followed).
+    pub path: PathBuf,
+    /// As written.
+    pub shown: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Analysis {
     pub hard_stop: Option<HardStop>,
@@ -89,6 +101,11 @@ pub struct Analysis {
     pub stdin_expands: bool,
     /// The string has a subshell, a function, an array or an arithmetic expansion (see `shellparse::Script::opaque`).
     pub opaque: bool,
+    /// Lockfiles deleted or restored (see [`LockOp`]). [`analyze`] turns them into the `fs.protected` hard stop they always were; only the
+    /// broker's own [`analyze_split`] keeps them apart, so it can put them to a person after every other stop of the command was checked.
+    pub lockfile_ops: Vec<LockOp>,
+    /// The `NAME=value` assignments in front of each command of `simple` (same order, same length for a parsed string).
+    pub simple_assigns: Vec<Vec<(String, Word)>>,
 }
 
 /// One operand of a network client. `upload` is true when an option or a redirect sends a file out.
@@ -100,6 +117,27 @@ pub struct NetOperand {
 
 /// Judges a shell command string.
 pub fn analyze(raw: &str, jail: &Jail) -> Analysis {
+    lockfiles_as_stop(analyze_split(raw, jail))
+}
+
+/// Judges an already-split argv (ACP style), which may itself be `sh -c <script>`.
+pub fn analyze_argv(argv: &[String], jail: &Jail) -> Analysis {
+    lockfiles_as_stop(analyze_argv_split(argv, jail))
+}
+
+/// A lockfile deleted or restored is the hard stop it was before tier 2 existed, for every caller that does not ask a person.
+fn lockfiles_as_stop(mut a: Analysis) -> Analysis {
+    if a.hard_stop.is_none() {
+        if let Some(op) = a.lockfile_ops.first() {
+            let rule = if op.program.starts_with("git") { "fs.protected-arg" } else { "fs.protected" };
+            a.hard_stop = Some(HardStop { rule: rule.to_string(), reason: format!("{} names a lockfile ({}); only the human edits it", op.program, op.shown) });
+        }
+    }
+    a
+}
+
+/// [`analyze`] with the lockfile operations kept apart from the hard stop (the broker asks about them after every other stop).
+pub fn analyze_split(raw: &str, jail: &Jail) -> Analysis {
     let mut w = Walker::new(jail);
     if raw.contains("INTELY_HUMAN_TOKEN") || raw.contains("token.sha256") {
         w.stop("shim.token", "references the human-only IDE token");
@@ -124,12 +162,13 @@ pub fn analyze(raw: &str, jail: &Jail) -> Analysis {
     w.a
 }
 
-/// Judges an already-split argv (ACP style), which may itself be `sh -c <script>`.
-pub fn analyze_argv(argv: &[String], jail: &Jail) -> Analysis {
+/// [`analyze_argv`] with the lockfile operations kept apart.
+pub fn analyze_argv_split(argv: &[String], jail: &Jail) -> Analysis {
     let mut w = Walker::new(jail);
     let words: Vec<Word> = argv.iter().map(|a| Word::lit(a)).collect();
     w.exec(&words, 0, &Ctx::default());
     w.a.simple.push(words);
+    w.a.simple_assigns.push(Vec::new());
     w.a
 }
 
@@ -241,6 +280,9 @@ struct Ctx {
 
 struct Walker<'a> {
     jail: &'a Jail,
+    /// The program of the command being walked when it may delete (`rm`, `unlink`) or restore (`git checkout`, `git restore`) a lockfile:
+    /// such a lockfile is recorded in `Analysis::lockfile_ops` instead of stopping (see [`LockOp`]).
+    lock_ctx: Option<String>,
     cwd: PathBuf,
     cwd_known: bool,
     alias_depth: usize,
@@ -296,7 +338,7 @@ struct Walker<'a> {
 
 impl<'a> Walker<'a> {
     fn new(jail: &'a Jail) -> Self {
-        Self { jail, cwd: jail.cwd.clone(), cwd_known: true, alias_depth: 0, shell_aliases: Default::default(), repl: None, src: String::new(), script_stack: Vec::new(), script_dir: None, vars: Default::default(), vars_off: false, made_dirs: Vec::new(), cwd_pending: Vec::new(), cwd_alts: Vec::new(), cwd_stack: Vec::new(), cdpath: false, made_links: false, cd_unreliable: false, glob_untrusted: false, memory_reader: false, memory_named: false, loop_work: 0, ext_checks: Vec::new(), a: Analysis::default() }
+        Self { jail, lock_ctx: None, cwd: jail.cwd.clone(), cwd_known: true, alias_depth: 0, shell_aliases: Default::default(), repl: None, src: String::new(), script_stack: Vec::new(), script_dir: None, vars: Default::default(), vars_off: false, made_dirs: Vec::new(), cwd_pending: Vec::new(), cwd_alts: Vec::new(), cwd_stack: Vec::new(), cdpath: false, made_links: false, cd_unreliable: false, glob_untrusted: false, memory_reader: false, memory_named: false, loop_work: 0, ext_checks: Vec::new(), a: Analysis::default() }
     }
 
     fn stop(&mut self, rule: &str, reason: &str) {
@@ -327,6 +369,7 @@ impl<'a> Walker<'a> {
         if depth == 0 {
             for cmd in s.commands.iter().filter(|c| !c.nested && !vars::is_marker(c)) {
                 self.a.simple.push(cmd.words.clone());
+                self.a.simple_assigns.push(cmd.assigns.clone());
             }
         }
         if depth == 0 {
@@ -422,6 +465,9 @@ impl<'a> Walker<'a> {
         }
         let p = paths::resolve(&self.cwd, &word.text, self.jail.home.as_deref());
         if let Some(why) = self.jail.protected_reason(&p) {
+            if self.lockfile_op(why, &p, &word.text) {
+                return;
+            }
             let hint = if why == ".env*" && self.jail.file_tool_hint_ok("fs.protected", &p, true) { USE_EDIT_TOOL } else { "" };
             self.stop("fs.protected", &format!("writes {why}{hint}"));
         } else {
@@ -604,16 +650,20 @@ impl<'a> Walker<'a> {
             return;
         }
         self.publish_and_inline(&base, words, ctx);
+        // (`rm` and `unlink` may delete a lockfile of the run: that one is a question, see `LockOp`)
+        self.lock_ctx = matches!(base.as_str(), "rm" | "unlink").then(|| base.clone());
         if FS_MUTATORS.contains(&base.as_str()) {
             self.fs_mutator(&base, words);
         }
         if self.a.hard_stop.is_some() {
+            self.lock_ctx = None;
             return;
         }
         // Any tool that names a protected path is a hard stop unless it only reads (sort -o, awk -i inplace, xxd -r, ...).
         if base != "git" && !base.starts_with("git-") {
             self.protected_args(&base, words);
         }
+        self.lock_ctx = None;
         self.script_indirection(&base, first, words, depth);
     }
 
@@ -906,7 +956,9 @@ impl<'a> Walker<'a> {
         let args = &words[at + 1..];
         self.git_options(&sub, args);
         if !protected_args::GIT_PATH_SAFE.contains(&sub.as_str()) {
+            self.lock_ctx = matches!(sub.as_str(), "checkout" | "restore").then(|| format!("git {sub}"));
             self.protected_args("git", args);
+            self.lock_ctx = None;
         }
         self.git_alias(&sub, args, ctx);
         if self.a.hard_stop.is_some() {
@@ -1233,7 +1285,11 @@ impl<'a> Walker<'a> {
         let group = pos.first().map(String::as_str).unwrap_or("");
         let action = pos.get(1).map(String::as_str).unwrap_or("");
         let hit = match group {
-            "repo" | "release" | "auth" | "secret" | "ssh-key" | "gpg-key" => true,
+            // the read actions print or download what the account can already see; `gh auth status` masks the token unless asked
+            "repo" => !matches!(action, "view" | "list" | "clone"),
+            "release" => !matches!(action, "view" | "list" | "download"),
+            "auth" => !(action == "status" && !flags.iter().any(|f| matches!(*f, "-t" | "--show-token"))),
+            "secret" | "ssh-key" | "gpg-key" => true,
             "pr" => matches!(action, "merge" | "create" | "close" | "reopen" | "review"),
             "workflow" => matches!(action, "run" | "enable" | "disable"),
             "alias" => matches!(action, "set" | "import" | "delete"),
@@ -1420,6 +1476,21 @@ impl<'a> Walker<'a> {
             }
             i += 1;
         }
+    }
+
+    /// Records a lockfile that the current `rm`, `unlink`, `git checkout` or `git restore` deletes or restores (`lock_ctx`), when it is a
+    /// plain file inside a folder of the run; `false` = not such an operation (the caller stops as before).
+    fn lockfile_op(&mut self, why: &str, p: &Path, shown: &str) -> bool {
+        let Some(program) = self.lock_ctx.clone() else { return false };
+        let real = paths::canonical_lossy(p);
+        if why != "lockfile" || !self.jail.contains(&real) || real.is_dir() || self.jail.protected_reason(&real) != Some("lockfile") {
+            return false;
+        }
+        let op = LockOp { program, path: real, shown: shown.to_string() };
+        if !self.a.lockfile_ops.contains(&op) {
+            self.a.lockfile_ops.push(op);
+        }
+        true
     }
 
     fn fs_mutator(&mut self, base: &str, words: &[Word]) {

@@ -28,7 +28,7 @@ fn read_env(c: &PolicyContext, fx: &Fx) -> intely_agent_core::policy::decide::Po
 }
 
 fn grant(kind: ConfirmKind, scope: &str, tool: Option<&str>) -> StopGrant {
-    StopGrant { kind, scope: scope.to_string(), tool_id: tool.map(str::to_string) }
+    StopGrant { kind, scope: scope.to_string(), tool_id: tool.map(str::to_string), like: None }
 }
 
 #[test]
@@ -315,14 +315,19 @@ fn a_cli_prompt_is_a_tier_two_question_with_its_own_grants() {
         // exact reason, any other reason is another question
         let c = with(&fx, m, |c| c.stop_grants.push(grant(ConfirmKind::CliPrompt, reason, None)));
         assert_eq!(ask_about(&c, reason).decision, Decision::Allow, "{m:?}");
-        assert_eq!(ask_about(&c, "Contains command_substitution").decision, Decision::Deny, "{m:?}");
+        assert_eq!(ask_about(&c, "Contains command_substitution").decision, Decision::Deny, "{m:?}: another reason is another question");
         // a wildcard never covers a CLI prompt: "for this run" is the exact reason too
         let run = with(&fx, m, |c| c.stop_grants.push(grant(ConfirmKind::CliPrompt, ALL_OF_KIND, None)));
         assert_eq!(ask_about(&run, reason).decision, Decision::Deny, "{m:?}");
         let other = "Compound command contains cd with output redirection - manual approval required to prevent path resolution bypass";
         assert_eq!(ask_about(&c, other).decision, Decision::Deny, "{m:?}");
-        // the reasons that are not on the allow-list are not even offered
-        for r in ["Contains command_substitution", "Path is outside allowed working directories", "Path contains '..' traversal after a directory segment, which may follow a symlink outside the working directory", "find with '-delete' executes commands or modifies files", "Contains brace with quote\u{a0}character"] {
+        // the CLI's last-resort guards are asked about now (ask more, block less), each by its own exact reason
+        for r in ["Contains command_substitution", "Path is outside allowed working directories", "Path contains '..' traversal after a directory segment, which may follow a symlink outside the working directory", "find with '-delete' executes commands or modifies files"] {
+            let d = ask_about(&c, r);
+            assert_eq!((d.decision, d.confirm.as_ref().map(|o| o.scope.as_str())), (Decision::Deny, Some(r)), "{m:?}: {r}");
+        }
+        // a reason that is not on the allow-list (a look-alike spelling) is not even offered
+        for r in ["Contains brace with quote\u{a0}character", "Claude requested permissions to edit /x/.bashrc which is a sensitive file."] {
             let d = ask_about(&c, r);
             assert_eq!((d.decision, d.confirm.is_none()), (Decision::Deny, true), "{m:?}: {r}");
         }

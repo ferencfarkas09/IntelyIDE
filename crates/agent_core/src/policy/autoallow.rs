@@ -804,51 +804,70 @@ fn refusal(rule: &'static str, reason: impl Into<String>) -> Option<AutoRefusal>
 /// The Automatic rows of permission-modes spec 2.2 for a command that has no hard stop: `None` = the command analysed cleanly and
 /// stays inside the run directories for every path the analyser could see (a script runner such as `npm test` counts as clean).
 pub fn automatic_refusal(a: &Analysis, jail: &Jail) -> Option<AutoRefusal> {
-    if let Some(script) = a.outside_scripts.first() {
-        return refusal(
-            "exec.auto.unjudgeable",
-            format!("the script {script} is outside the run's folders and cannot be checked; keep the script inside a repository or in /tmp (and delete it afterwards) or run the code inline, or ask the user to switch to Bypass. The run's folders are: {}", jail.folders_hint()),
-        );
-    }
-    if !a.issues.is_empty() {
-        return refusal(
-            "exec.auto.unjudgeable",
-            format!(
-                "this command cannot be checked statically ({}); rewrite it without command substitution, eval, `${{x:-y}}` or variables the command does not set from literal words (`f=src/a.js; cat $f` and `for f in a b; do cat $f; done` are fine), or ask the user to switch to Bypass",
-                a.issues.join(", ")
-            ),
-        );
-    }
-    if a.inline_code {
-        return refusal("exec.auto.inline-code", "this interpreter reads its code from another command in a pipe, which cannot be checked; give the code as a heredoc (python3 - <<'EOF') or write it to a file inside the repository, or ask the user to switch to Bypass");
-    }
-    // a relative word that is a symlink out of the run's folders (`cat lnk/hosts`, `cd lnk`) is not in `a.paths`: every operand is judged by
-    // where it really points, from the directory its command ran in (`a.probes`; non-existing targets resolve lexically, so a new file
-    // inside a folder stays fine, and a search pattern is not a path)
+    automatic_refusals(a, jail).into_iter().next()
+}
+
+/// The paths of the command that leave the run's folders (and the scratch folder), resolved: what `exec.auto.outside-jail` refuses.
+pub fn outside_paths(a: &Analysis, jail: &Jail) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
     for p in a.paths.iter().chain(&a.probes) {
         if HARMLESS_DEVICES.contains(&p.as_str()) {
             continue;
         }
         let resolved = jail.resolve(p);
-        if !jail.contains(&resolved) && !jail.in_scratch(&resolved) && !HARMLESS_DEVICES.iter().any(|d| resolved == std::path::Path::new(d)) {
-            return refusal("exec.auto.outside-jail", format!("{p} is outside the run's folders; Automatic works only inside them. The run's folders are: {}. Work inside one of them, or ask the user to switch to Bypass or to add the folder", jail.folders_hint()));
+        if !jail.contains(&resolved) && !jail.in_scratch(&resolved) && !HARMLESS_DEVICES.iter().any(|d| resolved == std::path::Path::new(d)) && !out.contains(&resolved) {
+            out.push(resolved);
         }
     }
-    for op in &a.network {
-        if op.upload || net_auto_check(&op.text).is_err() {
-            return refusal("exec.auto.network", format!("{}: Automatic allows only plain http(s) requests to public hosts without uploads (ask the user to switch to Bypass)", op.text));
-        }
+    out
+}
+
+/// Every reason Automatic has to refuse the command, in the order of [`automatic_refusal`] (one per rule). A person who is asked sees them
+/// all on one card.
+pub fn automatic_refusals(a: &Analysis, jail: &Jail) -> Vec<AutoRefusal> {
+    let mut all = Vec::new();
+    let mut push = |r: Option<AutoRefusal>| all.extend(r);
+    if let Some(script) = a.outside_scripts.first() {
+        push(refusal(
+            "exec.auto.unjudgeable",
+            format!("the script {script} is outside the run's folders and cannot be checked; keep the script inside a repository or in /tmp (and delete it afterwards) or run the code inline, or ask the user to switch to Bypass. The run's folders are: {}", jail.folders_hint()),
+        ));
+    } else if !a.issues.is_empty() {
+        push(refusal(
+            "exec.auto.unjudgeable",
+            format!(
+                "this command cannot be checked statically ({}); rewrite it without command substitution, eval, `${{x:-y}}` or variables the command does not set from literal words (`f=src/a.js; cat $f` and `for f in a b; do cat $f; done` are fine), or ask the user to switch to Bypass",
+                a.issues.join(", ")
+            ),
+        ));
+    }
+    if a.inline_code {
+        push(refusal("exec.auto.inline-code", "this interpreter reads its code from another command in a pipe, which cannot be checked; give the code as a heredoc (python3 - <<'EOF') or write it to a file inside the repository, or ask the user to switch to Bypass"));
+    }
+    // a relative word that is a symlink out of the run's folders (`cat lnk/hosts`, `cd lnk`) is not in `a.paths`: every operand is judged by
+    // where it really points, from the directory its command ran in (`a.probes`; non-existing targets resolve lexically, so a new file
+    // inside a folder stays fine, and a search pattern is not a path)
+    if let Some(p) = a.paths.iter().chain(&a.probes).find(|p| !HARMLESS_DEVICES.contains(&p.as_str()) && outside_paths_one(p, jail)) {
+        push(refusal("exec.auto.outside-jail", format!("{p} is outside the run's folders; Automatic works only inside them. The run's folders are: {}. Work inside one of them, or ask the user to switch to Bypass or to add the folder", jail.folders_hint())));
+    }
+    if let Some(op) = a.network.iter().find(|op| op.upload || net_auto_check(&op.text).is_err()) {
+        push(refusal("exec.auto.network", format!("{}: Automatic allows only plain http(s) requests to public hosts without uploads (ask the user to switch to Bypass)", op.text)));
     }
     if let Some(name) = a.env_overrides.first() {
-        return refusal("exec.auto.env-override", format!("{name} makes a program load code from the environment; run it without the variable or ask the user to switch to Bypass"));
+        push(refusal("exec.auto.env-override", format!("{name} makes a program load code from the environment; run it without the variable or ask the user to switch to Bypass")));
     }
     if !a.destructive.is_empty() {
-        return refusal("exec.auto.destructive", format!("this discards uncommitted work ({}); ask the user to switch to Bypass or do it by hand", a.destructive.join(", ")));
+        push(refusal("exec.auto.destructive", format!("this discards uncommitted work ({}); ask the user to switch to Bypass or do it by hand", a.destructive.join(", "))));
     }
     if let Some(risk) = a.script_risks.first() {
-        return refusal("exec.auto.script-risk", format!("{risk}; Automatic does not run it (ask the user to switch to Bypass or run it by hand)"));
+        push(refusal("exec.auto.script-risk", format!("{risk}; Automatic does not run it (ask the user to switch to Bypass or run it by hand)")));
     }
-    None
+    all
+}
+
+fn outside_paths_one(p: &str, jail: &Jail) -> bool {
+    let resolved = jail.resolve(p);
+    !jail.contains(&resolved) && !jail.in_scratch(&resolved) && !HARMLESS_DEVICES.iter().any(|d| resolved == std::path::Path::new(d))
 }
 
 /// True when Automatic would run the command (no refusal).

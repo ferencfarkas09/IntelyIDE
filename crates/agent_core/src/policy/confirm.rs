@@ -28,6 +28,52 @@ wire_enums! {
         SecretEdit,
         /// The Claude CLI raised its own prompt that an Automatic or Bypass run cannot answer.
         CliPrompt,
+        /// A shell command that is refused but may be asked about: an Automatic refusal (outside the run's folders, the network, a command
+        /// that cannot be judged in advance, discarded work, an interpreter variable) or a lockfile that is deleted or restored.
+        Command,
+        /// A tool call that is refused but may be asked about: a file tool outside the run's folders, a web fetch Automatic would not make,
+        /// a tool that acts outside the run, a tool this version does not know, a sub-agent type the role does not list.
+        Tool,
+        /// A helper agent whose role (a repository role file without a set permission) is held read-only in an unattended run.
+        RoleCap,
+    }
+}
+
+/// "Allow like this for this session": what a later call must equal to be lifted without a card. Derived by the policy from the analysed
+/// call, never from a tool input; the card shows it in words and as this exact pattern. Two calls are "alike" when `kind`, `head` and
+/// `role` are equal and the later call's `dir` lies inside this one's (component-wise, after symlinks were followed).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct LikePattern {
+    /// `exec`, `lockfile`, `read`, `write`, `net`, `tool`, `subagent` or `rolecap`.
+    pub kind: String,
+    /// The words that must be equal: program and subcommand (`npm run test`), an interpreter and its canonical script, `net:` scheme, host
+    /// and port, `env:` NAME=value, a tool name, a sub-agent type.
+    pub head: Vec<String>,
+    /// The folder subtree (canonical); absent = no folder part.
+    #[serde(default)]
+    #[cfg_attr(not(feature = "specta"), serde(skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub dir: Option<String>,
+    /// The role of the agent that asked (absent = the lead): a pattern never reaches another role.
+    #[serde(default)]
+    #[cfg_attr(not(feature = "specta"), serde(skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub role: Option<String>,
+}
+
+impl LikePattern {
+    /// Whether `other` (the pattern of a later call) is "like" this one.
+    pub fn covers(&self, other: &LikePattern) -> bool {
+        self.kind == other.kind
+            && self.head == other.head
+            && self.role == other.role
+            && match (&self.dir, &other.dir) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Path::new(b).starts_with(Path::new(a)),
+                _ => false,
+            }
     }
 }
 
@@ -49,6 +95,16 @@ pub struct ConfirmOffer {
     #[cfg_attr(not(feature = "specta"), serde(skip_serializing_if = "std::ops::Not::not"))]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub once_only: bool,
+    /// What "Allow like this for this session" would cover (the kinds `command`, `tool` and `roleCap`); absent = no such answer.
+    #[serde(default)]
+    #[cfg_attr(not(feature = "specta"), serde(skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub like: Option<LikePattern>,
+    /// The kind `roleCap`: the role whose setting stops the call (the card names it; allowing never edits the role).
+    #[serde(default)]
+    #[cfg_attr(not(feature = "specta"), serde(skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub role: Option<String>,
 }
 
 /// A standing grant (for this run) that lifted a stop while a call was judged. The gate writes it to the run
@@ -58,7 +114,7 @@ pub struct ConfirmOffer {
 #[serde(rename_all = "camelCase")]
 pub struct UsedGrant {
     pub offer: ConfirmOffer,
-    /// Always `Run` (a "once" grant was logged when its card was answered).
+    /// `Run`, `Like` or `All` (a "once" grant was logged when its card was answered).
     pub via: crate::events::types::StopGrantScope,
 }
 
@@ -72,6 +128,10 @@ pub struct StopGrant {
     /// Set = valid for this one tool call only ("allow once").
     #[serde(default)]
     pub tool_id: Option<String>,
+    /// "Allow like this for this session": the pattern a later call must match (`scope` is then unused). A like grant never matches through
+    /// [`StopGrant::covers`].
+    #[serde(default)]
+    pub like: Option<LikePattern>,
 }
 
 /// The scope that means "every stop of this kind, until Stop or the end of the session".
@@ -80,7 +140,12 @@ pub const ALL_OF_KIND: &str = "*";
 impl StopGrant {
     /// Whether this grant lifts a stop of `kind` on `scope` for the tool call `tool_id`.
     pub fn covers(&self, kind: ConfirmKind, scope: &str, tool_id: &str) -> bool {
-        self.kind == kind && (self.scope == ALL_OF_KIND || self.scope == scope) && self.tool_id.as_deref().map_or(true, |t| t == tool_id)
+        self.like.is_none() && self.kind == kind && (self.scope == ALL_OF_KIND || self.scope == scope) && self.tool_id.as_deref().map_or(true, |t| t == tool_id)
+    }
+
+    /// Whether this "like this" grant lifts a stop of `kind` whose call has the pattern `like`.
+    pub fn covers_like(&self, kind: ConfirmKind, like: &LikePattern) -> bool {
+        self.kind == kind && self.tool_id.is_none() && self.like.as_ref().is_some_and(|g| g.covers(like))
     }
 }
 
@@ -116,12 +181,15 @@ pub const CLASSIFICATION: &[RuleClass] = &[
     // ---- tier 2: the person may allow it through a card ----
     confirm("read.never-read", "a secret-looking file inside a folder of the run, read with the Read or Grep tool", "the file is the person's own project file and the card says that the content goes to the model provider; no shell command is ever lifted: the shell cannot be asked about a file"),
     confirm("fs.protected", "a `.env` file inside a folder of the run, edited with the Edit, Write, MultiEdit or NotebookEdit tool", "an env file of the project is the person's own (it is usually git-ignored, so it is not seen in a diff); the card names the exact path"),
+    confirm("fs.protected", "a lockfile inside a folder of the run deleted with `rm` or `unlink` (the package manager writes it again)", "the file is in git and the package manager regenerates it from the registry; a hand edit stays tier 1"),
+    confirm("fs.protected-arg", "a lockfile inside a folder of the run restored with `git checkout` or `git restore`", "it returns the committed file"),
+    confirm("fs.outside-jail", "a file tool's write outside the run's folders, where a card can be raised", "the person chooses the folder on the card; protected and persistence places are refused before this rule"),
     confirm("cli.prompt-denied", "a prompt of the Claude CLI that Automatic and Bypass cannot answer", "the command is still judged by every other rule here; the CLI's text heuristics (braces with quotes, `cd` with a redirect, parser limits) are about its own matching"),
     // ---- tier 1: never overridable ----
     never("read.never-read", "everything else (every shell command that names a secret file, scripts and inline code included, and Glob and LS): credential folders and stores of other tools (~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, ~/.azure, ~/.op, ~/.config/gh, Library/Keychains), history files, .npmrc/.netrc/.git-credentials, private keys by name (id_rsa*, id_ed25519*), ~/.claude secrets and transcripts, the IDE state directory, wrangler credentials, tunnel and MCP temp folders, and any secret outside the run's folders"),
-    never("fs.protected", "everything else: `.git`, `.husky`, `.claude`, refs/intely, lockfiles (a hand edit can swap a dependency source: package managers write them), the IDE state and settings, code of enabled MCP servers, persistence places"),
+    never("fs.protected", "everything else: `.git`, `.husky`, `.claude`, refs/intely, a lockfile written or edited by hand (it can swap a dependency source: package managers write it), the IDE state and settings, code of enabled MCP servers, persistence places"),
     never("fs.protected-arg", "a shell command that names a protected path, `.env` files included (the file tools are the only question; the reason tells the agent to use them)"),
-    never("fs.outside-jail", "writes outside the run's folders: the folders are the boundary the person chose"),
+    never("fs.outside-jail", "writes outside the run's folders where no card can be raised (no window, a run on a server, another adapter): the folders are the boundary the person chose"),
     never("exec.raw-text", "the Bypass text search for what the analyser cannot judge: it guards git writes and credentials"),
     never("exec.too-long", "an oversized command that mentions a git write or Cloudflare credentials cannot be judged"),
     never("exec.catastrophic", "disk wipes, device writes, recursive removal of the home or run folders"),
@@ -193,15 +261,20 @@ pub fn cli_reason_confirmable(reason: &str) -> bool {
     r.is_ascii() && CONFIRMABLE_CLI_REASONS.iter().any(|p| r.starts_with(p))
 }
 
-/// The CLI prompt reasons a person may allow: an ALLOW-LIST of the texts that were seen in the owner's runs and are about the CLI's own text
-/// matching, not about where a command reaches. Everything else (`Contains command_substitution`, `find ... -delete`, `Path contains '..'
-/// traversal ...`, `Path is outside allowed working directories`, a sensitive file, a reason a newer CLI adds) stays a refusal.
+/// The CLI prompt reasons a person may allow: an ALLOW-LIST of the texts that were seen in the owner's runs. The first five are about the
+/// CLI's own text matching; the last four are the CLI's last-resort guards that a person used to answer in Ask mode (a substitution, a
+/// `find -delete`, a `..` path, a path outside its directories): the policy has already judged every path it can see, and the card shows the
+/// command. Everything else (the CLI's sensitive-file prompt for files that run code later, a reason a newer CLI adds) stays a refusal.
 pub const CONFIRMABLE_CLI_REASONS: &[&str] = &[
     "Contains brace with quote character",
     "Compound command contains cd with output redirection",
     "Parser skipped input between top-level statements",
     "Parser aborted",
     "Contains zsh <N-M> numeric-range glob",
+    "Contains command_substitution",
+    "find with '-delete'",
+    "Path contains '..' traversal",
+    "Path is outside allowed working directories",
 ];
 
 /// Basenames a person may allow, inside a folder of the run. A positive list: the credential files of OTHER tools (`.npmrc`, `.netrc`,
@@ -299,10 +372,6 @@ mod tests {
     fn the_cli_reasons_that_stay_refusals() {
         assert!(cli_reason_confirmable("Contains brace with quote character (expansion obfuscation)"));
         for r in [
-            "Contains command_substitution",
-            "Path contains '..' traversal after a directory segment, which may follow a symlink outside the working directory",
-            "find with '-delete' executes commands or modifies files",
-            "Path is outside allowed working directories",
             "Claude requested permissions to edit /home/u/.bashrc which is a sensitive file.",
             // a no-break space or a look-alike letter in an otherwise allowed text
             "Contains brace with quote\u{a0}character (expansion obfuscation)",
@@ -315,17 +384,42 @@ mod tests {
         assert!(!cli_reason_confirmable("Claude requested permissions to edit /home/u/.bashrc which is a sensitive file."));
         assert!(!cli_reason_confirmable(""));
         assert!(!cli_reason_confirmable("path outside the run's folders: /etc"));
+        // the CLI's last-resort guards are a question now (the card shows the command)
+        for r in [
+            "Contains command_substitution",
+            "Path contains '..' traversal after a directory segment, which may follow a symlink outside the working directory",
+            "find with '-delete' executes commands or modifies files",
+            "Path is outside allowed working directories",
+        ] {
+            assert!(cli_reason_confirmable(r), "{r}");
+        }
     }
 
     #[test]
     fn a_grant_names_one_thing() {
-        let once = StopGrant { kind: ConfirmKind::SecretFile, scope: "/r/.env".into(), tool_id: Some("t1".into()) };
+        let once = StopGrant { kind: ConfirmKind::SecretFile, scope: "/r/.env".into(), tool_id: Some("t1".into()), like: None };
         assert!(once.covers(ConfirmKind::SecretFile, "/r/.env", "t1"));
         assert!(!once.covers(ConfirmKind::SecretFile, "/r/.env", "t2"));
         assert!(!once.covers(ConfirmKind::SecretFile, "/r/other.env", "t1"));
         assert!(!once.covers(ConfirmKind::CliPrompt, "/r/.env", "t1"));
-        let run = StopGrant { kind: ConfirmKind::SecretFile, scope: ALL_OF_KIND.into(), tool_id: None };
+        let run = StopGrant { kind: ConfirmKind::SecretFile, scope: ALL_OF_KIND.into(), tool_id: None, like: None };
         assert!(run.covers(ConfirmKind::SecretFile, "/anything", "t9"));
         assert!(!run.covers(ConfirmKind::CliPrompt, "x", "t9"));
+    }
+
+    #[test]
+    fn a_like_grant_matches_only_its_pattern() {
+        let p = |head: &[&str], dir: Option<&str>, role: Option<&str>| LikePattern { kind: "exec".into(), head: head.iter().map(|s| s.to_string()).collect(), dir: dir.map(str::to_string), role: role.map(str::to_string) };
+        let g = StopGrant { kind: ConfirmKind::Command, scope: String::new(), tool_id: None, like: Some(p(&["npm", "run", "test"], Some("/r/app"), None)) };
+        assert!(g.covers_like(ConfirmKind::Command, &p(&["npm", "run", "test"], Some("/r/app"), None)));
+        assert!(g.covers_like(ConfirmKind::Command, &p(&["npm", "run", "test"], Some("/r/app/sub"), None)));
+        assert!(!g.covers_like(ConfirmKind::Command, &p(&["npm", "run", "test"], Some("/r/application"), None)), "a component, not a prefix");
+        assert!(!g.covers_like(ConfirmKind::Command, &p(&["npm", "run", "test"], Some("/r"), None)));
+        assert!(!g.covers_like(ConfirmKind::Command, &p(&["npm", "run", "test-evil"], Some("/r/app"), None)));
+        assert!(!g.covers_like(ConfirmKind::Command, &p(&["npm", "run", "test"], Some("/r/app"), Some("helper"))), "another role");
+        assert!(!g.covers_like(ConfirmKind::Tool, &p(&["npm", "run", "test"], Some("/r/app"), None)));
+        assert!(!g.covers(ConfirmKind::Command, "", "t1"), "a like grant never matches by scope");
+        let once = StopGrant { tool_id: Some("t1".into()), ..g.clone() };
+        assert!(!once.covers_like(ConfirmKind::Command, &p(&["npm", "run", "test"], Some("/r/app"), None)));
     }
 }

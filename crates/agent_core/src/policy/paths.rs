@@ -564,6 +564,8 @@ pub struct Jail {
     hint_edit: bool,
     /// Standing grants (for this run) that lifted a stop while this jail judged: reported with the decision.
     used: Arc<Mutex<Vec<UsedGrant>>>,
+    /// "Allow everything for this session" (`PolicyContext::accept_all`).
+    accept_all: bool,
 }
 
 impl Jail {
@@ -574,7 +576,7 @@ impl Jail {
         // (an empty or relative home is no home: it must not fail open)
         let home = home.filter(|h| h.is_absolute());
         let home_real = home.map(|h| canonical_lossy(&abs_or_lexical(h)));
-        Self { roots, cwd, home: home.map(Path::to_path_buf), home_real, state_dir: None, mcp_code_paths: Vec::new(), scratch: Vec::new(), grants: Vec::new(), tool_id: String::new(), askable: false, hint_read: true, grants_on: false, hint_edit: true, used: Arc::default() }
+        Self { roots, cwd, home: home.map(Path::to_path_buf), home_real, state_dir: None, mcp_code_paths: Vec::new(), scratch: Vec::new(), grants: Vec::new(), tool_id: String::new(), askable: false, hint_read: true, grants_on: false, hint_edit: true, used: Arc::default(), accept_all: false }
     }
 
     pub fn with_state_dir(mut self, dir: Option<&Path>) -> Self {
@@ -597,6 +599,12 @@ impl Jail {
     /// The confirmable stops a person has lifted for this run (`PolicyContext::stop_grants`) and the tool call being judged.
     /// What the shell refusal may point the agent at (see `file_tool_hint_ok`).
     /// Grants and offers exist for this call (the Claude adapter's own file tools).
+    /// "Allow everything for this session" (`PolicyContext::accept_all`); only takes effect where grants apply.
+    pub fn with_accept_all(mut self, on: bool) -> Self {
+        self.accept_all = on;
+        self
+    }
+
     pub fn grants_apply(&self) -> bool {
         self.grants_on
     }
@@ -615,6 +623,7 @@ impl Jail {
 
     pub fn with_grants(mut self, grants: &[StopGrant], tool_id: &str, askable: bool, applies: bool) -> Self {
         self.askable = askable;
+        self.accept_all = false;
         self.grants_on = applies;
         self.grants = grants.to_vec();
         self.tool_id = tool_id.to_string();
@@ -669,25 +678,90 @@ impl Jail {
     pub fn confirm_offer(&self, rule: &str, resolved: &Path, edit: bool) -> Option<ConfirmOffer> {
         let real = if edit { self.env_edit_scope(resolved)? } else { self.secret_scope(resolved)? };
         let repo = self.roots.iter().find(|r| real.starts_with(r))?;
-        Some(ConfirmOffer { kind: if edit { ConfirmKind::SecretEdit } else { ConfirmKind::SecretFile }, rule: rule.to_string(), scope: real.to_string_lossy().into_owned(), repo: repo.to_string_lossy().into_owned(), once_only: self.broad_root() })
+        Some(ConfirmOffer { kind: if edit { ConfirmKind::SecretEdit } else { ConfirmKind::SecretFile }, rule: rule.to_string(), scope: real.to_string_lossy().into_owned(), repo: repo.to_string_lossy().into_owned(), once_only: self.broad_root(), like: None, role: None })
     }
 
     fn granted(&self, kind: ConfirmKind, real: &Path) -> bool {
         let scope = real.to_string_lossy();
         // (a run-wide grant never counts when the run's folder is the home directory or above it)
         let broad = self.broad_root();
-        let Some(g) = self.grants.iter().find(|g| !(broad && g.scope == ALL_OF_KIND) && g.covers(kind, &scope, &self.tool_id)) else { return false };
+        let rule = if kind == ConfirmKind::SecretEdit { "fs.protected" } else { "read.never-read" };
+        let repo = self.roots.iter().find(|r| real.starts_with(r)).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+        let offer = || ConfirmOffer { kind, rule: rule.to_string(), scope: scope.to_string(), repo: repo.clone(), once_only: false, like: None, role: None };
+        let Some(g) = self.grants.iter().find(|g| !(broad && g.scope == ALL_OF_KIND) && g.covers(kind, &scope, &self.tool_id)) else {
+            // "Allow everything for this session" covers a secret file of the run too, but never where a run-wide grant is refused (the
+            // run's folder is the home directory or above it)
+            if self.accept_all && !broad {
+                self.record(UsedGrant { offer: offer(), via: StopGrantScope::All });
+                return true;
+            }
+            return false;
+        };
         // a "once" grant was logged with its card; a standing one is recorded so the gate can write it to the run log
         if g.tool_id.is_none() {
-            let rule = if kind == ConfirmKind::SecretEdit { "fs.protected" } else { "read.never-read" };
-            let repo = self.roots.iter().find(|r| real.starts_with(r)).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
-            let used = UsedGrant { offer: ConfirmOffer { kind, rule: rule.to_string(), scope: scope.into_owned(), repo, once_only: false }, via: StopGrantScope::Run };
-            let mut list = self.used.lock().unwrap_or_else(|e| e.into_inner());
-            if !list.contains(&used) {
-                list.push(used);
-            }
+            self.record(UsedGrant { offer: offer(), via: StopGrantScope::Run });
         }
         true
+    }
+
+    fn record(&self, used: UsedGrant) {
+        let mut list = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        if !list.contains(&used) {
+            list.push(used);
+        }
+    }
+
+    /// Whether a person lifted this askable refusal (`offer`, kinds `command`, `tool`, `roleCap`, `cliPrompt`): "Allow everything", a "once"
+    /// grant for this tool call and this exact scope, or a "like this" grant whose pattern covers the offer's. A standing grant that lifts it
+    /// is recorded for the run log. Grants are consulted only for the Claude adapter's calls.
+    pub fn lift(&self, offer: &ConfirmOffer) -> bool {
+        if !self.grants_on {
+            return false;
+        }
+        if self.accept_all {
+            self.record(UsedGrant { offer: offer.clone(), via: StopGrantScope::All });
+            return true;
+        }
+        if self.grants.iter().any(|g| g.like.is_none() && g.kind == offer.kind && g.scope == offer.scope && g.tool_id.as_deref() == Some(self.tool_id.as_str())) {
+            return true;
+        }
+        if let Some(like) = &offer.like {
+            if self.grants.iter().any(|g| g.covers_like(offer.kind, like)) {
+                self.record(UsedGrant { offer: offer.clone(), via: StopGrantScope::Like });
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A card can be raised for this call (a local run with a window, the Claude adapter).
+    pub fn askable(&self) -> bool {
+        self.askable && self.grants_on
+    }
+
+    /// "Allow everything for this session" holds for this call.
+    pub fn accepts_all(&self) -> bool {
+        self.grants_on && self.accept_all
+    }
+
+    /// The run folder that holds `p` (canonical), for the folder part of a "like this" pattern.
+    pub fn root_of(&self, p: &Path) -> Option<&Path> {
+        self.roots.iter().find(|r| p.starts_with(r)).map(PathBuf::as_path)
+    }
+
+    /// Whether `dir` may be the folder of a "like this" pattern outside the run's folders: never `/`, the home directory itself, a system
+    /// folder, or a folder that holds a run folder (it would cover the run and everything around it).
+    pub fn like_dir_ok(&self, dir: &Path) -> bool {
+        const SYSTEM: &[&str] = &["/", "/etc", "/usr", "/bin", "/sbin", "/var", "/opt", "/private", "/private/etc", "/private/var", "/System", "/Library", "/Applications", "/Users", "/home", "/root", "/tmp", "/private/tmp", "/dev", "/proc", "/sys", "/boot", "/Volumes"];
+        let home = self.home_real.as_deref();
+        dir.is_absolute()
+            && dir.parent().is_some()
+            && !SYSTEM.iter().any(|s| dir == Path::new(s))
+            && home.map_or(true, |h| dir != h && !h.starts_with(dir))
+            && !self.roots.iter().any(|r| r.starts_with(dir))
+            && !self.in_tier_one_folder(dir)
+            && !self.in_state_dir(dir)
+            && self.home_never_read_reason(dir).is_none()
     }
 
     /// The standing grants that lifted a stop so far.
