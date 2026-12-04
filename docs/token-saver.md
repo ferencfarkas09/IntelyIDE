@@ -85,7 +85,12 @@ The block says that the session's safety rules, your own instructions and the pr
 ## Estimated and reported numbers
 
 - The context meter in the run header shows reported numbers only. The Context panel and its card fall back to an estimate when there is no report.
-- The context fill is what the provider reported after the last turn when there is such a report, otherwise an estimate from the transcript text (about 4 characters per token). The card says when it is an estimate. The app cannot know the real size of the context the model sees: the system prompt, tool definitions and the CLI's own reminders are not in the transcript.
+- The context fill is what the provider reported with the lead's last answer (fresh input plus cache read plus cache creation), never a running total. Only when a run has reported nothing at all, and was never compacted, the Context panel shows "About N tokens (estimate)" from the transcript text (about 4 characters per token); it never warns about an estimate. After a compaction the size stays "not reported yet" until the CLI reports it.
+- The window is the one the provider reported; without it, a `[1m]` or `-1m` marker in the model name means 1M tokens; otherwise the window is unknown and the panel says so. No window is guessed from a family name (nothing defaults to 200k).
+- When the provider reports more tokens than its own window, the panel says "over the reported window" and shows no percentage: the numbers cannot all be right, and a percent above 100 would hide that.
+- Every compaction (the CLI's `compacting` status) is listed under Compactions with the size before and the first size reported after it.
+- A repeated-read warning counts reads of the same part of a file (same offset and limit) by the same reader (the lead, or one delegate with its own context) while nothing changed. An edit of the file, or a compaction of the lead's context, starts the count again; different ranges are different reads. It names who read the file and about how many tokens the reads brought in (an estimate, characters / 4).
+- File paths in the Files list shorten in the middle and show in full on hover or focus; opening a row shows the whole path wrapped, with a copy button, who read it and the estimated tokens.
 - Input, output, cache-read and cost figures come from the provider. The share of cache reads in the cost is an estimate built on them.
 - Per-tool numbers in the Context panel remain estimates, as before.
 

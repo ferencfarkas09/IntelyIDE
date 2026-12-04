@@ -19,6 +19,7 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- Context panel of a run now tells the truth: the fill is the size of the last answer's prompt as the provider reported it (never a running total of the transcript's characters), against the provider's real window, with a 1M window shown as 1M; no window is guessed as 200k from a model name (unknown shows "unknown"); an estimate is labelled "estimate" and never warns; a report above the window reads "over the reported window" instead of 150%. Compactions are listed with the size before and after. Repeated-read warnings no longer fire after the file changed, after a compaction, for partial reads of different ranges, or across the lead and a delegate; they name who read the file and about how many tokens it cost. Long file paths shorten in the middle, show in full on hover or focus, wrap in the detail and can be copied. English and Hungarian.
 - Editor: a file could open with an empty editor although it had content, every time after "Reveal" on a secret file such as `.env` and whenever the file took a moment to read. The editor now always shows the text, or a message that says why it cannot and what to do.
 
 ### Security
