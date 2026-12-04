@@ -1,12 +1,12 @@
 import { createSignal, For, onCleanup, onMount, Show, Suspense } from "solid-js";
 import { execute } from "../../platform/commands";
-import type { AgentRow } from "../../store/agents";
+import { revokeAcceptAll, type AgentRow } from "../../store/agents";
 import { foreignReason, isForeign } from "../../store/agentScope";
 import { repoConfig } from "../../store/workspace";
 import { providerName } from "../../modules/providers/catalog";
 import { LocationChip } from "../../modules/servers/LocationChip";
 import { ProviderMark } from "../../modules/providers/ProviderMark";
-import { Badge, FileSearch, IconButton, RepoBadge, Rewind, ShieldCheck, Square, StatusDot, Tooltip } from "../../ui-kit";
+import { Badge, FileSearch, IconButton, RepoBadge, Rewind, ShieldAlert, ShieldCheck, Square, StatusDot, toast, Tooltip, X } from "../../ui-kit";
 import { t, type MessageKey } from "../../i18n";
 import { costLabel, effortChip, fmtTokens, modelLabel, platformTier, TIER_LABEL, TIER_TITLE, TIER_TONE } from "./format";
 import { McpChip } from "./McpChip";
@@ -147,6 +147,24 @@ export function RunHeader(props: { agent: AgentRow; stopping: boolean; onInterru
           </Badge>
         </Show>
         <ModeChip agent={a()} />
+        {/* "Allow everything for this session": visible as long as it holds, with a one-click revoke (Stop, a mode switch and the end of the
+            session end it too) */}
+        <Show when={a().acceptAll}>
+          <span class="run-header__accept-all" role="status" data-testid="accept-all-chip">
+            <Badge tone="warn" icon={ShieldAlert} title={t("modes.everything.chipTitle")} aria-label={t("modes.everything.chip")}>
+              <span class="run-header__accept-all-text">{t("modes.everything.chip")}</span>
+            </Badge>
+            <IconButton
+              icon={X}
+              size="sm"
+              variant="ghost"
+              label={t("modes.everything.revoke")}
+              tooltip={t("modes.everything.revoke")}
+              data-testid="accept-all-revoke"
+              onClick={() => void revokeAcceptAll(a().agentId).catch(() => toast.error(t("modes.everything.revokeFailed")))}
+            />
+          </span>
+        </Show>
         <McpChip agent={a()} />
         <Tooltip label={tierTitle()}>
           <span class="run-header__tier" tabindex="0" role="note" aria-label={t("chat.header.enforcementAria", { tier: TIER_LABEL[tier()], title: tierTitle() })}>

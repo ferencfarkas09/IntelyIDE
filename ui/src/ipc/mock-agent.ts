@@ -27,7 +27,7 @@ import { ACP_SCENARIOS, ACP_SCRIPTS, type AcpScenario } from "./mock-acp";
 import { AFTER_PLAN, isUnattended, MODE_ORDER } from "../store/permissionModes";
 
 /** Scenario names understood by the agent part of the mock (`?scenario=agent-...`); any other scenario plays `agent-normal`. */
-export const AGENT_SCENARIOS = ["agent-normal", "agent-permission", "agent-question", "agent-error", "agent-throttle", "agent-subagents", "agent-notes", "agent-delegation", "agent-plan", "agent-two-requests", "agent-long-path", "agent-long-command", "agent-stops", "agent-stop-read", "agent-stop-edit", "agent-stop-cli", "agent-stop-once", "agent-late-request", "agent-busy", "agent-busy-live", "agent-long-reply"] as const;
+export const AGENT_SCENARIOS = ["agent-normal", "agent-permission", "agent-question", "agent-error", "agent-throttle", "agent-subagents", "agent-notes", "agent-delegation", "agent-plan", "agent-two-requests", "agent-long-path", "agent-long-command", "agent-stops", "agent-stop-read", "agent-stop-edit", "agent-stop-cli", "agent-stop-once", "agent-stop-command", "agent-stop-role", "agent-accept-all", "agent-late-request", "agent-busy", "agent-busy-live", "agent-long-reply"] as const;
 export type AgentScenario = (typeof AGENT_SCENARIOS)[number];
 /** What a run plays: a scenario, or the reviewer script every `reviewer` run gets (the Review UI parses its findings). */
 type ScriptKey = AgentScenario | AcpScenario | "agent-review" | "showcase";
@@ -177,7 +177,7 @@ function toWire(p: MockPayload): EventPayload {
     case "text.done":
       return { ...p, text: p.text ?? "" };
     case "permission.request":
-      return { ...p, options: p.options.map((o) => (o === "deny" ? "deny" : o === "allowRun" ? "allow_run" : "allow_once")).filter((o, i, all) => all.indexOf(o) === i) };
+      return { ...p, options: p.options.map((o) => (o === "deny" ? "deny" : o === "allowRun" ? "allow_run" : o === "allowEverything" ? "allow_all" : "allow_once")).filter((o, i, all) => all.indexOf(o) === i) };
     case "question.request": {
       const { multi: _multi, ...rest } = p;
       return { ...rest, options: p.options.map((o) => ({ label: o.label, description: o.description })) };
@@ -436,6 +436,27 @@ const SCRIPTS: Record<ScriptKey, Script> = {
   "agent-stop-read": (c) => oneStop(c, { class: "read", tool: "Read", paths: ["/work/admin/.env.production"], summary: "Read /work/admin/.env.production" }, { kind: "secretFile", rule: "read.never-read", scope: "/work/admin/.env.production", repo: "/work/admin" }),
   "agent-stop-edit": (c) => oneStop(c, { class: "write", tool: "Edit", paths: ["/work/admin/.env"], summary: "Edit /work/admin/.env" }, { kind: "secretEdit", rule: "fs.protected", scope: "/work/admin/.env", repo: "/work/admin" }),
   "agent-stop-cli": (c) => oneStop(c, { class: "exec", tool: "Bash", rawCommand: "node /tmp/patch.js && sed -n '1,25p' src/a.ts | awk '{ print \"${\" $0 \"}\" }'", summary: "Run the patch" }, { kind: "cliPrompt", rule: "cli.prompt-denied", scope: "Contains brace with quote character (expansion obfuscation)", repo: "/work/admin" }),
+  // Ask more, block less: a refusal of Automatic put to the person (with the "like this" pattern), a capped role, and a run where everything is
+  // allowed for the session (the chip on the run header)
+  "agent-stop-command": (c) =>
+    oneStop(
+      c,
+      { class: "exec", tool: "Bash", rawCommand: "curl -s http://localhost:3000/api/health", summary: "Check the dev server" },
+      { kind: "command", rule: "exec.auto.network", scope: "exec.auto.network: curl -s http://localhost:3000/api/health", repo: "/work/admin", like: { kind: "exec", head: ["curl", "-s", "net:http://localhost:3000"], dir: "/work/admin" } },
+    ),
+  "agent-stop-role": (c) =>
+    oneStop(
+      c,
+      { class: "write", tool: "Write", paths: ["/work/admin/src/prices.ts"], summary: "Write src/prices.ts", actor: { agentId: "s1", role: "frontend" } },
+      { kind: "roleCap", rule: "role.read-only", scope: "role.read-only: frontend: Write src/prices.ts", repo: "/work/admin", role: "frontend", like: { kind: "rolecap", head: ["write"], dir: "/work/admin", role: "frontend" } },
+    ),
+  "agent-accept-all": async (c) => {
+    // like the host after "Allow everything for this session": no card is raised, the run header shows the chip with its revoke
+    c.emit({ kind: "permission.grants", acceptAll: true } as MockPayload);
+    c.emit({ kind: "status", state: "running" });
+    await reading(c);
+    await c.stream("m1", ["Everything is allowed for this session, so the dev server check ran without a card. Hard stops still apply.\n"]);
+  },
   "agent-stop-once": (c) => oneStop(c, { class: "read", tool: "Read", paths: ["/home/me/.env"], summary: "Read /home/me/.env" }, { kind: "secretFile", rule: "read.never-read", scope: "/home/me/.env", repo: "/home/me" }, ["allowOnce", "deny"]),
 
   /** A request that arrives while the person may be typing: a few seconds of work, then a card. */
@@ -665,6 +686,8 @@ interface MockAgent {
   openAgents: Set<string>;
   /** The offers of the tier-2 cards that wait (an answer to one is checked against its kind). */
   confirms: Map<string, ConfirmOffer>;
+  /** "Allow everything for this session" holds (like the host's `accept_all`). */
+  acceptAll?: boolean;
 }
 
 /** What the card answered with: the decision, and for ExitPlanMode the mode to continue in or the note sent back. */
@@ -693,7 +716,7 @@ function checkMode(provider: string, mode: PermissionMode, confirmBypass: boolea
 
 type AgentApi = Pick<
   Ipc,
-  "agentRoles" | "agentsAutoInfo" | "agentStart" | "agentSend" | "agentInterrupt" | "agentNote" | "agentAnswerPermission" | "agentSetPermission" | "agentModes" | "agentMcpStatus" | "agentMcpReconnect" | "agentAnswerQuestion" | "agentList" | "agentHistory" | "agentRewind" | "agentRepoFiles" | "onAgentEvents"
+  "agentRoles" | "agentsAutoInfo" | "agentStart" | "agentSend" | "agentInterrupt" | "agentRevokeAcceptAll" | "agentNote" | "agentAnswerPermission" | "agentSetPermission" | "agentModes" | "agentMcpStatus" | "agentMcpReconnect" | "agentAnswerQuestion" | "agentList" | "agentHistory" | "agentRewind" | "agentRepoFiles" | "onAgentEvents"
 >;
 
 /** Deterministic agent backend for the browser and tests. `scale` multiplies every delay (0 = as fast as the event loop allows). */
@@ -851,7 +874,7 @@ export function createMockAgents(scenarioName: string, scale: number): AgentApi 
         ctx.emit({ kind: "status", state: "running" });
         return decision;
       },
-      confirmCard: async (reqId, toolId, intent, confirm, options = ["allowOnce", "allowRun", "deny"]) => {
+      confirmCard: async (reqId, toolId, intent, confirm, options = ["allowOnce", "allowRun", "allowEverything", "deny"]) => {
         agent.confirms.set(reqId, confirm);
         ctx.emit({ kind: "permission.request", reqId, toolId, intent, options, confirm } as MockPayload);
         ctx.emit({ kind: "status", state: "waitingUser" });
@@ -989,8 +1012,20 @@ export function createMockAgents(scenarioName: string, scale: number): AgentApi 
       emit(agent, { kind: "note", noteId, state: "queued", text: body, ...(parentToolId ? { parentToolId } : {}) });
       return noteId;
     },
+    agentRevokeAcceptAll: async (agentId) => {
+      const agent = agents.get(agentId);
+      if (!agent?.acceptAll) return false;
+      agent.acceptAll = false;
+      emit(agent, { kind: "permission.grants", acceptAll: false } as MockPayload);
+      return true;
+    },
     agentInterrupt: async (agentId) => {
       const agent = agents.get(agentId);
+      // like the host: Stop ends "Allow everything for this session"
+      if (agent?.acceptAll) {
+        agent.acceptAll = false;
+        emit(agent, { kind: "permission.grants", acceptAll: false } as MockPayload);
+      }
       if (!agent?.running) return;
       agent.cancelled = true;
       for (const resolve of agent.pending.values()) resolve(undefined);
@@ -1006,6 +1041,14 @@ export function createMockAgents(scenarioName: string, scale: number): AgentApi 
       const offer = agent.confirms.get(requestId);
       // Like the host: a run-wide answer on a secret card covers every secret file of the run, so it needs the second confirmation.
       if (offer && decision === "allowRun" && (offer.kind === "secretFile" || offer.kind === "secretEdit") && !extra?.confirmBroad) throw { code: "confirmationRequired", message: "Allowing every secret file of this run needs a second confirmation" };
+      // Like the host: "Allow everything for this session" needs the second click, and the header learns it from `permission.grants`.
+      if (decision === "allowEverything") {
+        if (!extra?.confirmBroad) throw { code: "confirmationRequired", message: "Allowing everything for the session needs a second confirmation" };
+        if (!agent.acceptAll) {
+          agent.acceptAll = true;
+          emit(agent, { kind: "permission.grants", acceptAll: true } as MockPayload);
+        }
+      }
       if (extra?.mode && extra.mode !== "ask" && extra.mode !== "edit" && extra.mode !== "automatic") throw { code: "invalidMode", message: `${extra.mode} cannot be chosen when leaving plan mode` };
       resolve({ decision, mode: extra?.mode, feedback: extra?.feedback, confirmBroad: extra?.confirmBroad } satisfies Answer);
     },

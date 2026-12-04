@@ -28,6 +28,8 @@ export interface AgentRow extends AgentSummary {
   needs: number;
   /** Set while a running turn waits on the provider; the status stays `running`. */
   throttle?: AgentView["throttle"];
+  /** "Allow everything for this session" holds for the run (the header shows it with a revoke). */
+  acceptAll?: boolean;
   /** From `session.info`: the CLI's slash commands and the MCP servers of the run (state at init). */
   slashCommands?: string[];
   mcpServers?: McpServerInfo[];
@@ -37,7 +39,7 @@ function merge(summary: AgentSummary, view: AgentView | undefined): AgentRow {
   if (!view) return { ...summary, needs: 0 };
   const needs = pendingPermissions(view).length + pendingQuestions(view).length;
   const effective = view.session ? { permission: view.session.effective.permission as AgentSummary["permission"], effort: view.session.effective.effort as AgentSummary["requested"]["effort"], sandbox: view.session.effective.sandbox } : summary.effective;
-  return { ...summary, title: view.title ?? summary.title, model: view.session?.model || summary.model, effective, usage: view.usage ?? summary.usage, caps: view.caps ?? summary.caps, status: view.lastSeq > 0 ? runStatus(view) : summary.status, needs, throttle: view.throttle, ...(view.slashCommands?.length ? { slashCommands: view.slashCommands } : {}), ...(view.mcpServers?.length ? { mcpServers: view.mcpServers } : {}), ...((view.delegates ?? summary.delegates)?.length ? { delegates: view.delegates ?? summary.delegates } : {}) };
+  return { ...summary, title: view.title ?? summary.title, model: view.session?.model || summary.model, effective, usage: view.usage ?? summary.usage, caps: view.caps ?? summary.caps, status: view.lastSeq > 0 ? runStatus(view) : summary.status, needs, throttle: view.throttle, ...(view.acceptAll ? { acceptAll: true } : {}), ...(view.slashCommands?.length ? { slashCommands: view.slashCommands } : {}), ...(view.mcpServers?.length ? { mcpServers: view.mcpServers } : {}), ...((view.delegates ?? summary.delegates)?.length ? { delegates: view.delegates ?? summary.delegates } : {}) };
 }
 
 export const agentRows = (): AgentRow[] => summaries().map((s) => merge(s, views()[s.agentId]));
@@ -213,6 +215,11 @@ export async function sendMessage(agentId: string, text: string, attachments?: A
 /** Adds a note to the running turn: for the subagent of the `Agent` call `parentToolId`, or the lead. The transcript shows it through the `note` events. */
 export async function sendNote(agentId: string, text: string, parentToolId?: string): Promise<void> {
   await client.agentNote(agentId, parentToolId, text);
+}
+
+/** The revoke on the run header: "Allow everything for this session" ends now. */
+export async function revokeAcceptAll(agentId: string): Promise<boolean> {
+  return client.agentRevokeAcceptAll(agentId);
 }
 
 export async function interruptRun(agentId: string): Promise<void> {

@@ -27,6 +27,7 @@ export type {
   McpPolicy,
   ConfirmKind,
   ConfirmOffer,
+  LikePattern,
   McpServerInfo,
   McpServerState,
   McpServerStatus,
