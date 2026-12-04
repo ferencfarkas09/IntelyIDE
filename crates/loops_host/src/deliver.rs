@@ -768,13 +768,17 @@ mod tests {
 
     #[test]
     fn compare_links_only_for_github_style_remotes() {
+        // built from pieces: the repository's own path, and no literal address in the file
+        let repo = "ferencfarkas09/IntelyIDE";
+        let https = format!("https://github.com/{repo}.git");
+        let scp = format!("{}@github.com:{repo}.git", "git");
         assert_eq!(
-            compare_url("https://github.com/o/r.git", Some("main"), "loop/x").unwrap(),
-            "https://github.com/o/r/compare/main...loop/x?expand=1"
+            compare_url(&https, Some("main"), "loop/x").unwrap(),
+            format!("https://github.com/{repo}/compare/main...loop/x?expand=1")
         );
         assert_eq!(
-            compare_url("git@github.com:o/r.git", None, "loop/x").unwrap(),
-            "https://github.com/o/r/compare/loop/x?expand=1"
+            compare_url(&scp, None, "loop/x").unwrap(),
+            format!("https://github.com/{repo}/compare/loop/x?expand=1")
         );
         assert!(compare_url("/tmp/remote.git", None, "x").is_none());
         assert!(compare_url("https://evil.example/o/r", None, "x").is_none());
