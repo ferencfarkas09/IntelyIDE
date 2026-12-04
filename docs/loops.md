@@ -2,7 +2,7 @@
 
 A loop is a small, checked graph of steps that an agent team and a few scripts work through, with a person in the middle. A loop can build and review a change, fix a bug with a test that proves it, or update the documentation, and it always ends at a person's decision.
 
-This page describes the backend foundation (the `intely-loops` crate, "Loops 1a"). There is no canvas yet: the visual designer comes later and will read and write exactly the files described here, so it needs no migration. Applies to version 1.15.0 and later.
+This page describes the backend foundation (the `intely-loops` crate, "Loops 1a") and how the IDE runs it (`crates/loops_host` and `src-tauri/src/modules/loops.rs`, "Loops 1b"). The Loops tool window is switched on in Settings > Loops (off by default). There is no visual canvas yet: the designer comes later and will read and write exactly the files described here, so it needs no migration. Applies to version 1.15.0 and later.
 
 ## Concepts
 
@@ -156,9 +156,62 @@ Folders are made readable by the user only (mode 0700) and files mode 0600; a de
 
 `review_import(text)` parses, validates and summarises a loop file without saving anything, and returns a review: the parse error if there is one, every issue, and a summary (steps by kind, agents with their effective mode and place, scripts with the program they run, servers used, the most extra rounds the returns allow, the stages). It also lists flags to look at: the loop runs scripts, uses a server, lets agents work without asking, runs a shell with an inline program, or has no budget. The UI shows this review; saving goes through `Library::save`, which validates again. Files larger than 512 KiB are refused. A loop that has more than 64 steps, 256 edges or 16 inputs is refused before any graph work, so a file built to be slow costs nothing.
 
+## How the IDE runs a loop (Loops 1b)
+
+The engine asks the IDE for five things through traits. This is what the IDE gives it.
+
+| Engine asks for | The IDE's answer |
+|---|---|
+| `AgentRunner` | One ordinary agent run per agent step, started through the supervisor (`PortRunner` in `crates/loops_host/src/agent.rs`). The role, the model, the provider, the permission broker, the git guard and the Rewind snapshot apply as for any run. The step only gets the repository the run was started in, and no MCP server. |
+| `GateWaiter` | The Needs-You list: a human gate is a question in `Inbox` (`loops_inbox`, event `loops:changed`) until the person answers with `loops_answer_gate`. |
+| `ScriptRunner` | `ProcessScripts`: trust list, jail, scrubbed environment, repository as the working folder, git guard first on `PATH` (see below). |
+| `Clock` | The system clock. |
+| `Store` | `FsStore` under `<state>/loops/` (folders 0700, files 0600, results 0400). Next to the engine's files, a run has `host.json` (which repository, which loop) and, after a delivery, `delivered.json`; `trust.json` holds the script trust list. |
+
+**Place.** Only `local` runs in this version. A step set to a server or a sandbox fails with "is not supported yet; set its place to local" and starts nothing.
+
+**Approval modes only narrow, and the current setting wins.** The user's own setting is `runs.defaultMode` of the settings (`ask` when it is missing or unknown). It is read when a run starts, again whenever a stopped run is opened (`Engine::open` narrows the saved setting to the current one: tightening takes effect on resume, loosening does not) and once more by the runner right before every agent run. A step's mode is the strictest of the user's setting, the loop's and the step's own; Bypass never comes out of a loop.
+
+**Cancel interrupts.** `loops_cancel` sets the run's cancel flag at once: the agent run that is working is interrupted and a script's whole process group is killed. Pause takes effect after the step that is running. A run that was running when the IDE stopped is not continued by itself: it shows as interrupted and a person presses Continue (`loops_resume`).
+
+**Accounting is from real data.** Tokens are the agent run's own usage record (input plus output tokens); the time is measured by the engine's clock and by what the runners report. A step over its time limit or token budget is interrupted and fails.
+
+### Scripts: what the IDE does before one starts
+
+1. **Trust.** A script runs only when the person saw exactly what it runs and confirmed it: the first time and again after ANY change of the program, its arguments, its input, the names of its environment variables or its time limit (a hash of that identity, per loop and step, in `trust.json`). `loops_start` refuses with `needsTrust` and the list (program, arguments, input, environment names); the dialog's confirmation is sent back as `(step, hash)` pairs, and only pairs that still match the loop are recorded. The same check runs again before every start of the process. This is the same idea as the auto-test trust of the Run panel.
+2. **No script in `readOnly`**, checked by the engine and again by the runner. In `ask` mode every run is also confirmed by the hash of its exact request (`loops_answer_script`).
+3. **The jail.** `INTELY_READONLY` and the test jail refuse (`Jail::check_op`).
+4. **A scrubbed environment.** The process starts with an empty environment plus the allow-listed variables of an unattended run (`intely_runner::autotest::unattended_env`: no `SSH_AUTH_SOCK`, no tokens), `CI=1`, `GIT_TERMINAL_PROMPT=0`, the engine's `LOOP_*` variables and the loop's own `LOOP_VAR_*` ones.
+5. **A confined working folder and program.** The working folder is the repository's root. A program is a bare name, an absolute path or a path inside the repository; never one with `..`.
+6. **The git guard on `PATH`.** The allow-list `git` shim of the agent gate (`crates/agent_gate/src/shim.rs`) comes first on `PATH`. As its own page says, it is a speed bump and not a security layer: a program that calls git by absolute path bypasses it, and validation already refuses `git`, `gh` and `hub` by name. If the shim cannot be made, no script runs.
+7. A time limit, the cancel flag and output caps (1 MiB per stream).
+
+What a script does once it runs is still not promised (see above).
+
+## Delivery in the IDE
+
+A loop that reaches a `deliver` step waits for the person. The Deliver panel shows exactly what a click will do and the click goes through one confirmation dialog:
+
+1. `loops_deliver_plan` describes the delivery and changes nothing: the exact commit message, the local branch (`loop/<run-id>`), the remote branch that is pushed, the remote URL, the files (new, changed, deleted), the diffstat, files the commit guard left out (secrets, big new files) and whether the target is protected. A hash of all this and of the contents of the files comes with it.
+2. The person presses Deliver. **`loops_deliver` is the only place that makes the single-use gesture token** (`src-tauri/src/modules/loops.rs`; a test counts it, and `crates/loops/tests/guards.rs` checks that no other file names the function). The webview cannot make one or pass one in.
+3. Everything that can be refused is refused BEFORE the token is spent: the plan hash (the files changed since the dialog), the extra confirmation for a protected target, the jail.
+4. `Engine::authorize_deliver` checks and spends the token and saves the "delivering" mark. Then the git effect (`crates/loops_host/src/deliver.rs`) runs, then `Engine::complete_deliver`.
+
+**The git effect.** The commit is built with plumbing on a temporary index: the working copy, the checked-out branch and the real index are never touched. Only the listed files are added, by explicit path. It goes to a NEW local branch `loop/<run-id>` (created only if it does not exist; nothing is overwritten) and is pushed with the refspec `refs/heads/loop/<run-id>:refs/heads/<target>`. **Never a force push**: no `+`, no `--force`; a non-fast-forward fails. The target is `loop/<run-id>` unless the person typed another; a target that matches the protected or live branch patterns of the workspace (the same ones the IDE's own Push uses), or the remote's default branch, needs the extra confirmation: the exact branch name ticked or typed, as in Push. If the push fails the local branch is removed again and the request is reopened (a new click is needed); nothing is retried by itself. Because the commit is made with plumbing, repository `pre-commit` and `commit-msg` hooks do not run for it (a `pre-push` hook still does); the commit guard's list of files that are never added applies.
+
+**The pull request.** No pull request is made by the loop. The IDE's own PR panel (the GitHub CLI bridge, human-initiated) starts from the pushed branch; for GitHub remotes the result also carries a compare link (`https://github.com/<owner>/<repo>/compare/<base>...<branch>?expand=1`) that opens through the IDE's `open_external`.
+
+**After a restart.** A run found with the "delivering" mark is shown as "delivery under way"; the person says what happened (`loops_resolve_delivery`: it did happen, it did not and may be offered again, or decline it).
+
+## Commands
+
+Library: `loops_templates`, `loops_list`, `loops_load`, `loops_validate`, `loops_save`, `loops_delete`, `loops_import_review`. Runs: `loops_needs_trust`, `loops_user_mode`, `loops_start`, `loops_runs`, `loops_run`, `loops_deliverable`, `loops_pause`, `loops_resume`, `loops_cancel`, `loops_rerun_from`. Needs You: `loops_inbox`, `loops_answer_gate`, `loops_answer_script`. Delivery: `loops_deliver_plan`, `loops_deliver`, `loops_resolve_delivery`. The event `loops:changed` carries a run id (or an empty string when only the inbox changed).
+
 ## Not in this version
 
-- No canvas and no commands yet: the crate is the foundation. The Tauri commands, the Needs-You and run-index integration and the designer come next.
-- No network. The crate is not on the list of crates that may use the network (`docs/privacy.md`).
+- No visual canvas (the step-list editor and the run view come with the tool window; the canvas later).
+- Agent steps run on this computer only (`local`); a server or sandbox place is refused with a clear message.
+- The AI-review approval mode does not exist yet; the modes are readOnly, ask, edit and automatic.
 - Steps of parallel branches do not yet run at the same time.
-- No lock between two IDE processes that open the same run. Only one process may drive a run at a time; the IDE must make sure of that.
+- No lock between two IDE processes that open the same run. One process drives a run at a time inside the IDE; two IDE processes on one state folder are not guarded against each other.
+- No network of its own. The crate is not on the list of crates that may use the network (`docs/privacy.md`); the push of a delivery is a `git push` to your own remote, started by your click, and the agent runs are the IDE's ordinary runs.

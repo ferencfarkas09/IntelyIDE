@@ -1016,5 +1016,12 @@
   "versions.noCommit": "Nothing is committed or tagged: the edited files show up in Changes like any other edit.",
   "versions.apply": "{count, plural, =0 {Apply} one {Apply # change} other {Apply # changes}}",
   "versions.toast.updated": "Versions updated in {repo}",
-  "versions.toast.failed": "Could not update {repo}"
+  "versions.toast.failed": "Could not update {repo}",
+  "loops.name": "Loops",
+  "loops.section.name": "Loops",
+  "loops.section.title": "Loops",
+  "loops.section.desc": "Ordered steps that agents and scripts work through, with you in the middle: build and review a change, fix a bug with a test that proves it, or update the docs. A loop always ends at your decision.",
+  "loops.section.enable": "Turn on Loops",
+  "loops.section.enableDesc": "Off until you switch it on. A loop starts agents in your approval setting (it can only narrow it), runs a script only after you confirmed exactly what it runs, and never delivers anything without your own click.",
+  "loops.section.enableAria": "Turn on Loops"
 }

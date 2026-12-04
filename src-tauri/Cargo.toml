@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 intely-core = { version = "0.0.0", path = "../crates/core", features = ["specta"] }
 intely-agent-core = { version = "0.0.0", path = "../crates/agent_core" }
+intely-agent-gate = { version = "0.0.0", path = "../crates/agent_gate" }
 intely-agent-host = { version = "0.0.0", path = "../crates/agent_host" }
 intely-files = { version = "0.0.0", path = "../crates/files" }
 intely-term = { version = "0.0.0", path = "../crates/term" }
@@ -29,6 +30,8 @@ intely-happy = { version = "0.0.0", path = "../crates/happy" }
 intely-sentry = { version = "0.0.0", path = "../crates/sentry" }
 intely-registry = { version = "0.0.0", path = "../crates/registry" }
 intely-versions = { version = "0.0.0", path = "../crates/versions" }
+intely-loops = { version = "0.0.0", path = "../crates/loops", features = ["ui-gate"] }
+intely-loops-host = { version = "0.0.0", path = "../crates/loops_host" }
 intely-devices = { version = "0.0.0", path = "../crates/devices" }
 intely-mobilehealth = { version = "0.0.0", path = "../crates/mobilehealth" }
 intely-webtools = { version = "0.0.0", path = "../crates/webtools" }

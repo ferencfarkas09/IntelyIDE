@@ -1016,5 +1016,12 @@
   "versions.noCommit": "Semmi sem kerül commitba vagy címkézésre: a módosított fájlok a Változások között jelennek meg, mint bármely más szerkesztés.",
   "versions.apply": "{count, plural, =0 {Alkalmaz} one {Alkalmaz: # módosítás} other {Alkalmaz: # módosítás}}",
   "versions.toast.updated": "Verziók frissítve: {repo}",
-  "versions.toast.failed": "Nem sikerült frissíteni: {repo}"
+  "versions.toast.failed": "Nem sikerült frissíteni: {repo}",
+  "loops.name": "Körök",
+  "loops.section.name": "Körök",
+  "loops.section.title": "Körök",
+  "loops.section.desc": "Sorrendben futó lépések, amelyeken ügynökök és szkriptek mennek végig, te pedig a közepén vagy: változtatás megírása és átnézése, hiba javítása a bizonyító teszttel, vagy a dokumentáció frissítése. A kör mindig a te döntéseddel ér véget.",
+  "loops.section.enable": "Körök bekapcsolása",
+  "loops.section.enableDesc": "Amíg nem kapcsolod be, ki van kapcsolva. A kör a te jóváhagyási beállításodban indít ügynököket (csak szűkítheti), szkriptet csak azután futtat, hogy pontosan jóváhagytad, mit futtat, és a te saját kattintásod nélkül soha nem ad át semmit.",
+  "loops.section.enableAria": "Körök bekapcsolása"
 }
