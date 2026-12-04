@@ -13,10 +13,19 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 - Run view: the agent's text reads like a chat app (no frame, a reading column, larger type, full Markdown with copy buttons on code), and its tool calls between two messages fold into one quiet row ("Read 4 files, searched twice, ran 3 commands") that opens to a line per call and, from there, to the command, the output or the diff; failures, blocked calls and requests that wait stay visible, and Settings > Appearance > Tool activity > Detailed brings back one card per call.
 - File and folder pickers: hidden entries are shown by default in the file pickers, whose toggle now reads "Show hidden files and folders"; the folder pickers keep "Show hidden folders" off by default. The choice is remembered by the app (it used to reset every time the dialog opened).
+- The shared SSH trust code of the MongoDB tunnel (askpass FIFO helper, app-owned known_hosts file, host key scan and the changed-key refusal) moved to a new crate, `crates/ssh_trust`, which `intely-mongo` re-exports. No behaviour change.
 
 ### Fixed
 
 - Editor: a file could open with an empty editor although it had content, every time after "Reveal" on a secret file such as `.env` and whenever the file took a moment to read. The editor now always shows the text, or a message that says why it cannot and what to do.
+
+### Security
+
+- Servers: every command that can start `ssh` (probe, set up, repositories, find on server, clone) is now refused in the read-only mode and the test jail before any process starts, like the view and the transfer already were. A test fails when a new `servers_*` command lacks the check.
+- Servers: connections run with `StrictHostKeyChecking=yes`, `UpdateHostKeys=no`, `VerifyHostKeyDNS=no` and `CheckHostIP=no`, and read the host key from the app's own `servers_known_hosts`, then your `~/.ssh/known_hosts` (and the system-wide `/etc/ssh/ssh_known_hosts`), whatever your ssh config says. A server already in your `known_hosts` keeps working; an unknown key and a changed key now fail with their own message and hint (`host_key_unknown`, `host_key_changed`, with `-p <port>` when the server has one). Nothing is accepted on first use.
+- Servers: the jail check now sits inside the `ssh` runner itself, so the agent host's own connections (probe, start of the sidecar, git guard upload) are refused in the read-only mode and in the test jail (unless `INTELY_SSH_BIN` names a test double), not only the Settings commands.
+- Servers: a settings entry that no longer validates is no longer dropped by the next save: it is kept in `settings.json`, shown disabled with the reason, and removed only when you remove it.
+- Servers: an SSH target, root folder or repository folder that starts with `-`, contains a control character or `..` (target) is refused when it is saved and again before use.
 
 ## [1.15.0] - 2026-11-13
 

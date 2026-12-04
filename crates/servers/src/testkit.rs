@@ -72,6 +72,8 @@ done
 dest="$1"; shift
 case "$dest" in
   refused.test) echo "ssh: connect to host $dest port 22: Connection refused" >&2; exit 255;;
+  unknownkey.test) printf 'No ED25519 host key is known for %s and you have requested strict checking.\nHost key verification failed.\n' "$dest" >&2; exit 255;;
+  changedkey.test) printf '@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@\nHost key for %s has changed and you have requested strict checking.\nHost key verification failed.\n' "$dest" >&2; exit 255;;
   badkey.test) echo "Host key verification failed." >&2; exit 255;;
   denied.test) echo "dev@$dest: Permission denied (publickey,password)." >&2; exit 255;;
 esac
@@ -88,7 +90,7 @@ exec sh -c "$*"
         if let Some(git) = find_in_path("git") {
             write_exec(&stubs.join("git"), &format!("#!/bin/sh\nexec '{}' \"$@\"\n", git.display()));
         }
-        let ssh = Ssh { bin, control_dir: root.join("cd") };
+        let ssh = Ssh { bin, control_dir: root.join("cd"), known_hosts: None, jail_mode: None };
         Self { dir, home, stubs, ssh, cfg: test_cfg() }
     }
 

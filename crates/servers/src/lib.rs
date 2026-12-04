@@ -8,6 +8,7 @@
 //! config value is checked by [`ServerCfg::validate`] first.
 
 pub mod cfg;
+pub mod list;
 pub mod paths;
 pub mod probe;
 pub mod quote;
