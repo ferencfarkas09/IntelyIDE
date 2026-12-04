@@ -85,7 +85,10 @@ pub fn setup_state(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         None => Arc::new(Vec::new),
     };
     let dir = control_dir();
-    let registry = Arc::new(ServerRegistry::new(supplier, Ssh::from_env(dir).with_known_hosts(super::workspaces::agent_data_dir().join("servers_known_hosts")), env!("CARGO_PKG_VERSION")));
+    // the app's own known_hosts file is used when its path can be given to ssh safely; otherwise only the user's own file is read (still strict)
+    let ssh = Ssh::from_env(dir);
+    let ssh = ssh.clone().with_known_hosts(super::workspaces::agent_data_dir().join("servers_known_hosts")).unwrap_or(ssh);
+    let registry = Arc::new(ServerRegistry::new(supplier, ssh, env!("CARGO_PKG_VERSION")));
     app.manage(ServersState { store, registry, setups: Mutex::new(HashSet::new()), list_lock: Mutex::new(()) });
     Ok(())
 }
