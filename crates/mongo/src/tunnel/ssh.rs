@@ -317,18 +317,11 @@ pub fn check_target(host: &str, port: u16) -> Result<()> {
     Ok(())
 }
 
-/// A path passed to ssh as an option value: `%` is a token character there and is written `%%`.
-fn pct(p: &str) -> String {
-    p.replace('%', "%%")
-}
+use intely_ssh_trust::pct;
 
 /// The path of an option value inside double quotes (`UserKnownHostsFile`): no quote, backslash or control character.
 fn quoted_path(p: &Path) -> Result<String> {
-    let s = p.to_str().ok_or_else(|| tunnel_error(tcode::CONFIG, "a state path is not valid text"))?;
-    if !s.starts_with('/') || path_has_control(s) || s.contains(['"', '\'', '\\']) {
-        return Err(tunnel_error(tcode::CONFIG, "a state path contains characters ssh cannot be given safely"));
-    }
-    Ok(format!("\"{}\"", pct(s)))
+    Ok(intely_ssh_trust::quoted_path(p)?)
 }
 
 fn control_path(p: &Path) -> Result<String> {

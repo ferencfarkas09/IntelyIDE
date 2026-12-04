@@ -334,3 +334,13 @@ fn secrets_that_ssh_cannot_read_are_refused() {
     }
     assert!(askpass::check_secret(&"x".repeat(1000)).is_ok());
 }
+
+#[test]
+fn a_path_is_given_to_ssh_quoted_and_with_tokens_escaped() {
+    use intely_ssh_trust::{pct, quoted_path};
+    assert_eq!(pct("/d/%d/%h/100%"), "/d/%%d/%%h/100%%");
+    assert_eq!(quoted_path(Path::new("/data dir/%d %x/kh")).unwrap(), "\"/data dir/%%d %%x/kh\"");
+    for bad in ["rel/kh", "~/kh", "/a\"b", "/a'b", "/a\\b", "/a\nb", "/a\rb", "/a\0b", "/a\u{7f}b", ""] {
+        assert!(quoted_path(Path::new(bad)).is_err(), "{bad:?}");
+    }
+}

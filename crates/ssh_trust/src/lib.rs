@@ -120,3 +120,18 @@ pub fn sanitize_stderr(raw: &[u8]) -> String {
         .filter(|c| (*c == '\n' || *c == '\t' || !c.is_control()) && !is_bidi(*c))
         .collect()
 }
+
+/// A path passed to ssh as an option value: `%` is a token character there (`%d`, `%h`, `%u` ...) and is written `%%`.
+pub fn pct(p: &str) -> String {
+    p.replace('%', "%%")
+}
+
+/// The path of an option value inside double quotes (`UserKnownHostsFile`): absolute, valid text, and no quote, backslash or control
+/// character (ssh_config has no way to say those safely). `%` is escaped. The result includes the quotes.
+pub fn quoted_path(p: &Path) -> Result<String> {
+    let s = p.to_str().ok_or_else(|| TrustError::tunnel(diag::CONFIG, "a state path is not valid text"))?;
+    if !s.starts_with('/') || s.chars().any(char::is_control) || s.contains(['"', '\'', '\\']) {
+        return Err(TrustError::tunnel(diag::CONFIG, "a state path contains characters ssh cannot be given safely"));
+    }
+    Ok(format!("\"{}\"", pct(s)))
+}

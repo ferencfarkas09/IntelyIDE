@@ -90,7 +90,7 @@ exec sh -c "$*"
         if let Some(git) = find_in_path("git") {
             write_exec(&stubs.join("git"), &format!("#!/bin/sh\nexec '{}' \"$@\"\n", git.display()));
         }
-        let ssh = Ssh { bin, control_dir: root.join("cd"), known_hosts: None };
+        let ssh = Ssh { bin, control_dir: root.join("cd"), known_hosts: None, jail_mode: None };
         Self { dir, home, stubs, ssh, cfg: test_cfg() }
     }
 

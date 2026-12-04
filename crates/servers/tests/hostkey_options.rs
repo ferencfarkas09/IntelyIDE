@@ -31,12 +31,21 @@ fn a_permissive_ssh_config_cannot_loosen_the_host_key_rules() {
     let dir = tempfile::tempdir().unwrap();
     let conf = dir.path().join("config");
     // what a careless `Host *` block of a user's own config may say
-    std::fs::write(&conf, "Host *\n  StrictHostKeyChecking no\n  UpdateHostKeys yes\n  UserKnownHostsFile /dev/null\n  ForwardAgent yes\n").unwrap();
-    let app = dir.path().join("data dir/servers_known_hosts");
-    let out = resolved(&Ssh::from_bin(None, "").with_known_hosts(&app), &conf);
+    std::fs::write(
+        &conf,
+        "Host *\n  StrictHostKeyChecking no\n  UpdateHostKeys yes\n  UserKnownHostsFile /dev/null\n  GlobalKnownHostsFile /dev/null\n  VerifyHostKeyDNS yes\n  CheckHostIP yes\n  ForwardAgent yes\n",
+    )
+    .unwrap();
+    // a state folder with a space and ssh token characters: they must reach ssh as plain text
+    let app = dir.path().join("data dir %d %x/servers_known_hosts");
+    let out = resolved(&Ssh::from_bin(None, "").with_known_hosts(&app).unwrap(), &conf);
     assert!(out.contains("stricthostkeychecking true"), "{out}");
     assert!(out.contains("updatehostkeys false"), "{out}");
     assert!(out.contains("forwardagent no"), "{out}");
+    assert!(out.contains("verifyhostkeydns false"), "{out}");
+    assert!(out.contains("checkhostip no") || out.contains("checkhostip false"), "{out}");
+    // the system-wide file is read from its usual place only; no config line moves it
+    assert!(out.contains("globalknownhostsfile /etc/ssh/ssh_known_hosts\n"), "{out}");
     // both files, the app's first (a path with a space stays one file); the user's own file keeps existing servers working
     let line = out
         .lines()

@@ -242,7 +242,7 @@ mod tests {
             git: "/g".into(),
             shims_dir: "/s".into(),
         };
-        let mut cmd = f.ssh.command(&f.cfg, &sidecar_command(&p, &["claude".into()], 2000));
+        let mut cmd = f.ssh.command(&f.cfg, &sidecar_command(&p, &["claude".into()], 2000)).unwrap();
         let out = cmd.output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "ok\n");
     }
