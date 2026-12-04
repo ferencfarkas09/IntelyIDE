@@ -171,7 +171,7 @@ The designer is a canvas that reads and writes exactly the file described above;
 
 | Action | Mouse and touch | Keyboard |
 |---|---|---|
-| Pan, zoom | wheel pans, Ctrl/Cmd+wheel or pinch zooms, middle button or Space+drag pans | Plus, Minus, 0 (100%), F (fit), Shift+F (fit selection) |
+| Pan, zoom | wheel pans, Ctrl/Cmd+wheel or pinch zooms, middle button or Space+drag pans | Plus, Minus, 0 (actual size), F (fit), Shift+F (fit selection) |
 | Select | click, Shift/Ctrl+click, drag on the background (marquee) | Arrow keys move the focus to the nearest step in that direction, Shift+arrow extends, Home and End, Ctrl/Cmd+A |
 | Move | drag (snaps to a 20 px grid, Alt turns snapping off) | Alt+arrow (Shift: five cells) |
 | Connect | drag from the right port of a step onto another step | **L** starts link mode on the focused step: arrows pick the target, **K** the kind, Enter connects, Escape cancels |
