@@ -48,6 +48,13 @@
 .cp__files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
 .cp__file { display: flex; align-items: center; gap: var(--space-2); padding: 3px 0; border-bottom: 1px solid var(--border-subtle); min-width: 0; }
 .cp__path { flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); }
+.cp__compact { padding: 3px 0; border-bottom: 1px solid var(--border-subtle); font-size: var(--text-sm); color: var(--text-2); overflow-wrap: anywhere; }
+.cp__fdet { flex: 1 1 auto; min-width: 0; }
+.cp__fsum { display: flex; align-items: center; gap: var(--space-2); min-width: 0; cursor: pointer; border-radius: var(--radius-2); }
+.cp__fsum:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 1px; }
+.cp__fbody { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-1) var(--space-2); padding: var(--space-1) 0 var(--space-1) var(--space-3); }
+.cp__full { flex: 1 1 12rem; min-width: 0; font-size: var(--text-xs); color: var(--text-2); white-space: normal; overflow-wrap: anywhere; user-select: all; }
+.cp__fbody .cp__muted { flex-basis: 100%; }
 @media (max-width: 720px) {
   .hs__snip { grid-template-columns: 1fr; }
 }
