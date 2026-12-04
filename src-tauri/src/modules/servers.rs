@@ -568,6 +568,305 @@ pub async fn servers_ssh_command(state: State<'_, ServersState>, id: String) -> 
     })
 }
 
+// ---- the Servers console: machine health, update, uninstall (a person's clicks; see `intely_servers::manage`) ----------------------------
+
+/// The runs of this IDE that work or wait for you on a server, counted again every time it is called (the update and the uninstall ask twice).
+fn busy_counter(agents: &AgentSlot, id: &str) -> impl Fn() -> u32 + Send + 'static {
+    let host = agents.host().clone();
+    let id = id.to_string();
+    move || {
+        host.list()
+            .iter()
+            .filter(|s| {
+                s.location.as_deref() == Some(id.as_str())
+                    && matches!(s.status, RunStatus::Running | RunStatus::NeedsYou)
+            })
+            .count() as u32
+    }
+}
+
+/// One action at a time per server: setup, update, rollback and uninstall share the slot.
+fn begin_op(state: &ServersState, id: &str) -> Res<()> {
+    if lock(&state.setups).insert(id.to_string()) {
+        Ok(())
+    } else {
+        Err(err(
+            "setupBusy",
+            "another action on this server (set up, update or uninstall) is already running",
+        ))
+    }
+}
+
+fn end_op(state: &ServersState, id: &str) {
+    lock(&state.setups).remove(id);
+}
+
+/// The IDE's own files, staged when this is a development build; `true` = a temporary folder to remove afterwards.
+fn resources_for(data_dir: &Path, id: &str) -> Res<(PathBuf, bool)> {
+    stage_resources(data_dir, id)
+        .map_err(|e| err("stage", format!("cannot prepare the IDE's files: {e}")))
+}
+
+/// The address the health samples belong to: another destination or port is another machine.
+fn health_key(cfg: &ServerCfg) -> String {
+    format!("{}|{:?}", cfg.destination, cfg.port)
+}
+
+/// After an update, a rollback or an uninstall what is known of the server is another picture: look again and tell the windows.
+fn refresh_status(app: &AppHandle, registry: &ServerRegistry, cfg: &ServerCfg) {
+    let status = probe(registry.ssh(), cfg, registry.app_version());
+    registry.set_status(&cfg.id, status.clone());
+    emit_status(app, &cfg.id, &status);
+}
+
+/// Says to the poller whether a card of this server is on screen. The Rust side decides whether anything is read: a hidden card, a server that
+/// needs sign-in, a changed host key and an unreachable server are never asked.
+#[tauri::command]
+pub async fn servers_health_visible(
+    state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
+    id: String,
+    visible: bool,
+) -> Res<super::servers_console::HealthView> {
+    network_allowed()?;
+    let cfg = state
+        .registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    Ok(console.set_visible(&id, &health_key(&cfg), visible))
+}
+
+/// One poll step: reads only when the poller says so (`force` is the person's Retry); otherwise answers with what it has.
+#[tauri::command]
+pub async fn servers_health_poll(
+    state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
+    id: String,
+    force: bool,
+) -> Res<super::servers_console::HealthView> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    let key = health_key(&cfg);
+    match console.begin_poll(&id, &key, force, registry.cached(&id).as_ref()) {
+        super::servers_console::Step::Skip(v) => Ok(*v),
+        super::servers_console::Step::Read => {
+            let result = blocking(move || {
+                Ok(intely_servers::manage::read_health(
+                    registry.ssh(),
+                    &cfg,
+                    super::servers_console::now_ms(),
+                ))
+            })
+            .await?;
+            Ok(console.finish_poll(&id, &key, result))
+        }
+    }
+}
+
+/// What an update would do on this server (read-only).
+#[tauri::command]
+pub async fn servers_update_plan(
+    state: State<'_, ServersState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+) -> Res<intely_servers::manage::UpdatePlan> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    let (running, data_dir) = (running_on(&agents, &id), agents.data_dir().to_path_buf());
+    blocking(move || {
+        let (dir, temp) = resources_for(&data_dir, &cfg.id)?;
+        let opts = intely_servers::manage::UpdateOptions {
+            resources_dir: dir.clone(),
+            app_version: registry.app_version().to_string(),
+        };
+        let plan = intely_servers::manage::update_plan(registry.ssh(), &cfg, &opts, running);
+        if temp {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        plan.map_err(|e| err(e.code, e.message))
+    })
+    .await
+}
+
+/// Runs the update the person confirmed (`plan_id` from the plan they saw). Progress goes out as `servers:update {id, step, state, message}`.
+#[tauri::command]
+pub async fn servers_update_apply(
+    app: AppHandle,
+    state: State<'_, ServersState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+    plan_id: String,
+) -> Res<intely_servers::manage::UpdateOutcome> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    begin_op(&state, &id)?;
+    let (busy, data_dir) = (busy_counter(&agents, &id), agents.data_dir().to_path_buf());
+    let result = blocking(move || {
+        let audit = intely_servers::manage::Audit::new(&data_dir);
+        let version = registry.app_version().to_string();
+        let detail = format!("to-{version}");
+        let event = intely_servers::manage::audit_event::UPDATE;
+        let (dir, temp) = resources_for(&data_dir, &cfg.id)?;
+        let outcome = (|| {
+            audit.append(super::servers_console::now_ms(), event, &cfg.id, &detail, "started").map_err(|e| err("audit", e.to_string()))?;
+            let emit = |e: intely_servers::manage::UpdateEvent| {
+                let _ = app.emit("servers:update", serde_json::json!({ "id": cfg.id, "step": e.step, "state": e.state, "message": e.message }));
+            };
+            let opts = intely_servers::manage::UpdateOptions { resources_dir: dir.clone(), app_version: version.clone() };
+            let r = intely_servers::manage::update_apply(registry.ssh(), &cfg, &opts, &plan_id, &busy, &emit);
+            let end = match &r {
+                Ok(_) => "ok".to_string(),
+                Err(e) => format!("failed:{}", e.code),
+            };
+            let _ = audit.append(super::servers_console::now_ms(), event, &cfg.id, &detail, &end);
+            r.map_err(|e| err(e.code, if e.rolled_back { format!("{} The server runs the version it ran before.", e.message) } else { e.message }))
+        })();
+        if temp {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        refresh_status(&app, &registry, &cfg);
+        outcome
+    })
+    .await;
+    end_op(&state, &id);
+    result
+}
+
+/// Goes back to the previous version of the agent files (the rollback copy the last update kept). Idle only.
+#[tauri::command]
+pub async fn servers_update_rollback(
+    app: AppHandle,
+    state: State<'_, ServersState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+) -> Res<String> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    begin_op(&state, &id)?;
+    let (busy, data_dir) = (busy_counter(&agents, &id), agents.data_dir().to_path_buf());
+    let result = blocking(move || {
+        let audit = intely_servers::manage::Audit::new(&data_dir);
+        let event = intely_servers::manage::audit_event::ROLLBACK;
+        audit
+            .append(
+                super::servers_console::now_ms(),
+                event,
+                &cfg.id,
+                "to-previous",
+                "started",
+            )
+            .map_err(|e| err("audit", e.to_string()))?;
+        let r = intely_servers::manage::update_rollback(registry.ssh(), &cfg, &busy);
+        let end = match &r {
+            Ok(_) => "ok".to_string(),
+            Err(e) => format!("failed:{}", e.code),
+        };
+        let _ = audit.append(
+            super::servers_console::now_ms(),
+            event,
+            &cfg.id,
+            "to-previous",
+            &end,
+        );
+        refresh_status(&app, &registry, &cfg);
+        r.map_err(|e| err(e.code, e.message))
+    })
+    .await;
+    end_op(&state, &id);
+    result
+}
+
+/// What an uninstall would remove (read-only), with a one-time confirmation code for the next step.
+#[tauri::command]
+pub async fn servers_uninstall_plan(
+    state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+) -> Res<intely_servers::manage::UninstallPlan> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    let (running, pending) = (running_on(&agents, &id), console.pending.clone());
+    blocking(move || {
+        intely_servers::manage::uninstall_plan(
+            registry.ssh(),
+            &cfg,
+            running,
+            &pending,
+            super::servers_console::now_ms(),
+        )
+        .map_err(|e| err(e.code, e.message))
+    })
+    .await
+}
+
+/// The destructive step. Needs the plan's code, the server's name typed exactly and a real click (`trusted` is the event's `isTrusted`).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn servers_uninstall_run(
+    app: AppHandle,
+    state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+    nonce: String,
+    typed_name: String,
+    include_claude_state: bool,
+    trusted: bool,
+) -> Res<intely_servers::manage::UninstallOutcome> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    begin_op(&state, &id)?;
+    let (busy, pending, data_dir) = (
+        busy_counter(&agents, &id),
+        console.pending.clone(),
+        agents.data_dir().to_path_buf(),
+    );
+    let result = blocking(move || {
+        let audit = intely_servers::manage::Audit::new(&data_dir);
+        let req = intely_servers::manage::UninstallRequest {
+            nonce,
+            typed_name,
+            include_claude_state,
+            trusted_gesture: trusted,
+        };
+        let r = intely_servers::manage::uninstall_run(
+            registry.ssh(),
+            &cfg,
+            &pending,
+            &audit,
+            &req,
+            &busy,
+            super::servers_console::now_ms(),
+        );
+        if r.is_ok() {
+            refresh_status(&app, &registry, &cfg);
+        }
+        r.map_err(|e| err(e.code, e.message))
+    })
+    .await;
+    end_op(&state, &id);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
