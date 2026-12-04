@@ -2,7 +2,7 @@
   "schema": 1,
   "generator": {
     "tool": "scripts/licenses/gen.mjs",
-    "cargoLockSha256": "a310429bf2522f941070ae79b7a3369d5e06b5e248d6ca1ce92e3e307557ca65",
+    "cargoLockSha256": "ccbb8d17a1942bdc0852f22666bf393af9acc358eda124074663f75d2cfd6b6c",
     "pnpmLockSha256": {
       "root": "0fe6185e64dca1b106fb5e97756f5b4d956caa46b7719c544073809572def13c",
       "remote-web": "628d20ebdaa78e7c2c5791a1bbb5f0f7b9e3fb3df95db00db2b97f814783eff5",

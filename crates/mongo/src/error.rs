@@ -56,6 +56,18 @@ impl std::fmt::Display for StudioError {
 
 impl std::error::Error for StudioError {}
 
+/// The classes of `intely-ssh-trust` keep the studio codes they always had: `tunnel` for the tunnel and its tools, `hostKey` for the
+/// host key requests. The message stays `<diagnosis>: <text>`.
+impl From<intely_ssh_trust::TrustError> for StudioError {
+    fn from(e: intely_ssh_trust::TrustError) -> Self {
+        let class = match e.class {
+            intely_ssh_trust::Class::Tunnel => code::TUNNEL,
+            intely_ssh_trust::Class::HostKey => code::HOST_KEY,
+        };
+        StudioError::new(class, e.to_string())
+    }
+}
+
 impl From<intely_settings::SettingsError> for StudioError {
     fn from(e: intely_settings::SettingsError) -> Self {
         // Settings errors never carry a URI (it is not stored there), but scrub anyway.
