@@ -868,7 +868,7 @@ mod tests {
         let mut child = std::process::Command::new("sh")
             .args([
                 "-c",
-                "sleep 20",
+                "sleep 20; :",
                 &format!(
                     "{}/.intely/1.0.0/resources/sidecar/index.js",
                     f.home.display()
