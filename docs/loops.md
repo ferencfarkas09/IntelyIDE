@@ -2,7 +2,7 @@
 
 A loop is a small, checked graph of steps that an agent team and a few scripts work through, with a person in the middle. A loop can build and review a change, fix a bug with a test that proves it, or update the documentation, and it always ends at a person's decision.
 
-This page describes the backend foundation (the `intely-loops` crate, "Loops 1a"). There is no canvas yet: the visual designer comes later and will read and write exactly the files described here, so it needs no migration. Applies to version 1.15.0 and later.
+This page describes the backend foundation (the `intely-loops` crate, "Loops 1a"). The visual designer (see "The designer" below) reads and writes exactly the files described here, so it needs no migration. Applies to version 1.15.0 and later.
 
 ## Concepts
 
@@ -157,9 +157,60 @@ Folders are made readable by the user only (mode 0700) and files mode 0600; a de
 
 `review_import(text)` parses, validates and summarises a loop file without saving anything, and returns a review: the parse error if there is one, every issue, and a summary (steps by kind, agents with their effective mode and place, scripts with the program they run, servers used, the most extra rounds the returns allow, the stages). It also lists flags to look at: the loop runs scripts, uses a server, lets agents work without asking, or runs a shell or interpreter with an inline program. The UI shows this review; saving goes through `Library::save`, which validates again. Files larger than 512 KiB are refused. A loop that has more than 64 steps, 256 edges or 16 inputs is refused before any graph work, so a file built to be slow costs nothing.
 
+## The designer (canvas)
+
+The designer is a canvas that reads and writes exactly the file described above; there is no second format. It lives in `ui/src/modules/loops/canvas/` as a self-contained component set (`LoopCanvas`) that the Loops screens embed: the host passes a `LoopDef`, the validation `Report` from the backend and, for a run, the `RunState`, and receives every edit through `onChange`.
+
+### What is drawn
+
+- **Steps** are cards: kind (AGENT, SCRIPT, HUMAN GATE, JOIN, DELIVER) in the kind's colour, the title, and chips: role, provider dot with model, place (this computer, a server, the sandbox) and the approval mode when the step narrows it. A gate shows "you decide" and its message, a join its mode, a delivery the step it offers.
+- **Connections** leave the right side of a step and enter the left side of the next one. `failure`, `always`, `approved` and `rejected` carry a label (and `always` is dotted), so colour is never the only signal. A **return** edge leaves the bottom of its source, runs under both boxes on its own lane, is dashed, and says `On fail: return · max 3 · output attached` (`reviewer note attached` when a gate sends it back). In a run it says `Returned 1/3`.
+- **Stages** come from the same rule as `derive_stages` (longest forward path, returns ignored). A column with two or more steps gets a "parallel stage" band; in run mode every column gets a "Stage n" band.
+- **Problems** from `validate()` become badges: a round "!" on an error, a triangle "!" on a warning, with a count when a step has several; edges get the same badge by their label. The inspector lists the sentences. The canvas maps each issue code to the steps and edges it names, so a problem is found at the place it is about.
+
+### Editing
+
+| Action | Mouse and touch | Keyboard |
+|---|---|---|
+| Pan, zoom | wheel pans, Ctrl/Cmd+wheel or pinch zooms, middle button or Space+drag pans | Plus, Minus, 0 (actual size), F (fit), Shift+F (fit selection) |
+| Select | click, Shift/Ctrl+click, drag on the background (marquee) | Arrow keys move the focus to the nearest step in that direction, Shift+arrow extends, Home and End, Ctrl/Cmd+A |
+| Move | drag (snaps to a 20 px grid, Alt turns snapping off) | Alt+arrow (Shift: five cells) |
+| Connect | drag from the right port of a step onto another step | **L** starts link mode on the focused step: arrows pick the target, **K** the kind, Enter connects, Escape cancels |
+| Inspect | double click | Enter; **E** selects the connections of the focused step, Enter then opens the connection |
+| Add | drag a kind from the palette | Enter or click on a palette entry adds it at the middle of the view |
+| Delete, copy, paste, duplicate | toolbar | Delete, Ctrl/Cmd+C, X, V, D |
+| Undo, redo | toolbar | Ctrl/Cmd+Z, Shift+Z (or Y) |
+
+Only legal connections can be drawn: a delivery sends nothing, a step sends only the kinds its type allows, a second `failure`, `approved`, `rejected` or `return` from one step is refused, a forward edge may not close a cycle, and a return must go back to the step it leaves or to an earlier one. Softer problems (a join with one input, a path with no end) are allowed and shown as badges, because a graph is usually wrong for a while on its way to being right. Copy and paste uses the system clipboard as JSON; text that is not a selection of this editor is ignored.
+
+Tab is never captured: nodes use a roving tabindex, so one Tab enters the canvas and the next leaves it. Each step is an `option` of a multi-select `listbox` with a spoken label ("Agent. Review. role reviewer, model gpt-5.5. Leads to Tests (success). 1 error, 0 warnings."), the graph has a summary ("9 nodes, 2 return edges, 1 parallel stage, 0 errors, 0 warnings") and every change is announced in a live region. Animations stop under `prefers-reduced-motion`. The colour pairs are held to WCAG AA against the real theme tokens in both themes (`contrast.test.ts`).
+
+### Layout and the file
+
+The only geometry the canvas writes is `node.layout` (`x` and `y`). A step without a stored position is drawn at an automatic position from a deterministic layered layout (columns are the stages, rows are ordered by a few barycentre sweeps, snapped to the grid). The first time you move any step, every step still without a position is fixed where it is drawn, so nothing else jumps. **Arrange new steps** lays out only the steps without a position and keeps the ones you placed; **Reset layout** clears and recomputes all of them. Everything else in the file (unknown fields included) passes through untouched, so the step list and the canvas edit the same `LoopDef` and a loop round-trips (`ops.test.ts` checks the three fixtures). When the loop is changed from outside the canvas (the step list, a template), its undo history is dropped, because the old snapshots would overwrite that edit.
+
+### Run view ("Step topology")
+
+With a `RunState` the canvas is read only and shows the same graph with: a header (run state, steps finished, tokens and time against the run budget), a status pill per step (pending, running, needs you, done, failed) with `attempt n/m` (m is 1 plus the largest `maxAttempts` of any return loop that contains the step), tokens, time, the deliverable versions as `v1 v2` chips, and `Returned n/max` on return edges. Edges that were not taken fade. Selecting a step shows its error, the gate note and the version list.
+
+### Performance
+
+Dragging only moves the selected cards (a CSS transform on each) and re-routes the edges that touch them; nothing else is recomputed per frame. Above 80 steps the cards and edges outside the view are not drawn, and below 50% zoom the chips are hidden. The minimap draws one rectangle per occupied cell, never more than it has cells. `node scripts/shots/loops-canvas.mjs --perf` drags one step of a 200-step loop and writes the frame times (the backend limit is 64 steps; 200 is a stress case). The same script writes the light and dark screenshots from demo data.
+
+### Embedding
+
+```tsx
+<LoopCanvas def={def()} onChange={setDef} report={report()} run={run()}
+  templates={templates} onTemplate={(id) => setDef(load(id))}
+  onOpenStepList={() => setView("list")}
+  inspector={(ctx) => <MyInspector store={ctx.store} selection={ctx.selection} />} />
+```
+
+The built-in inspector is a thin one (title, the fields of each step type, edge kind and attempts, problems). A host that already has a full step editor passes it as `inspector`.
+
 ## Not in this version
 
-- No canvas and no commands yet: the crate is the foundation. The Tauri commands, the Needs-You and run-index integration and the designer come next.
+- The crate itself has no screen. The canvas above is a UI component; the Tauri commands, the Needs-You and run-index integration and the screens that embed the canvas come with the Loops UI.
 - No network. The crate is not on the list of crates that may use the network (`docs/privacy.md`).
 - Steps of parallel branches do not yet run at the same time.
 - No long-lived lock between two IDE processes that open the same run: the store's compare-and-swap (see "One driver per run") makes a second driver fail at its first save, but the IDE should still make sure that only one process drives a run.
