@@ -21,6 +21,7 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ### Security
 
+- Dependencies: `url` 2.5.9 (RUSTSEC-2026-0592, stack overflow in `Url::origin()`), `cookie` 0.18.3 (RUSTSEC-2026-0594), `snow` 0.10.3 (RUSTSEC-2026-0626, handshake rollback) and, through it, `curve25519-dalek` 5.1.0 (RUSTSEC-2026-0620); `pin-project-lite` 0.2.19 replaces a yanked release. No `deny.toml` ignore was needed.
 - Servers: every command that can start `ssh` (probe, set up, repositories, find on server, clone) is now refused in the read-only mode and the test jail before any process starts, like the view and the transfer already were. A test fails when a new `servers_*` command lacks the check.
 - Servers: connections run with `StrictHostKeyChecking=yes`, `UpdateHostKeys=no`, `VerifyHostKeyDNS=no` and `CheckHostIP=no`, and read the host key from the app's own `servers_known_hosts`, then your `~/.ssh/known_hosts` (and the system-wide `/etc/ssh/ssh_known_hosts`), whatever your ssh config says. A server already in your `known_hosts` keeps working; an unknown key and a changed key now fail with their own message and hint (`host_key_unknown`, `host_key_changed`, with `-p <port>` when the server has one). Nothing is accepted on first use.
 - Servers: the jail check now sits inside the `ssh` runner itself, so the agent host's own connections (probe, start of the sidecar, git guard upload) are refused in the read-only mode and in the test jail (unless `INTELY_SSH_BIN` names a test double), not only the Settings commands.
