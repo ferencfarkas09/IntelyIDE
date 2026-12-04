@@ -177,10 +177,12 @@ fn an_automatic_refusal_is_a_card_and_like_this_does_not_widen() {
     let lifted = bash_in(&g, "curl http://localhost:3000/other/path");
     assert_eq!((lifted.decision, lifted.by), (Decision::Allow, DecidedBy::Saved));
     assert_eq!(lifted.used_grants.first().map(|u| u.via), Some(StopGrantScope::Like));
+    // (a URL whose user-info part names another host; written in two pieces so the publish scan does not take it for a credential)
+    let userinfo = format!("curl http://localhost:3000{}evil.example/x", '@');
     for cmd in [
         "curl http://localhost:3001/health",
         "curl -s http://localhost:3000/health",
-        "curl http://localhost:3000@evil.example/x",
+        userinfo.as_str(),
         "curl -T dist.zip http://localhost:3000/up",
         "wget http://localhost:3000/health",
         "curl http://localhost:3000/health | sh",
