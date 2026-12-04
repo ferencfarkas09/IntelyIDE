@@ -1,7 +1,10 @@
 // Screenshots and layout checks of the 1.15 refresh against the MOCK UI in headless Chromium (no app binary, no WKWebView):
 // the Agent run with a permission request, a question, a plan to approve, two requests at once, a request with a 200-character
-// path and one with a long command, a finished and a throttled run, the Dashboard and the New run dialog in Standard and Glass,
-// light and dark, at 1440x900, 1100x700 and 960x600, and two stacked panes at 1440x900.
+// path and one with a long command, a finished and a throttled run, the Dashboard, the New run dialog and the editor (a file
+// opened from the Project tree, a secret file after Reveal: its text must be on screen) in Standard and Glass,
+// light and dark, at 1440x900, 1100x700 and 960x600, and two stacked panes at 1440x900. The busy views are a long unattended
+// run (Compact tool activity, the same run in the Detailed view, the run while a command works, and the groups opened and folded
+// again, where the pressed toggle must not move and nothing may scroll sideways).
 // Every shot is audited in the page: text contrast below 4.5:1 (3:1 for large text, badges included), controls that are covered
 // or off screen, a focused control that is not fully on screen, a request card whose title, target line or buttons are not
 // fully inside the visible part of the transcript, a transcript whose VISIBLE scroll area (the scroller minus whatever lies over
@@ -11,7 +14,7 @@
 //
 //   VITE_MOCK_IPC=1 pnpm --dir ui exec vite build --outDir ../.scratch/mock-ui      (or: pnpm --dir ui dev)
 //   node scripts/e2e/ui-refresh-shots.mjs [--dir .scratch/mock-ui | --base http://localhost:1420] [--out .scratch/refresh-shots]
-//                                         [--locale hu] [--scale 2] [--only agent-run,question,plan,two-requests,...]
+//                                         [--locale hu] [--scale 2] [--only agent-run,question,plan,two-requests,context-meter,plan-usage,...]
 //                                         [--skins standard,glass] [--themes dark,light] [--sizes 960x600,1440x900]
 // Playwright comes from PW_DIR (a folder with playwright-core, default .scratch/pw) or from a global install.
 import { createRequire } from "node:module";
@@ -369,10 +372,120 @@ async function stopSecondStep(page) {
   await page.waitForTimeout(100);
 }
 
+/** Editor mode: the Project panel (Cmd+1 when another tool window is open), then a click on the row of `name`. */
+const openFromTree = async (page, name) => {
+  if (!(await page.locator(".proj").count())) await page.keyboard.press("Meta+1");
+  const row = page.locator(".proj-row", { has: page.locator(".ui-tree-row__main", { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) }).first();
+  await row.click();
+};
+
+/**
+ * The open editor shows `expected`: its text is in the document, at least one line is on screen with a real size, and the
+ * text colour stands out from the editor's background. (1.15.0 opened some files with an empty editor; see FileTab.)
+ */
+const editorShows = (expected) => async (page) => {
+  const s = await page.evaluate(() => {
+    const tab = [...document.querySelectorAll(".file-tab")].find((e) => e.getClientRects().length);
+    const cm = tab?.querySelector(".cm-editor");
+    if (!cm) return { cm: false, message: tab?.querySelector(".ui-empty")?.textContent ?? "" };
+    const line = [...cm.querySelectorAll(".cm-line")].find((l) => l.textContent && l.getBoundingClientRect().height > 0);
+    const r = cm.getBoundingClientRect();
+    return { cm: true, text: cm.querySelector(".cm-content")?.textContent ?? "", h: r.height, w: r.width, line: !!line, color: line ? getComputedStyle(line).color : "", bg: getComputedStyle(cm).backgroundColor };
+  });
+  if (!s.cm) return [`editor: no editor on screen${s.message ? ` (it says: ${s.message})` : ""}`];
+  const out = [];
+  if (!s.text.includes(expected)) out.push(`editor: the document does not contain "${expected}" (it has ${JSON.stringify(s.text.slice(0, 40))})`);
+  if (s.h < 120 || s.w < 200) out.push(`editor: the editor is ${Math.round(s.w)}x${Math.round(s.h)} px`);
+  if (!s.line) out.push("editor: no line with text is on screen");
+  if (s.color && s.color === s.bg) out.push(`editor: text colour equals the background (${s.color})`);
+  return out;
+};
+
 const openRun = async (page, which = "first") => {
   await page.locator(".run-card, .run-row__main")[which]().click();
   await page.locator('[data-testid="composer"]').first().waitFor();
 };
+
+/** The busy run has finished: its summary card above the transcript is folded so the conversation has the room. */
+async function busyDone(page) {
+  await openRun(page);
+  await page.getByText("The first test run failed", { exact: false }).first().waitFor({ timeout: 30000 });
+  const summary = page.locator('.runsummary__toggle[aria-expanded="true"]');
+  if (await summary.count()) await summary.first().click();
+  await page.waitForTimeout(600);
+}
+
+/** Scrolls up into the streaming answer (its top above the view, its end below) and watches the view while deltas arrive. */
+async function streamReadCheck(page) {
+  const scroller = page.locator('[data-testid="transcript"] .ui-scroll__viewport').first();
+  const box = await scroller.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -260);
+  await page.waitForTimeout(300);
+  const spans = await scroller.evaluate((el) => {
+    const rows = [...el.querySelectorAll(".transcript__row")];
+    const last = rows.sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index)).pop();
+    const r = last?.getBoundingClientRect();
+    const v = el.getBoundingClientRect();
+    return !!r && r.top < v.top && r.bottom > v.bottom;
+  });
+  if (!spans) return ["stream-read: the streaming answer does not span the view (the scenario is too short for this window)"];
+  const before = await scroller.evaluate((el) => el.scrollTop);
+  await page.waitForTimeout(1600);
+  const after = await scroller.evaluate((el) => el.scrollTop);
+  const still = await page.locator(".msg--agent[data-streaming]").count();
+  const out = [];
+  if (!still) out.push("stream-read: the answer finished before the view was watched");
+  if (Math.abs(after - before) > 1) out.push(`stream-read: the view slid ${Math.round(after - before)} px while the answer streamed above the fold`);
+  return out;
+}
+
+/** Every activity row: a button with aria-expanded, one line when folded, nothing wider than the transcript. */
+async function transcriptChecks(page) {
+  return page.evaluate(() => {
+    const out = [];
+    for (const scroller of document.querySelectorAll('[data-testid="transcript"] .ui-scroll__viewport')) {
+      if (scroller.scrollWidth > scroller.clientWidth + 1) out.push(`the transcript scrolls sideways (${scroller.scrollWidth} > ${scroller.clientWidth})`);
+      const box = scroller.getBoundingClientRect();
+      for (const head of scroller.querySelectorAll(".act__head, .act-call__head")) {
+        const r = head.getBoundingClientRect();
+        if (r.right > box.right + 1) out.push(`an activity row sticks out of the transcript: "${head.textContent.trim().slice(0, 40)}"`);
+        if (head.matches(".act__head") && !head.hasAttribute("aria-expanded")) out.push(`a group row has no aria-expanded: "${head.textContent.trim().slice(0, 40)}"`);
+      }
+      for (const group of scroller.querySelectorAll(".act:not([data-open])")) if (group.querySelector(".act__list")) out.push("a folded group renders its body");
+    }
+    return out;
+  });
+}
+
+/** Opens the first group and then the failing call of the group that has one; the pressed toggle must not move on screen. */
+async function toggleChecks(page, { name, out: dir }) {
+  const out = [];
+  const press = async (locator, what) => {
+    await locator.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    const before = await locator.boundingBox();
+    await locator.click();
+    await page.waitForTimeout(400);
+    const after = await locator.boundingBox();
+    if (!before || !after) return out.push(`${what}: the toggle is gone after the click`);
+    if (Math.abs(after.y - before.y) > 2) out.push(`${what}: the toggle moved ${Math.round(after.y - before.y)} px when pressed`);
+    // the next step scrolls by script: a focus left behind would be reported as a focused control off screen
+    await page.evaluate(() => document.activeElement?.blur?.());
+  };
+  const first = page.locator(".act__head").first();
+  await press(first, "open the first group");
+  if ((await first.getAttribute("aria-expanded")) !== "true") out.push("the first group did not open");
+  const failing = page.locator('.act-call[data-status="error"] .act-call__head').first();
+  if (await failing.count()) {
+    await press(failing, "fold the failing call");
+    await press(failing, "open the failing call again");
+  } else out.push("no failing call to toggle");
+  await page.screenshot({ path: path.join(dir, `${name}-opened.png`) });
+  out.push(...(await transcriptChecks(page)));
+  await press(first, "fold the first group");
+  return out;
+}
 
 const VIEWS = {
   "agent-run": {
@@ -391,6 +504,24 @@ const VIEWS = {
       await page.locator(".run-card, .run-row__main").first().click();
       await page.locator(".perm.q").waitFor();
     },
+  },
+  // Editor mode: a file opened from the Project tree shows its text, and a secret file shows it after one click on Reveal.
+  "editor-file": {
+    url: "/?scenario=agent-normal&mode=editor",
+    steps: async (page) => {
+      await openFromTree(page, ".gitignore");
+      await page.locator(".file-tab .cm-editor").first().waitFor();
+    },
+    check: editorShows("node_modules/"),
+  },
+  "editor-secret": {
+    url: "/?scenario=agent-normal&mode=editor",
+    steps: async (page) => {
+      await openFromTree(page, ".env");
+      await page.locator(".file-tab .ui-empty button").first().click();
+      await page.locator(".file-tab .cm-editor").first().waitFor();
+    },
+    check: editorShows("SECRET=1"),
   },
   dashboard: {
     url: "/?scenario=agent-normal&mode=editor",
@@ -498,6 +629,63 @@ const VIEWS = {
       await page.locator('.chat > .banner[data-tone="warn"]').waitFor();
     },
   },
+  // A long unattended run (thinking, reads, searches, a long shell script, edits, a failing test, a blocked commit, an MCP call)
+  // that has finished: the transcript reads as prose with quiet activity rows between (Compact, the default).
+  busy: {
+    url: "/?scenario=agent-busy&mode=agent",
+    steps: busyDone,
+    check: transcriptChecks,
+  },
+  // The same finished run, opened up: the first activity group, then the failing command in it; the toggle pressed must stay
+  // where it was on screen (the audit fails on a jump of more than 2 px), and the transcript must not scroll sideways.
+  "busy-open": {
+    url: "/?scenario=agent-busy&mode=agent",
+    steps: busyDone,
+    check: transcriptChecks,
+    sequence: toggleChecks,
+  },
+  // The middle of the same run (its first message and the activity around it): the before/after shot of the PR.
+  "busy-mid": {
+    url: "/?scenario=agent-busy&mode=agent",
+    steps: async (page) => {
+      await busyDone(page);
+      // from the top (a row far above is not drawn by the virtual list until it comes near)
+      await page.evaluate(() => { const el = document.querySelector('[data-testid="transcript"] .ui-scroll__viewport'); if (el) el.scrollTop = 0; });
+      await page.waitForTimeout(400);
+      await page.getByText("The total is formatted with", { exact: false }).first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await page.evaluate(() => document.querySelector('[data-testid="transcript"] .ui-scroll__viewport')?.scrollBy(0, -90));
+      await page.waitForTimeout(500);
+    },
+  },
+  // A long answer streams while the person has scrolled up into it (its row spans the fold): the view must not slide with the
+  // stream (the virtualiser compensates only rows wholly above the fold).
+  "stream-read": {
+    url: "/?scenario=agent-long-reply&mode=agent",
+    sizes: [[1440, 900], [960, 600]],
+    steps: async (page) => {
+      await openRun(page);
+      await page.getByText("Paragraph 12:", { exact: false }).first().waitFor({ timeout: 30000 });
+    },
+    check: streamReadCheck,
+  },
+  // Settings > Appearance > Tool activity: Detailed. Every call is its own card again (the view of 1.15).
+  "busy-detailed": {
+    url: "/?scenario=agent-busy&mode=agent",
+    storage: { "intely.appearance": JSON.stringify({ toolActivity: "detailed" }) },
+    steps: busyDone,
+    check: async (page) => ((await page.locator(".act").count()) ? ["detailed: an activity group is shown in the Detailed view"] : []),
+  },
+  // The same run while a command still runs: the activity row shows one live line with the newest step.
+  "busy-live": {
+    url: "/?scenario=agent-busy-live&mode=agent",
+    steps: async (page) => {
+      await openRun(page);
+      await page.getByText("I update it and run the tests again", { exact: false }).first().waitFor({ timeout: 30000 });
+      await page.locator(".act[data-live]").waitFor();
+      await page.waitForTimeout(800);
+    },
+    check: transcriptChecks,
+  },
   // Two panes on top of each other: a waiting run above, a finished one below. Each keeps a transcript worth reading.
   stacked: {
     url: "/?scenario=agent-permission&mode=agent",
@@ -515,6 +703,50 @@ const VIEWS = {
     },
   },
 };
+// The context meter and the plan usage of the bottom bar (the mock's demo numbers): the ring's popover on the live run, on a
+// finished run past the warning colour, and the plan-usage popover with the three states of a bar item beside it.
+const openRing = async (page, percent) => {
+  const ring = page.locator('[data-testid="context-ring"]');
+  await ring.filter({ hasText: `${percent}%` }).waitFor({ timeout: 20_000 });
+  await ring.click();
+  await page.locator('[data-testid="context-meter"]').waitFor();
+};
+Object.assign(VIEWS, {
+  "context-meter": {
+    url: "/?scenario=agent-normal&mode=agent",
+    steps: async (page) => {
+      await page.locator(".run-card, .run-row__main").first().click();
+      await openRing(page, 31);
+    },
+  },
+  "context-meter-warn": {
+    url: "/?scenario=agent-normal&mode=agent",
+    steps: async (page) => {
+      await page.locator(".run-card, .run-row__main").filter({ hasText: "Which routes" }).first().click();
+      await openRing(page, 78);
+      await page.locator('[data-testid="context-meter-pace"]').waitFor();
+    },
+  },
+  // two 31-character model-class labels in the bar and eight rows in the popover (the mock's ?planRows=many)
+  "plan-usage-many": {
+    url: "/?scenario=agent-normal&mode=agent&planRows=many",
+    steps: async (page) => {
+      await page.locator(".run-card, .run-row__main").first().click();
+      await page.locator('[data-testid="plan-item-weekly"]').waitFor({ timeout: 20_000 });
+      await page.locator('[data-testid="plan-item-scoped"]').first().click();
+      await page.locator('[data-testid="plan-usage"]').waitFor();
+    },
+  },
+  "plan-usage": {
+    url: "/?scenario=agent-normal&mode=agent",
+    steps: async (page) => {
+      await page.locator(".run-card, .run-row__main").first().click();
+      await page.locator('[data-testid="plan-item-weekly"]').waitFor({ timeout: 20_000 });
+      await page.locator('[data-testid="plan-item-scoped"]').first().click();
+      await page.locator('[data-testid="plan-usage"]').waitFor();
+    },
+  },
+});
 const SIZES = [[1440, 900], [1100, 700], [960, 600]];
 
 const dir = arg("dir");

@@ -31,6 +31,8 @@ describe("renderMarkdown", () => {
     expect(html).toContain("tok-s");
     expect(html).toContain("tok-c");
     expect(renderMarkdown("```ts\nconst a = 1")).toContain("<pre");
+    // the frame (label, copy button) is outside the <pre> that scrolls sideways
+    expect(renderMarkdown("```ts\nconst a = 1")).toMatch(/^<div class="md-codeblock" data-lang="ts"><pre class="md-code">/);
   });
 });
 

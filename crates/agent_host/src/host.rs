@@ -2101,17 +2101,22 @@ impl Inner {
                     }
                     let providers: Vec<String> = self.cfg.sidecar_providers().into_iter().filter(|p| matches!(p.as_str(), "claude" | "mock")).collect();
                     let command = intely_servers::sidecar_command(&paths, &providers, REMOTE_POLICY_TIMEOUT_MS);
-                    let cmd = registry.ssh().command(&scfg, &command);
-                    st.generation += 1;
-                    let handler: Weak<dyn Handler> = self.me.clone();
-                    match Sidecar::spawn(cmd, st.generation, handler) {
-                        Ok(sc) => {
-                            self.gate.register_owner(&sc.owner, None);
-                            lock(&self.remote).insert(loc.to_string(), RemoteLink { sc: sc.clone(), target });
-                            self.spawn_remote_reaper(loc, &sc);
-                            Ok(sc)
-                        }
+                    // (a jail refuses here, before any process: `Ssh::command` asks it)
+                    match registry.ssh().command(&scfg, &command) {
                         Err(e) => Err(err("sidecarSpawn", format!("cannot reach {}: {e}", scfg.name))),
+                        Ok(cmd) => {
+                            st.generation += 1;
+                            let handler: Weak<dyn Handler> = self.me.clone();
+                            match Sidecar::spawn(cmd, st.generation, handler) {
+                                Ok(sc) => {
+                                    self.gate.register_owner(&sc.owner, None);
+                                    lock(&self.remote).insert(loc.to_string(), RemoteLink { sc: sc.clone(), target });
+                                    self.spawn_remote_reaper(loc, &sc);
+                                    Ok(sc)
+                                }
+                                Err(e) => Err(err("sidecarSpawn", format!("cannot reach {}: {e}", scfg.name))),
+                            }
+                        }
                     }
                 }
             }
@@ -2469,6 +2474,7 @@ impl Inner {
             plan_dir: plan_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
             include_user_memory: (role.provider == "claude" && !self.cfg.include_user_memory()).then_some(false),
             peer_tools: (role.provider == "claude" && self.cfg.defaults().peer_messages != PeerMode::Off).then_some(true),
+            token_habits: (role.provider == "claude" && self.cfg.defaults().token_habits).then_some(true),
         };
         let mut body = serde_json::to_value(&start).map_err(|e| err("internal", e.to_string()))?;
         drop(start);
