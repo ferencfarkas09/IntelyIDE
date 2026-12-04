@@ -653,14 +653,19 @@ pub async fn servers_health_poll(
     match console.begin_poll(&id, &key, force, registry.cached(&id).as_ref()) {
         super::servers_console::Step::Skip(v) => Ok(*v),
         super::servers_console::Step::Read => {
-            let result = blocking(move || {
+            // (a failed task is a failed read too: the "reading" flag must always be released, or this server would never be asked again)
+            let result = match blocking(move || {
                 Ok(intely_servers::manage::read_health(
                     registry.ssh(),
                     &cfg,
                     super::servers_console::now_ms(),
                 ))
             })
-            .await?;
+            .await
+            {
+                Ok(r) => r,
+                Err(e) => Err(intely_servers::manage::HealthFailure::Script { code: -1, tail: e.message }),
+            };
             Ok(console.finish_poll(&id, &key, result))
         }
     }

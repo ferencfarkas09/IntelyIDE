@@ -1,1 +1,10 @@
-{"name":"intely-claude-pin","version":"0.0.0","private":true,"dependencies":{"@anthropic-ai/claude-code":"2.1.332"}}
+{
+  "name": "intely-claude-pin",
+  "version": "0.0.0",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "description": "Exact pin of the Claude Code CLI for servers (see README.md). Not published, and the CLI itself is not shipped.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.332"
+  }
+}

@@ -48,6 +48,7 @@
 
 # supply-chain trust roots and lockfiles
 /sidecar/sdk-pin/                       @ferencfarkas09
+/sidecar/claude-pin/                    @ferencfarkas09
 /sidecar/package.json                   @ferencfarkas09
 /package.json                           @ferencfarkas09
 /pnpm-workspace.yaml                    @ferencfarkas09

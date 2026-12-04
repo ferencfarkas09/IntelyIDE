@@ -179,7 +179,7 @@ export function createMockServersConsole(opts: MockConsoleOptions = {}): MockCon
         running,
         remoteSidecars: 0,
         nonce: `nonce-${nonce}`,
-        expiresMs: NOW + 300_000,
+        expiresMs: Date.now() + 300_000,
         blocked: running > 0 ? `${running} run(s) of this IDE use the server; stop them first` : null,
       };
     },
