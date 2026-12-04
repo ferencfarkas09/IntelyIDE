@@ -49,19 +49,25 @@ fn err(code: &str, message: impl Into<String>) -> EngineError {
     EngineError::new(code, message)
 }
 
-/// The servers of the settings; an entry that no longer validates is left out.
-fn read_list(store: &SettingsStore) -> Vec<ServerCfg> {
+/// The entries of `servers.list` exactly as stored.
+fn read_raw(store: &SettingsStore) -> Vec<serde_json::Value> {
     let Ok(obj) = store.get(NS) else { return Vec::new() };
-    let mut seen = HashSet::new();
-    obj.get("list")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| serde_json::from_value::<ServerCfg>(v.clone()).ok()).filter(|c| c.validate().is_ok() && seen.insert(c.id.clone())).collect())
-        .unwrap_or_default()
+    obj.get("list").and_then(|v| v.as_array()).cloned().unwrap_or_default()
 }
 
-fn write_list(store: &SettingsStore, list: &[ServerCfg]) -> Res<()> {
+/// The servers that can be used. An entry that no longer validates is not in it, but it is not lost either: [`write_list`] writes it back
+/// and the list shows it with the reason (`intely_servers::list`).
+fn read_list(store: &SettingsStore) -> Vec<ServerCfg> {
+    intely_servers::list::split(&read_raw(store)).valid
+}
+
+/// Writes `list` and, after it, the entries that cannot be used (unchanged), except the ones `removed` on purpose (by the id the list showed)
+/// or replaced by a valid entry with their id.
+fn write_list(store: &SettingsStore, list: &[ServerCfg], removed: &[&str]) -> Res<()> {
+    let unusable = intely_servers::list::split(&read_raw(store)).unusable;
+    let merged = intely_servers::list::merge(list, &unusable, removed);
     let mut patch = serde_json::Map::new();
-    patch.insert("list".into(), serde_json::to_value(list).map_err(|e| err("internal", e.to_string()))?);
+    patch.insert("list".into(), serde_json::Value::Array(merged));
     store.set(NS, patch).map(|_| ()).map_err(|e| err("settings", e.to_string()))
 }
 
@@ -79,7 +85,10 @@ pub fn setup_state(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         None => Arc::new(Vec::new),
     };
     let dir = control_dir();
-    let registry = Arc::new(ServerRegistry::new(supplier, Ssh::from_env(dir), env!("CARGO_PKG_VERSION")));
+    // the app's own known_hosts file is used when its path can be given to ssh safely; otherwise only the user's own file is read (still strict)
+    let ssh = Ssh::from_env(dir);
+    let ssh = ssh.clone().with_known_hosts(super::workspaces::agent_data_dir().join("servers_known_hosts")).unwrap_or(ssh);
+    let registry = Arc::new(ServerRegistry::new(supplier, ssh, env!("CARGO_PKG_VERSION")));
     app.manage(ServersState { store, registry, setups: Mutex::new(HashSet::new()), list_lock: Mutex::new(()) });
     Ok(())
 }
@@ -103,7 +112,15 @@ fn running_on(agents: &AgentSlot, id: &str) -> u32 {
 
 #[tauri::command]
 pub async fn servers_list(state: State<'_, ServersState>, agents: State<'_, AgentSlot>) -> Res<Vec<ServerView>> {
-    Ok(state.registry.list().into_iter().map(|cfg| ServerView { status: state.registry.cached(&cfg.id), running: running_on(&agents, &cfg.id), cfg }).collect())
+    let mut out: Vec<ServerView> = state.registry.list().into_iter().map(|cfg| ServerView { status: state.registry.cached(&cfg.id), running: running_on(&agents, &cfg.id), cfg }).collect();
+    // an entry of the settings that cannot be used is shown, disabled, with the reason, and kept until the person removes it
+    if let Some(store) = state.store.as_ref() {
+        for u in intely_servers::list::split(&read_raw(store)).unusable {
+            let (cfg, status) = u.placeholder();
+            out.push(ServerView { cfg, status: Some(status), running: 0 });
+        }
+    }
+    Ok(out)
 }
 
 /// What the form sends: the id is empty for a new server.
@@ -187,7 +204,7 @@ pub async fn servers_save(state: State<'_, ServersState>, agents: State<'_, Agen
     } else {
         list.push(entry.clone());
     }
-    write_list(&store, &list)?;
+    write_list(&store, &list, &[])?;
     Ok(entry)
 }
 
@@ -200,7 +217,7 @@ pub async fn servers_remove(state: State<'_, ServersState>, agents: State<'_, Ag
     let _guard = lock(&state.list_lock);
     let mut list = read_list(&store);
     list.retain(|s| s.id != id);
-    write_list(&store, &list)?;
+    write_list(&store, &list, &[id.as_str()])?;
     state.registry.forget(&id);
     Ok(())
 }
@@ -211,6 +228,7 @@ fn emit_status(app: &AppHandle, id: &str, status: &ServerStatus) {
 
 #[tauri::command]
 pub async fn servers_probe(app: AppHandle, state: State<'_, ServersState>, id: String) -> Res<ServerStatus> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     blocking(move || {
@@ -256,6 +274,7 @@ fn stage_resources(data_dir: &Path, server_id: &str) -> std::io::Result<(PathBuf
 
 #[tauri::command]
 pub async fn servers_setup(app: AppHandle, state: State<'_, ServersState>, agents: State<'_, AgentSlot>, id: String, options: SetupRequest) -> Res<()> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     if !lock(&state.setups).insert(id.clone()) {
@@ -340,6 +359,7 @@ pub struct RepoRow {
 
 #[tauri::command]
 pub async fn servers_repos(app: AppHandle, state: State<'_, ServersState>, id: String, repo_ids: Vec<String>) -> Res<Vec<RepoRow>> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     let locals = local_repos(&app, &repo_ids).await?;
@@ -381,6 +401,7 @@ pub struct FoundRow {
 /// Looks for the repositories on the server (one bounded read-only command) and matches them to the workspace repositories by origin.
 #[tauri::command]
 pub async fn servers_find_repos(app: AppHandle, state: State<'_, ServersState>, id: String, repo_ids: Vec<String>) -> Res<Vec<FoundRow>> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     let locals = local_repos(&app, &repo_ids).await?;
@@ -417,7 +438,7 @@ pub async fn servers_set_repo_path(state: State<'_, ServersState>, id: String, k
     }
     next.validate().map_err(|e| err("invalidServer", e.to_string()))?;
     *slot = next.clone();
-    write_list(&store, &list)?;
+    write_list(&store, &list, &[])?;
     Ok(next)
 }
 
@@ -439,6 +460,7 @@ fn origin_of(git: &Path, repo: &Path) -> Res<String> {
 
 #[tauri::command]
 pub async fn servers_clone(app: AppHandle, state: State<'_, ServersState>, id: String, repo_id: String) -> Res<()> {
+    network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     let local = local_repos(&app, std::slice::from_ref(&repo_id)).await?.into_iter().next().ok_or_else(|| err("unknownRepo", "unknown repository"))?;

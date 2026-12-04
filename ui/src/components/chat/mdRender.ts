@@ -22,12 +22,13 @@ const marked = new Marked({
     },
     code(token) {
       const lang = (token.lang ?? "").split(/\s/)[0];
-      return `<pre class="md-code"${lang ? ` data-lang="${escapeHtml(lang)}"` : ""}><code>${highlight(token.text, lang)}</code></pre>`;
+      // the frame holds the language label and the copy button; only the <pre> inside it scrolls sideways
+      return `<div class="md-codeblock"${lang ? ` data-lang="${escapeHtml(lang)}"` : ""}><pre class="md-code"><code>${highlight(token.text, lang)}</code></pre></div>`;
     },
   },
 });
 
-const ALLOWED_TAGS = ["p", "br", "strong", "em", "del", "code", "pre", "span", "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "table", "thead", "tbody", "tr", "th", "td"];
+const ALLOWED_TAGS = ["div", "p", "br", "strong", "em", "del", "code", "pre", "span", "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "table", "thead", "tbody", "tr", "th", "td"];
 const ALLOWED_ATTR = ["class", "title", "data-lang", "start"];
 
 export function renderMarkdown(source: string): string {

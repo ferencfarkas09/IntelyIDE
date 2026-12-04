@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "id": "docs-update",
+  "name": "Docs update",
+  "description": "Find what changed, update the documentation and the changelog in parallel, check the links, then ask for your sign-off.",
+  "inputs": [
+    {
+      "id": "topic",
+      "label": "What changed?",
+      "required": true,
+      "maxChars": 2000
+    }
+  ],
+  "approval": "edit",
+  "budget": {
+    "maxTokens": 400000,
+    "maxSeconds": 3600
+  },
+  "nodes": [
+    {
+      "id": "scan",
+      "title": "Find what changed",
+      "layout": {
+        "x": 0,
+        "y": 0
+      },
+      "spec": {
+        "type": "agent",
+        "prompt": "List the pages of docs/ and the entries of CHANGELOG.md that the change below affects.\n\nChange:\n{{inputs.topic}}",
+        "role": "coder",
+        "provider": "claude",
+        "model": "claude-sonnet-5-5",
+        "place": {
+          "kind": "local"
+        },
+        "timeoutSecs": 900,
+        "tokenBudget": 200000,
+        "writes": [],
+        "approval": "readOnly"
+      }
+    },
+    {
+      "id": "write-docs",
+      "title": "Update the docs",
+      "layout": {
+        "x": 260,
+        "y": -90
+      },
+      "spec": {
+        "type": "agent",
+        "prompt": "Update the documentation pages for the change. Use the scan result.\n\nChange:\n{{inputs.topic}}\n\nScan:\n{{steps.scan.summary}}",
+        "role": "writer",
+        "provider": "claude",
+        "model": "claude-sonnet-5-5",
+        "place": {
+          "kind": "local"
+        },
+        "timeoutSecs": 900,
+        "tokenBudget": 200000,
+        "writes": [
+          "docs"
+        ]
+      }
+    },
+    {
+      "id": "write-changelog",
+      "title": "Update the changelog",
+      "layout": {
+        "x": 260,
+        "y": 90
+      },
+      "spec": {
+        "type": "agent",
+        "prompt": "Add one line to the Unreleased section of the changelog for the change.\n\nChange:\n{{inputs.topic}}",
+        "role": "writer",
+        "provider": "claude",
+        "model": "claude-sonnet-5-5",
+        "place": {
+          "kind": "local"
+        },
+        "timeoutSecs": 900,
+        "tokenBudget": 200000,
+        "writes": [
+          "CHANGELOG.md"
+        ]
+      }
+    },
+    {
+      "id": "merge",
+      "title": "Both done",
+      "layout": {
+        "x": 520,
+        "y": 0
+      },
+      "spec": {
+        "type": "join",
+        "mode": "all"
+      }
+    },
+    {
+      "id": "check-links",
+      "title": "Check the docs",
+      "layout": {
+        "x": 780,
+        "y": 0
+      },
+      "spec": {
+        "type": "script",
+        "argv": [
+          "node",
+          "scripts/release/check-docs.mjs"
+        ],
+        "env": [],
+        "timeoutSecs": 900,
+        "writes": []
+      }
+    },
+    {
+      "id": "signoff",
+      "title": "Your sign-off",
+      "layout": {
+        "x": 1040,
+        "y": 0
+      },
+      "spec": {
+        "type": "humanGate",
+        "message": "Read the updated pages and the changelog line. Approve to offer them."
+      }
+    },
+    {
+      "id": "ship",
+      "title": "Deliver",
+      "layout": {
+        "x": 1300,
+        "y": 0
+      },
+      "spec": {
+        "type": "deliver",
+        "title": "Offer the documentation change",
+        "from": "write-docs"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "scan",
+      "to": "write-docs",
+      "kind": "success"
+    },
+    {
+      "id": "e2",
+      "from": "scan",
+      "to": "write-changelog",
+      "kind": "success"
+    },
+    {
+      "id": "e3",
+      "from": "write-docs",
+      "to": "merge",
+      "kind": "success"
+    },
+    {
+      "id": "e4",
+      "from": "write-changelog",
+      "to": "merge",
+      "kind": "success"
+    },
+    {
+      "id": "e5",
+      "from": "merge",
+      "to": "check-links",
+      "kind": "success"
+    },
+    {
+      "id": "e6",
+      "from": "check-links",
+      "to": "signoff",
+      "kind": "success"
+    },
+    {
+      "id": "e7",
+      "from": "signoff",
+      "to": "ship",
+      "kind": "approved"
+    },
+    {
+      "id": "r1",
+      "from": "check-links",
+      "to": "scan",
+      "kind": "return",
+      "maxAttempts": 2
+    },
+    {
+      "id": "r2",
+      "from": "signoff",
+      "to": "scan",
+      "kind": "return",
+      "maxAttempts": 1
+    }
+  ]
+}

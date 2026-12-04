@@ -1,0 +1,208 @@
+{
+  "schema": 1,
+  "id": "bugfix-with-repro",
+  "name": "Bugfix with repro",
+  "description": "Write a failing test for a bug report, fix the bug, prove the test passes, then ask for your sign-off.",
+  "inputs": [
+    {
+      "id": "report",
+      "label": "Bug report",
+      "required": true,
+      "maxChars": 8000
+    }
+  ],
+  "approval": "edit",
+  "budget": {
+    "maxTokens": 800000,
+    "maxSeconds": 7200
+  },
+  "nodes": [
+    {
+      "id": "repro",
+      "title": "Write the repro",
+      "layout": {
+        "x": 0,
+        "y": 0
+      },
+      "spec": {
+        "type": "agent",
+        "prompt": "Write one automated test that fails because of the bug described below. Do not fix the bug.\n\nBug report:\n{{inputs.report}}",
+        "role": "coder",
+        "provider": "claude",
+        "model": "claude-sonnet-5-5",
+        "place": {
+          "kind": "local"
+        },
+        "timeoutSecs": 900,
+        "tokenBudget": 200000,
+        "writes": [
+          "tests"
+        ]
+      }
+    },
+    {
+      "id": "run-repro",
+      "title": "Run the repro",
+      "layout": {
+        "x": 260,
+        "y": 0
+      },
+      "spec": {
+        "type": "script",
+        "argv": [
+          "cargo",
+          "test",
+          "--workspace",
+          "repro"
+        ],
+        "env": [],
+        "timeoutSecs": 900,
+        "writes": []
+      }
+    },
+    {
+      "id": "not-reproduced",
+      "title": "Bug not reproduced",
+      "layout": {
+        "x": 520,
+        "y": -140
+      },
+      "spec": {
+        "type": "humanGate",
+        "message": "The new test passes, so it may not reproduce the bug. Approve to go on and fix it anyway, or reject to have a better test written."
+      }
+    },
+    {
+      "id": "fix",
+      "title": "Fix the bug",
+      "layout": {
+        "x": 520,
+        "y": 0
+      },
+      "spec": {
+        "type": "agent",
+        "prompt": "Fix the bug so the new test passes without breaking other tests.\n\nBug report:\n{{inputs.report}}\n\nHow the repro failed:\n{{steps.run-repro.summary}}",
+        "role": "coder",
+        "provider": "claude",
+        "model": "claude-sonnet-5-5",
+        "place": {
+          "kind": "local"
+        },
+        "timeoutSecs": 900,
+        "tokenBudget": 200000,
+        "writes": [
+          "src"
+        ]
+      }
+    },
+    {
+      "id": "verify",
+      "title": "Run all tests",
+      "layout": {
+        "x": 780,
+        "y": 0
+      },
+      "spec": {
+        "type": "script",
+        "argv": [
+          "cargo",
+          "test",
+          "--workspace"
+        ],
+        "env": [],
+        "timeoutSecs": 900,
+        "writes": []
+      }
+    },
+    {
+      "id": "signoff",
+      "title": "Your sign-off",
+      "layout": {
+        "x": 1040,
+        "y": 0
+      },
+      "spec": {
+        "type": "humanGate",
+        "message": "The repro now passes and the suite is green. Approve to offer the fix."
+      }
+    },
+    {
+      "id": "ship",
+      "title": "Deliver",
+      "layout": {
+        "x": 1300,
+        "y": 0
+      },
+      "spec": {
+        "type": "deliver",
+        "title": "Offer the fix",
+        "from": "fix"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "repro",
+      "to": "run-repro",
+      "kind": "success"
+    },
+    {
+      "id": "e2",
+      "from": "run-repro",
+      "to": "fix",
+      "kind": "failure"
+    },
+    {
+      "id": "e3",
+      "from": "run-repro",
+      "to": "not-reproduced",
+      "kind": "success"
+    },
+    {
+      "id": "e7",
+      "from": "not-reproduced",
+      "to": "fix",
+      "kind": "approved"
+    },
+    {
+      "id": "e4",
+      "from": "fix",
+      "to": "verify",
+      "kind": "success"
+    },
+    {
+      "id": "e5",
+      "from": "verify",
+      "to": "signoff",
+      "kind": "success"
+    },
+    {
+      "id": "e6",
+      "from": "signoff",
+      "to": "ship",
+      "kind": "approved"
+    },
+    {
+      "id": "r1",
+      "from": "verify",
+      "to": "fix",
+      "kind": "return",
+      "maxAttempts": 3
+    },
+    {
+      "id": "r2",
+      "from": "signoff",
+      "to": "fix",
+      "kind": "return",
+      "maxAttempts": 1
+    },
+    {
+      "id": "r3",
+      "from": "not-reproduced",
+      "to": "repro",
+      "kind": "return",
+      "maxAttempts": 2
+    }
+  ]
+}

@@ -1,12 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyView, reduceEvents } from "../../store/agent-reducer";
+import { emptyView, markPermissionAnswered, reduceEvents } from "../../store/agent-reducer";
 import type { AgentEvent } from "../../store/agent-types";
 import { installDomStubs } from "../../store/testing-u2";
 import { ipc } from "../../ipc";
 import { REVEAL_EVENT } from "./Cards";
 import { Transcript } from "./Transcript";
+import { setToolActivity } from "../../store/toolActivity";
 
 installDomStubs();
 afterEach(() => {
@@ -415,12 +416,29 @@ describe("<Transcript> as a conversation", () => {
   describe("the line under the conversation while the agent works", () => {
     const typing = () => document.querySelector<HTMLElement>(".transcript__typing");
     it("shows three dots and what the agent is doing while nothing streams", async () => {
-      render(() => <Transcript agentId="a1" view={talk([{ kind: "turn.start", turnId: "t" }, { kind: "status", state: "thinking" }, tool("t1")])} />);
+      render(() => <Transcript agentId="a1" view={talk([{ kind: "turn.start", turnId: "t" }, tool("t1"), { kind: "tool.result", toolId: "t1", status: "ok" }, { kind: "status", state: "thinking" }])} />);
       await screen.findByText("Show prices with the currency");
       expect(typing()).toBeTruthy();
       expect(typing()!.querySelectorAll(".typing__dots i")).toHaveLength(3);
       expect(typing()!.textContent).toBe("Thinking…");
       expect(typing()!.getAttribute("aria-hidden")).toBe("true");
+    });
+
+    it("gives way to the live line of an activity group while a call runs (Compact), and is there in the Detailed view", async () => {
+      const running = talk([{ kind: "turn.start", turnId: "t" }, { kind: "status", state: "running" }, tool("t1")]);
+      const compact = render(() => <Transcript agentId="a1" view={running} />);
+      await screen.findByText("Show prices with the currency");
+      expect(document.querySelector(".act[data-live]")).toBeTruthy();
+      expect(typing()).toBeNull();
+      compact.unmount();
+      setToolActivity("detailed");
+      try {
+        render(() => <Transcript agentId="a1" view={running} />);
+        await screen.findByText("Show prices with the currency");
+        expect(typing()!.textContent).toBe("Working…");
+      } finally {
+        setToolActivity("compact");
+      }
     });
 
     it("is not there while a message streams (it has its own caret), after the turn ended, or before anything was said", async () => {
@@ -446,6 +464,36 @@ describe("<Transcript> as a conversation", () => {
 });
 
 describe("<Transcript> request cards", () => {
+  it("an answered request folds into the tool activity, its decision stays in the summary and the focus goes to the composer", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(900);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(900);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600);
+    const asked = view([
+      { kind: "status", state: "running" },
+      { kind: "tool.start", toolId: "t1", name: "Bash", toolKind: "exec", input: { command: "pnpm install" } },
+      { kind: "permission.request", reqId: "p1", toolId: "t1", intent: { class: "exec", summary: "pnpm install" }, options: ["allow_once", "deny"] },
+    ]);
+    const [v, setV] = createSignal(asked);
+    render(() => (
+      <div class="chat">
+        <Transcript agentId="a1" view={v()} />
+        <div class="composer">
+          <textarea aria-label="draft" />
+        </div>
+      </div>
+    ));
+    const allow = await screen.findByRole("button", { name: /Allow once/ });
+    allow.focus();
+    fireEvent.click(allow);
+    setV((cur) => markPermissionAnswered(cur, "p1", "allowOnce"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("draft")));
+    expect(document.querySelector("section.perm")).toBeNull();
+    setV((cur) => reduceEvents(cur, [ev(20, { kind: "tool.result", toolId: "t1", status: "ok", output: "done" })]));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Tool activity/ }).textContent).toContain("you allowed 1 request"));
+    vi.restoreAllMocks();
+  });
+
   const asking = () => view([{ kind: "permission.request", reqId: "p-room", toolId: "t1", intent: { class: "exec", rawCommand: "pnpm install", summary: "Install" }, options: ["allowOnce", "deny"] }]);
 
   it("gives a request card the visible height of the scroller as its maximum, and follows the pane when it is resized", async () => {
@@ -510,7 +558,7 @@ describe("<Transcript> request cards", () => {
   });
 
   it("drops the typing line while the turn is throttled: the notice above the composer says it", async () => {
-    const working = view([{ kind: "status", state: "running" }, { kind: "tool.start", toolId: "t1", name: "Read", toolKind: "read", summary: "a.ts" }]);
+    const working = view([{ kind: "status", state: "running" }, { kind: "tool.start", toolId: "t1", name: "Read", toolKind: "read", summary: "a.ts" }, { kind: "tool.result", toolId: "t1", status: "ok" }]);
     const { unmount } = render(() => <Transcript agentId="a1" view={working} />);
     await screen.findByRole("log");
     expect(document.querySelector(".transcript__typing")).toBeTruthy();

@@ -2,9 +2,9 @@
   "schema": 1,
   "generator": {
     "tool": "scripts/licenses/gen.mjs",
-    "cargoLockSha256": "39824e2d9f1c9c3f76e8c376445c01ccd8c0d2c34f74c4b64e1c292b3396e757",
+    "cargoLockSha256": "fc3329bf74fe838535ff53c242769736aa25665a63491cae2e2bde281918e2f3",
     "pnpmLockSha256": {
-      "root": "0fe6185e64dca1b106fb5e97756f5b4d956caa46b7719c544073809572def13c",
+      "root": "b85ac58b9dc579541afe0e0cde59c8350365f0b0fe502fec0401573b339d7fac",
       "remote-web": "628d20ebdaa78e7c2c5791a1bbb5f0f7b9e3fb3df95db00db2b97f814783eff5",
       "remote-relay": "98815c82702da15faa08ff6343d1ca6f3d4b999909134573db4db2767086a105"
     },
@@ -26,7 +26,7 @@
   "groups": [
     {
       "id": "MIT",
-      "count": 434
+      "count": 433
     },
     {
       "id": "Unicode-3.0",
@@ -34,7 +34,7 @@
     },
     {
       "id": "Apache-2.0",
-      "count": 17
+      "count": 19
     },
     {
       "id": "BSD-3-Clause",
@@ -1161,30 +1161,6 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:aes@0.8.4",
-      "kind": "cargo",
-      "name": "aes",
-      "version": "0.8.4",
-      "expression": "MIT OR Apache-2.0",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2018 Artyom Pavlov"
-      ],
-      "textIds": [
-        "a9040321c371",
-        "23f18e03dc49"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/RustCrypto/block-ciphers",
-      "sourceUrl": "https://crates.io/crates/aes/0.8.4",
-      "verdict": "ok"
-    },
-    {
       "id": "cargo:aes@0.9.3",
       "kind": "cargo",
       "name": "aes",
@@ -1207,30 +1183,6 @@
       "distributed": true,
       "homepage": "https://github.com/RustCrypto/block-ciphers",
       "sourceUrl": "https://crates.io/crates/aes/0.9.3",
-      "verdict": "ok"
-    },
-    {
-      "id": "cargo:aes-gcm@0.10.3",
-      "kind": "cargo",
-      "name": "aes-gcm",
-      "version": "0.10.3",
-      "expression": "Apache-2.0 OR MIT",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2019 The RustCrypto Project Developers"
-      ],
-      "textIds": [
-        "a9040321c371",
-        "23f18e03dc49"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/RustCrypto/AEADs",
-      "sourceUrl": "https://crates.io/crates/aes-gcm/0.10.3",
       "verdict": "ok"
     },
     {
@@ -1371,6 +1323,30 @@
       "distributed": true,
       "homepage": "https://github.com/dtolnay/anyhow",
       "sourceUrl": "https://crates.io/crates/anyhow/1.0.104",
+      "verdict": "ok"
+    },
+    {
+      "id": "cargo:arrayvec@0.7.9",
+      "kind": "cargo",
+      "name": "arrayvec",
+      "version": "0.7.9",
+      "expression": "MIT OR Apache-2.0",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (c) Ulrik Sverdrup \"bluss\" 2015-2023"
+      ],
+      "textIds": [
+        "a60eea817514",
+        "23f18e03dc49"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://github.com/bluss/arrayvec",
+      "sourceUrl": "https://crates.io/crates/arrayvec/0.7.9",
       "verdict": "ok"
     },
     {
@@ -1711,17 +1687,18 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:blake2@0.10.6",
+      "id": "cargo:blake2@0.11.0",
       "kind": "cargo",
       "name": "blake2",
-      "version": "0.10.6",
+      "version": "0.11.0",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
       ],
       "copyright": [
-        "Copyright (c) 2015-2016 The blake2-rfc Developers, Cesar Barros",
-        "Copyright (c) 2017 Artyom Pavlov"
+        "Copyright (c) 2017-2026 The RustCrypto Project Developers",
+        "Copyright (c) 2017 Artyom Pavlov",
+        "Copyright (c) 2015-2016 The blake2-rfc Developers, Cesar Barros"
       ],
       "textIds": [
         "a9040321c371",
@@ -1732,7 +1709,30 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/RustCrypto/hashes",
-      "sourceUrl": "https://crates.io/crates/blake2/0.10.6",
+      "sourceUrl": "https://crates.io/crates/blake2/0.11.0",
+      "verdict": "ok"
+    },
+    {
+      "id": "cargo:blake3@1.8.9",
+      "kind": "cargo",
+      "name": "blake3",
+      "version": "1.8.9",
+      "expression": "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception",
+      "chosen": [
+        "Apache-2.0"
+      ],
+      "copyright": [],
+      "textIds": [
+        "6c97874f2b91",
+        "339337a12fd0",
+        "a2010f343487"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://github.com/BLAKE3-team/BLAKE3",
+      "sourceUrl": "https://crates.io/crates/blake3/1.8.9",
       "verdict": "ok"
     },
     {
@@ -2258,6 +2258,30 @@
       "verdict": "ok"
     },
     {
+      "id": "cargo:chacha20poly1305@0.11.0",
+      "kind": "cargo",
+      "name": "chacha20poly1305",
+      "version": "0.11.0",
+      "expression": "Apache-2.0 OR MIT",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (c) 2019-2026 The RustCrypto Project Developers"
+      ],
+      "textIds": [
+        "a9040321c371",
+        "23f18e03dc49"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://github.com/RustCrypto/AEADs/tree/master/chacha20poly1305",
+      "sourceUrl": "https://crates.io/crates/chacha20poly1305/0.11.0",
+      "verdict": "ok"
+    },
+    {
       "id": "cargo:chrono@0.4.45",
       "kind": "cargo",
       "name": "chrono",
@@ -2425,6 +2449,29 @@
       "verdict": "ok"
     },
     {
+      "id": "cargo:constant_time_eq@0.6.2",
+      "kind": "cargo",
+      "name": "constant_time_eq",
+      "version": "0.6.2",
+      "expression": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+      "chosen": [
+        "Apache-2.0"
+      ],
+      "copyright": [],
+      "textIds": [
+        "62c7a1e35f56",
+        "a2010f343487",
+        "9a3aeb3f6365"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://codeberg.org/cesarb/constant_time_eq",
+      "sourceUrl": "https://crates.io/crates/constant_time_eq/0.6.2",
+      "verdict": "ok"
+    },
+    {
       "id": "cargo:convert_case@0.10.0",
       "kind": "cargo",
       "name": "convert_case",
@@ -2448,10 +2495,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:cookie@0.18.2",
+      "id": "cargo:cookie@0.18.3",
       "kind": "cargo",
       "name": "cookie",
-      "version": "0.18.2",
+      "version": "0.18.3",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -2469,7 +2516,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/SergioBenitez/cookie-rs",
-      "sourceUrl": "https://crates.io/crates/cookie/0.18.2",
+      "sourceUrl": "https://crates.io/crates/cookie/0.18.3",
       "verdict": "ok"
     },
     {
@@ -3042,31 +3089,6 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:ctr@0.9.2",
-      "kind": "cargo",
-      "name": "ctr",
-      "version": "0.9.2",
-      "expression": "MIT OR Apache-2.0",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2018-2022 RustCrypto Developers",
-        "Copyright (c) 2018 Artyom Pavlov"
-      ],
-      "textIds": [
-        "a9040321c371",
-        "23f18e03dc49"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/RustCrypto/block-modes",
-      "sourceUrl": "https://crates.io/crates/ctr/0.9.2",
-      "verdict": "ok"
-    },
-    {
       "id": "cargo:ctutils@0.4.6",
       "kind": "cargo",
       "name": "ctutils",
@@ -3091,27 +3113,28 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:curve25519-dalek@4.1.3",
+      "id": "cargo:curve25519-dalek@5.1.0",
       "kind": "cargo",
       "name": "curve25519-dalek",
-      "version": "4.1.3",
+      "version": "5.1.0",
       "expression": "BSD-3-Clause",
       "chosen": [
         "BSD-3-Clause"
       ],
       "copyright": [
         "Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.",
-        "Copyright (c) 2016-2021 Henry de Valence. All rights reserved."
+        "Copyright (c) 2016-2021 Henry de Valence. All rights reserved.",
+        "Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved."
       ],
       "textIds": [
-        "25beafe8b4d6"
+        "389093687298"
       ],
       "shippedIn": [
         "app"
       ],
       "distributed": true,
       "homepage": "https://github.com/dalek-cryptography/curve25519-dalek",
-      "sourceUrl": "https://crates.io/crates/curve25519-dalek/4.1.3",
+      "sourceUrl": "https://crates.io/crates/curve25519-dalek/5.1.0",
       "verdict": "ok"
     },
     {
@@ -4206,10 +4229,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:form_urlencoded@1.2.2",
+      "id": "cargo:form_urlencoded@1.2.3",
       "kind": "cargo",
       "name": "form_urlencoded",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -4226,7 +4249,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/servo/rust-url",
-      "sourceUrl": "https://crates.io/crates/form_urlencoded/1.2.2",
+      "sourceUrl": "https://crates.io/crates/form_urlencoded/1.2.3",
       "verdict": "ok"
     },
     {
@@ -4549,30 +4572,6 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:ghash@0.5.1",
-      "kind": "cargo",
-      "name": "ghash",
-      "version": "0.5.1",
-      "expression": "Apache-2.0 OR MIT",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2019 RustCrypto Developers"
-      ],
-      "textIds": [
-        "a9040321c371",
-        "23f18e03dc49"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/RustCrypto/universal-hashes",
-      "sourceUrl": "https://crates.io/crates/ghash/0.5.1",
-      "verdict": "ok"
-    },
-    {
       "id": "cargo:ghash@0.6.0",
       "kind": "cargo",
       "name": "ghash",
@@ -4840,6 +4839,31 @@
       "distributed": true,
       "homepage": "https://hickory-dns.org",
       "sourceUrl": "https://crates.io/crates/hickory-resolver/0.26.3",
+      "verdict": "ok"
+    },
+    {
+      "id": "cargo:hkdf@0.13.0",
+      "kind": "cargo",
+      "name": "hkdf",
+      "version": "0.13.0",
+      "expression": "MIT OR Apache-2.0",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (c) 2015-2018 Vlad Filippov",
+        "Copyright (c) 2018-2021 RustCrypto Developers"
+      ],
+      "textIds": [
+        "a9040321c371",
+        "23f18e03dc49"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://github.com/RustCrypto/KDFs",
+      "sourceUrl": "https://crates.io/crates/hkdf/0.13.0",
       "verdict": "ok"
     },
     {
@@ -6991,10 +7015,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:pin-project-lite@0.2.17",
+      "id": "cargo:pin-project-lite@0.2.19",
       "kind": "cargo",
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -7009,7 +7033,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/taiki-e/pin-project-lite",
-      "sourceUrl": "https://crates.io/crates/pin-project-lite/0.2.17",
+      "sourceUrl": "https://crates.io/crates/pin-project-lite/0.2.19",
       "verdict": "ok"
     },
     {
@@ -7132,16 +7156,16 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:polyval@0.6.2",
+      "id": "cargo:poly1305@0.9.1",
       "kind": "cargo",
-      "name": "polyval",
-      "version": "0.6.2",
+      "name": "poly1305",
+      "version": "0.9.1",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
       ],
       "copyright": [
-        "Copyright (c) 2019-2023 RustCrypto Developers"
+        "Copyright (c) 2015-2026 The RustCrypto Project Developers"
       ],
       "textIds": [
         "a9040321c371",
@@ -7152,7 +7176,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/RustCrypto/universal-hashes",
-      "sourceUrl": "https://crates.io/crates/polyval/0.6.2",
+      "sourceUrl": "https://crates.io/crates/poly1305/0.9.1",
       "verdict": "ok"
     },
     {
@@ -9081,10 +9105,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:snow@0.10.0",
+      "id": "cargo:snow@0.10.3",
       "kind": "cargo",
       "name": "snow",
-      "version": "0.10.0",
+      "version": "0.10.3",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -9101,7 +9125,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/mcginty/snow",
-      "sourceUrl": "https://crates.io/crates/snow/0.10.0",
+      "sourceUrl": "https://crates.io/crates/snow/0.10.3",
       "verdict": "ok"
     },
     {
@@ -10918,10 +10942,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:url@2.5.8",
+      "id": "cargo:url@2.5.9",
       "kind": "cargo",
       "name": "url",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -10938,7 +10962,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/servo/rust-url",
-      "sourceUrl": "https://crates.io/crates/url/2.5.8",
+      "sourceUrl": "https://crates.io/crates/url/2.5.9",
       "verdict": "ok"
     },
     {
