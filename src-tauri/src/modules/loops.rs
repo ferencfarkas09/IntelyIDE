@@ -23,9 +23,10 @@ use intely_agent_core::providers::PermissionMode;
 use intely_agent_host::StartOptions;
 use intely_core::jail::{Jail, Mode};
 use intely_core::EngineError;
-use intely_loops::{ApprovalMode, DeliverRequest, ImportReview, InterruptedDelivery, LoopDef, Report};
+use intely_loops::{ApprovalMode, DeliverRequest, InterruptedDelivery, LoopDef};
 use intely_loops_host::agent::{AgentPort, AgentSnapshot, AgentStart, AgentState, PortError};
 use intely_loops_host::deliver::{DeliverPlan, DeliverResult};
+use intely_loops_host::view::{ReportView, ReviewView};
 use intely_loops_host::service::{Deps, Library_, LoopsService, RunRow, RunView, ServiceError, SystemClock};
 use intely_loops_host::{InboxItem, ScriptTrustItem};
 use serde::Deserialize;
@@ -221,7 +222,7 @@ pub async fn loops_load(state: State<'_, LoopsState>, id: String) -> Res<LoopDef
 
 /// Validation as the designer shows it: every issue names its steps and edges. Pure.
 #[tauri::command]
-pub async fn loops_validate(state: State<'_, LoopsState>, def: LoopDef) -> Res<Report> {
+pub async fn loops_validate(state: State<'_, LoopsState>, def: LoopDef) -> Res<ReportView> {
     Ok(state.0.validate(&def))
 }
 
@@ -239,7 +240,7 @@ pub async fn loops_delete(state: State<'_, LoopsState>, id: String) -> Res<()> {
 
 /// Parses, validates and summarises a loop file for the review screen; saves nothing.
 #[tauri::command]
-pub async fn loops_import_review(state: State<'_, LoopsState>, text: String) -> Res<ImportReview> {
+pub async fn loops_import_review(state: State<'_, LoopsState>, text: String) -> Res<ReviewView> {
     Ok(state.0.review_import(&text))
 }
 

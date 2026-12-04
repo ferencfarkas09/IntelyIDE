@@ -205,7 +205,7 @@ A loop that reaches a `deliver` step waits for the person. The Deliver panel sho
 
 ## Commands
 
-Library: `loops_templates`, `loops_list`, `loops_load`, `loops_validate`, `loops_save`, `loops_delete`, `loops_import_review`. Runs: `loops_needs_trust`, `loops_user_mode`, `loops_start`, `loops_runs`, `loops_run`, `loops_deliverable`, `loops_pause`, `loops_resume`, `loops_cancel`, `loops_rerun_from`. Needs You: `loops_inbox`, `loops_answer_gate`, `loops_answer_script`. Delivery: `loops_deliver_plan`, `loops_deliver`, `loops_resolve_delivery`. The event `loops:changed` carries a run id (or an empty string when only the inbox changed).
+`loops_validate` and `loops_import_review` answer with every issue next to its code, the engine's sentence and the steps and edges it points at (`nodeIds`, `edgeIds`), and the derived stages, so the designer can highlight them. Library: `loops_templates`, `loops_list`, `loops_load`, `loops_validate`, `loops_save`, `loops_delete`, `loops_import_review`. Runs: `loops_needs_trust`, `loops_user_mode`, `loops_start`, `loops_runs`, `loops_run`, `loops_deliverable`, `loops_pause`, `loops_resume`, `loops_cancel`, `loops_rerun_from`. Needs You: `loops_inbox`, `loops_answer_gate`, `loops_answer_script`. Delivery: `loops_deliver_plan`, `loops_deliver`, `loops_resolve_delivery`. The event `loops:changed` carries a run id (or an empty string when only the inbox changed).
 
 ## Not in this version
 

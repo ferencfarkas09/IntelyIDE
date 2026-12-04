@@ -6,6 +6,7 @@
 //! * [`script`]: `ScriptRunner`: the jail check, a scrubbed environment, the working directory fixed to the repository, the
 //!   git guard on `PATH`, and the trust list ([`trust`]) that a script must be on before it ever starts.
 //! * [`deliver`]: the git effect of a delivery. It runs only after `Engine::authorize_deliver` returned a permit.
+//! * [`view`]: the report and import review as the UI receives them (issues with the steps and edges they point at).
 //! * [`service`]: runs, drivers (one thread per run), and the commands' logic, still without a window.
 //!
 //! Nothing here can make a delivery gesture token: only the app's UI module can (`tests/guards.rs` of `intely-loops`).
@@ -17,6 +18,7 @@ pub mod inbox;
 pub mod script;
 pub mod service;
 pub mod trust;
+pub mod view;
 
 pub use agent::{AgentPort, AgentSnapshot, AgentStart, AgentState, PortError, PortRunner};
 pub use deliver::{DeliverPlan, DeliverResult, FileChange};

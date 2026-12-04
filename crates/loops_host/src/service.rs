@@ -22,10 +22,10 @@ use std::time::Duration;
 use intely_core::jail::Jail;
 use intely_loops::store::sha256_hex;
 use intely_loops::{
-    review_import, valid_id, AgentRunner, CancelToken, Clock, DeliverOutcome, DeliverPermit,
-    DeliverRequest, Engine, EngineError, FsStore, GateWaiter, GestureToken, ImportReview,
-    InterruptedDelivery, Library, LibraryEntry, LibraryError, LoopDef, Ports, RunBudget, RunState,
-    RunStatus, ScriptRunner, StartParams, StoreError, Tick,
+    valid_id, AgentRunner, CancelToken, Clock, DeliverOutcome, DeliverPermit, DeliverRequest,
+    Engine, EngineError, FsStore, GateWaiter, GestureToken, InterruptedDelivery, Library,
+    LibraryEntry, LibraryError, LoopDef, Ports, RunBudget, RunState, RunStatus, ScriptRunner,
+    StartParams, StoreError, Tick,
 };
 use serde::{Deserialize, Serialize};
 
@@ -263,12 +263,13 @@ impl LoopsService {
     }
 
     /// Parses, validates and summarises a loop file; saves nothing.
-    pub fn review_import(&self, text: &str) -> ImportReview {
-        review_import(text)
+    pub fn review_import(&self, text: &str) -> crate::view::ReviewView {
+        crate::view::review(text)
     }
 
-    pub fn validate(&self, def: &LoopDef) -> intely_loops::Report {
-        intely_loops::validate(def)
+    /// Validation as the designer shows it: every issue with the steps and edges it points at, and the derived stages.
+    pub fn validate(&self, def: &LoopDef) -> crate::view::ReportView {
+        crate::view::view_report(def, &intely_loops::validate(def))
     }
 
     // ------------------------------------------------------------------------------------------------------ runs
