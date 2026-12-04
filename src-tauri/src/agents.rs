@@ -487,6 +487,13 @@ pub async fn agent_interrupt(agents: State<'_, AgentSlot>, agent_id: String) -> 
     blocking(move || host.interrupt(&agent_id)).await
 }
 
+/// The revoke on the run header: "Allow everything for this session" ends now. `true` = it was on.
+#[tauri::command]
+pub async fn agent_revoke_accept_all(agents: State<'_, AgentSlot>, agent_id: String) -> Res<bool> {
+    let host = agents.host.clone();
+    blocking(move || host.revoke_accept_all(&agent_id)).await
+}
+
 /// A click on a permission card. A card of a confirmable stop is lifted only by a click in the IDE's MAIN window: any other window (the
 /// radar, a plugin page) can refuse it, and the host answers `answerOnComputer` to its yes.
 #[tauri::command]
