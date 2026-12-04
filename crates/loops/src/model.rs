@@ -222,7 +222,9 @@ pub struct ScriptSpec {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnvBinding {
-    /// `[A-Z][A-Z0-9_]{0,63}`, not one of the names that change how a process loads code or finds programs.
+    /// `LOOP_VAR_` followed by upper-case letters, digits and `_` (at most 64 characters in all). The prefix keeps every name a
+    /// program reads for its own purposes (`PATH`, `LD_*`, `GIT_*`, `NODE_*`, `BASH_ENV`, ...) out of reach, and the names the
+    /// engine adds (`LOOP_RUN_ID` and so on) cannot be shadowed.
     pub name: String,
     /// Text with `{{inputs.x}}` and `{{steps.<id>.summary}}`, substituted as plain text into the variable's value.
     pub value: String,

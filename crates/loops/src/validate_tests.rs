@@ -1246,3 +1246,219 @@ fn a_place_refuses_unknown_fields() {
     assert!(serde_json::from_str::<Place>(r#"{"kind":"server","id":"box","extra":1}"#).is_err());
     assert!(serde_json::from_str::<Place>(r#"{"kind":"local","extra":1}"#).is_err());
 }
+
+fn inline(argv: &[&str], stdin: Option<&str>) -> bool {
+    has(&script_argv(argv, stdin), |i| {
+        matches!(i, Issue::ShellInline { .. })
+    })
+}
+
+fn forbidden(argv: &[&str]) -> bool {
+    has(&script_argv(argv, None), |i| {
+        matches!(i, Issue::ScriptProgramForbidden { .. })
+    })
+}
+
+#[test]
+fn awk_and_sed_programs_are_inline_unless_a_file_is_named() {
+    // the program is the first positional argument: no flag needed to hide `git push` in it
+    for argv in [
+        &["awk", "BEGIN{system(\"git push\")}"][..],
+        &["gawk", "BEGIN{system(\"git push\")}", "f.txt"],
+        &["mawk", "BEGIN{system(\"git push\")}"],
+        &["nawk", "BEGIN{system(\"git push\")}"],
+        &["awk", "-F:", "{print $1}", "f.txt"],
+        &["awk", "-v", "a=1", "BEGIN{}"],
+        &["sed", "1e git push", "f.txt"],
+        &["sed", "-n", "1e git push"],
+        &["sed", "-e", "1e git push"],
+        &["gsed", "s/a/b/"],
+        &["/usr/bin/sed", "-E", "s/a/b/"],
+        &["awk"],
+        &["sed"],
+        // a file plus more text on the command line is still text
+        &["sed", "-f", "x.sed", "-e", "1e git push"],
+        &[
+            "gawk",
+            "-f",
+            "x.awk",
+            "--source",
+            "BEGIN{system(\"git push\")}",
+        ],
+    ] {
+        assert!(inline(argv, None), "{argv:?}");
+    }
+    for argv in [
+        &["awk", "-f", "prog.awk", "data.txt"][..],
+        &["awk", "-fprog.awk", "data.txt"],
+        &["gawk", "--file", "prog.awk"],
+        &["gawk", "--file=prog.awk", "data.txt"],
+        &["awk", "-F:", "-f", "prog.awk"],
+        &["sed", "-f", "x.sed", "f.txt"],
+        &["sed", "-nf", "x.sed", "f.txt"],
+        &["sed", "--file=x.sed", "f.txt"],
+        &["sed", "-n", "--file", "x.sed"],
+    ] {
+        assert!(!inline(argv, None), "{argv:?}");
+    }
+    // with a program file, standard input is data
+    assert!(!inline(&["sed", "-f", "x.sed"], Some("data")));
+    assert!(inline(&["sed", "1e git push"], Some("data")));
+}
+
+#[test]
+fn deno_eval_and_stdin_programs_are_inline() {
+    for argv in [
+        &["deno", "eval", "Deno.run({cmd:['git','push']})"][..],
+        &["deno", "repl"],
+        &["deno", "run", "-"],
+        &["deno", "run", "--allow-all", "-"],
+        &["deno", "-e", "x"],
+        &["deno", "--eval", "x"],
+        &["deno"],
+    ] {
+        assert!(inline(argv, None), "{argv:?}");
+    }
+    for argv in [
+        &["deno", "run", "--allow-read", "tools/x.ts"][..],
+        &["deno", "task", "check"],
+        &["deno", "test"],
+    ] {
+        assert!(!inline(argv, None), "{argv:?}");
+    }
+}
+
+#[test]
+fn options_of_a_program_file_are_not_inline_text() {
+    // over-blocking relaxed: these run a file the loop author names
+    for argv in [
+        &["bash", "-e", "x.sh"][..],
+        &["bash", "-x", "x.sh"],
+        &["bash", "-eu", "x.sh"],
+        &["bash", "-o", "pipefail", "x.sh"],
+        &["bash", "--noprofile", "x.sh", "arg"],
+        &["sh", "-e", "x.sh"],
+        &["node", "-r", "a", "b.js"],
+        &["node", "--max-old-space-size=4096", "b.js"],
+        &["node", "--version"],
+        &["python3", "-m", "pytest", "-x"],
+        &["python3", "-u", "run.py"],
+        &["python3", "-B", "run.py"],
+        &["python3", "--version"],
+        &["perl", "-w", "x.pl"],
+        &["perl", "-Mstrict", "x.pl"],
+        &["perl", "-I", "lib", "x.pl"],
+        &["ruby", "-rjson", "x.rb"],
+        &["ruby", "-w", "x.rb"],
+        &["php", "-f", "x.php"],
+        &["pwsh", "-NoProfile", "-File", "x.ps1"],
+        &["tclsh", "x.tcl"],
+    ] {
+        assert!(!inline(argv, None), "{argv:?}");
+    }
+    // while the code-taking forms stay refused
+    for argv in [
+        &["bash", "-c", "git push"][..],
+        &["bash", "-e", "-c", "git push"],
+        &["bash", "-o", "pipefail", "-c", "git push"],
+        &["sh", "-ec", "git push"],
+        &["bash", "-e"],
+        &["bash", "-s"],
+        &["fish", "-c", "git push"],
+        &["node", "-p", "1"],
+        &["node", "--print=1"],
+        &["node", "--eval=x"],
+        &["node", "-r", "a", "-e", "x"],
+        &["node", "--max-old-space-size=4096"],
+        &["python3", "-c", "x"],
+        &["python3", "-Bc", "x"],
+        &["python3", "-W", "ignore", "-c", "x"],
+        &["python3", "-i"],
+        &["perl", "-le", "x"],
+        &["perl", "-pe", "x"],
+        &["perl", "-E", "say 1"],
+        &["ruby", "-e", "x"],
+        &["ruby", "-ne", "x"],
+        &["php", "-r", "x"],
+        &["lua", "-e", "x"],
+        &["rscript", "-e", "x"],
+        &["osascript", "-e", "x"],
+        &["pwsh", "-Comm", "x"],
+        &["powershell", "git push"],
+        &["pwsh", "-e", "Zg=="],
+    ] {
+        assert!(inline(argv, None), "{argv:?}");
+    }
+}
+
+#[test]
+fn more_wrappers_are_forbidden_programs() {
+    for prog in [
+        "pkexec",
+        "systemd-run",
+        "docker",
+        "podman",
+        "npx",
+        "uv",
+        "xvfb-run",
+        "flatpak",
+        "firejail",
+        "script",
+        "stdbuf",
+        "ionice",
+        "chrt",
+        "taskset",
+        "/usr/bin/Docker",
+        "docker.exe",
+    ] {
+        assert!(forbidden(&[prog, "git", "push"]), "{prog}");
+    }
+}
+
+#[test]
+fn a_long_join_chain_with_a_back_edge_has_stages_fast_and_cycles_are_found_in_linear_time() {
+    use crate::graph::Graph;
+    use std::time::Instant;
+    // one cycle at the end of a long chain, plus nodes hanging off it: only the cycle's nodes are reported
+    let n = 4500;
+    let nodes: Vec<Node> = (0..n)
+        .map(|i| join(&format!("n{i}"), JoinMode::All))
+        .collect();
+    let mut edges: Vec<Edge> = (0..n - 1)
+        .map(|i| {
+            edge(
+                &format!("e{i}"),
+                &format!("n{i}"),
+                &format!("n{}", i + 1),
+                EdgeKind::Success,
+            )
+        })
+        .collect();
+    edges.push(edge("back", "n4499", "n10", EdgeKind::Success));
+    let d = def(nodes, edges);
+    let g = Graph::new(&d);
+    let t = Instant::now();
+    let cycle = g.topo().unwrap_err();
+    assert!(t.elapsed().as_millis() < 1500, "took {:?}", t.elapsed());
+    assert_eq!(cycle, (10..n).collect::<Vec<_>>());
+    assert!(crate::stages::derive_stages(&d).is_none());
+}
+
+#[test]
+fn cycle_detection_finds_exactly_the_nodes_on_cycles() {
+    use crate::graph::Graph;
+    // a -> b -> c -> b (cycle b,c); c -> d (d is after the cycle, not on it); e -> e (self edge)
+    let d = def(
+        vec![agent("a"), agent("b"), agent("c"), agent("d"), agent("e")],
+        vec![
+            edge("e1", "a", "b", EdgeKind::Success),
+            edge("e2", "b", "c", EdgeKind::Success),
+            edge("e3", "c", "b", EdgeKind::Failure),
+            edge("e4", "c", "d", EdgeKind::Success),
+            edge("e5", "e", "e", EdgeKind::Success),
+        ],
+    );
+    let cycle = Graph::new(&d).topo().unwrap_err();
+    let names: Vec<&str> = cycle.iter().map(|&i| d.nodes[i].id.as_str()).collect();
+    assert_eq!(names, vec!["b", "c", "e"]);
+}

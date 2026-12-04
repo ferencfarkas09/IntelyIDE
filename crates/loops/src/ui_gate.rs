@@ -58,11 +58,21 @@ impl GestureToken {
 pub struct DeliverPermit {
     run_id: String,
     request_id: String,
+    /// The nonce of the gesture this permit was issued for. A permit completes only the authorisation that spent THIS
+    /// nonce, so a permit from before `resolve_interrupted_delivery(NotDelivered)` cannot complete a reopened one.
+    nonce: String,
 }
 
 impl DeliverPermit {
-    pub(crate) fn new(run_id: String, request_id: String) -> Self {
-        DeliverPermit { run_id, request_id }
+    pub(crate) fn new(run_id: String, request_id: String, nonce: String) -> Self {
+        DeliverPermit {
+            run_id,
+            request_id,
+            nonce,
+        }
+    }
+    pub fn nonce(&self) -> &str {
+        &self.nonce
     }
     pub fn run_id(&self) -> &str {
         &self.run_id
