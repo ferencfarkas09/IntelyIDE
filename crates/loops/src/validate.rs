@@ -413,6 +413,19 @@ const WRAPPERS: &[&str] = &[
     "ltrace",
     "gdb",
     "lldb",
+    // run a command as someone else, in a unit, a container, a package runner or a sandbox
+    "pkexec",
+    "systemd-run",
+    "docker",
+    "podman",
+    "npx",
+    "bunx",
+    "pnpx",
+    "uv",
+    "uvx",
+    "pipx",
+    "xvfb-run",
+    "flatpak",
 ];
 pub const SHELLS: &[&str] = &[
     "sh",
@@ -446,7 +459,9 @@ pub const INTERPRETERS: &[&str] = &[
     "awk",
     "gawk",
     "mawk",
+    "nawk",
     "sed",
+    "gsed",
     "tclsh",
     "wish",
     "rscript",
@@ -476,44 +491,199 @@ pub fn program_name(p: &str) -> String {
 
 /// Whether a shell or interpreter would run program text that the loop gives it inline, on standard input, or interactively:
 /// text a person cannot review as a file, and the usual way to hide `git push` behind an allowed program name.
+///
+/// Only the forms that take program text are inline. Options that merely change how a program FILE runs (`bash -e x.sh`,
+/// `bash -x x.sh`, `node -r a b.js`, `python3 -m pkg`) are fine. `awk` and `sed` take their program as the first positional
+/// argument, so they are inline unless `-f` names a program file. Like the whole program list this is best-effort: it
+/// cannot see inside a program file, and it knows only the programs named here.
 pub fn runs_inline_program(prog: &str, argv: &[String], stdin: bool) -> bool {
+    let Some(rest) = argv.get(1..) else {
+        return false;
+    };
+    let lower: Vec<String> = rest.iter().map(|a| a.to_ascii_lowercase()).collect();
+    if matches!(prog, "awk" | "gawk" | "mawk" | "nawk") {
+        return text_program_tool(rest, &lower, true);
+    }
+    if matches!(prog, "sed" | "gsed") {
+        return text_program_tool(rest, &lower, false);
+    }
     let is_shell = SHELLS.contains(&prog);
-    let is_interp = INTERPRETERS.contains(&prog);
-    if !is_shell && !is_interp {
+    if !is_shell && !INTERPRETERS.contains(&prog) {
         return false;
     }
-    let args = &argv[1..];
-    if args.is_empty() || stdin {
+    if rest.is_empty() || stdin {
         return true;
     }
-    args.iter().any(|a| {
-        let l = a.to_ascii_lowercase();
-        if matches!(
-            l.as_str(),
-            "-" | "-command"
-                | "-c"
-                | "/c"
-                | "/k"
-                | "-encodedcommand"
-                | "--eval"
-                | "--command"
-                | "-e"
-                | "-p"
-                | "-r"
-                | "-x"
-                | "--print"
-                | "--exec"
-                | "-i"
-        ) {
-            return true;
+    // asking for the version or the help runs no program text
+    if rest
+        .iter()
+        .all(|a| matches!(a.as_str(), "--version" | "-V" | "--help" | "-h"))
+    {
+        return false;
+    }
+    // a flag that takes program text, or only options: the program reads its text from standard input or a prompt
+    has_inline_flag(prog, rest, &lower) || rest.iter().all(|a| a.starts_with('-'))
+}
+
+/// `awk` and `sed`: the program is the first positional argument unless `-f`/`--file` names a file, and `-e` (sed) or
+/// `--source` (gawk) adds more program text next to a file.
+fn text_program_tool(rest: &[String], lower: &[String], awk: bool) -> bool {
+    let mut file = false;
+    let mut text = false;
+    for (a, l) in rest.iter().zip(lower) {
+        if a == "--" {
+            break;
         }
-        // clustered short flags: -ec, -lc, -xc
-        l.starts_with('-')
-            && !l.starts_with("--")
-            && l.len() > 2
-            && (is_shell && l.contains('c')
-                || is_interp && (l.contains('e') || l.contains('c') && prog.starts_with("python")))
-    })
+        if let Some(long) = l.strip_prefix("--") {
+            let name = long.split('=').next().unwrap_or("");
+            match name {
+                "file" => file = true,
+                "expression" | "source" => text = true,
+                _ => {}
+            }
+        } else if l.starts_with('-') && l.len() > 1 {
+            // a bundle of one-letter options: -f prog.awk, -nf prog.sed, -ne 'p', -F: -f prog.awk
+            let letters = &a[1..];
+            for c in letters.chars() {
+                if awk {
+                    // awk: -f prog, -fprog; -F sep and -v var=x take a value, so the bundle ends there
+                    match c {
+                        'f' => {
+                            file = true;
+                            break;
+                        }
+                        'F' | 'v' | 'W' | 'd' => break,
+                        'e' => text = true,
+                        _ => {}
+                    }
+                } else {
+                    match c {
+                        'f' => {
+                            file = true;
+                            break;
+                        }
+                        'e' => {
+                            text = true;
+                            break;
+                        }
+                        // -i takes an attached suffix, -l a number: the rest of the word is not options
+                        'i' | 'l' => break,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    text || !file
+}
+
+/// The flags that make a shell or interpreter take program text from the command line or standard input.
+fn has_inline_flag(prog: &str, rest: &[String], lower: &[String]) -> bool {
+    let is = |a: &str, set: &[&str]| set.contains(&a);
+    let bundle = |a: &String, take: &str, stop: &str| -> bool {
+        // a bundle of one-letter options (`-lc`, `-pe`); a letter in `stop` takes the rest of the word as its value
+        if !a.starts_with('-') || a.starts_with("--") || a.len() < 2 {
+            return false;
+        }
+        if !a[1..].bytes().all(|b| b.is_ascii_alphabetic()) {
+            return false;
+        }
+        for c in a[1..].chars() {
+            if take.contains(c) {
+                return true;
+            }
+            if stop.contains(c) {
+                return false;
+            }
+        }
+        false
+    };
+    match prog {
+        "powershell" | "pwsh" => {
+            // parameters may be shortened (`-Comm`, `-ec`), and powershell.exe takes a bare argument as a command
+            let file = lower.iter().any(|a| {
+                a.strip_prefix('-')
+                    .is_some_and(|r| !r.is_empty() && "file".starts_with(r))
+            });
+            !file
+                || lower.iter().any(|a| {
+                    a.strip_prefix(['-', '/']).is_some_and(|r| {
+                        !r.is_empty()
+                            && ("command".starts_with(r)
+                                || "encodedcommand".starts_with(r)
+                                || r == "ec"
+                                || "commandwithargs".starts_with(r)
+                                || r == "cwa")
+                    })
+                })
+        }
+        "cmd" => lower
+            .iter()
+            .any(|a| matches!(a.as_str(), "/c" | "/k" | "/r" | "-c" | "-")),
+        _ if SHELLS.contains(&prog) => rest.iter().zip(lower).any(|(a, l)| {
+            a == "-"
+                || l == "--command"
+                || l == "--init-command"
+                || (prog == "fish" && (a == "-C" || a == "-c"))
+                || bundle(a, "cs", "")
+        }),
+        "python" | "python2" | "python3" => rest
+            .iter()
+            .any(|a| a == "-" || a == "-i" || bundle(a, "c", "WXQ")),
+        "node" | "nodejs" | "bun" => {
+            rest.iter().zip(lower).any(|(a, l)| {
+                is(
+                    a,
+                    &[
+                        "-e",
+                        "--eval",
+                        "-p",
+                        "--print",
+                        "-pe",
+                        "-i",
+                        "--interactive",
+                        "-",
+                    ],
+                ) || l.starts_with("--eval=")
+                    || l.starts_with("--print=")
+            }) || (prog == "bun" && is(rest[0].as_str(), &["repl"]))
+        }
+        "deno" => rest.iter().any(|a| {
+            is(
+                a,
+                &[
+                    "eval",
+                    "repl",
+                    "-",
+                    "-e",
+                    "--eval",
+                    "-p",
+                    "--print",
+                    "--eval-file",
+                ],
+            ) || a.starts_with("--eval=")
+        }),
+        "perl" => rest
+            .iter()
+            .any(|a| a == "-" || bundle(a, "eE", "IMmDiFVCxd")),
+        "ruby" => rest
+            .iter()
+            .any(|a| a == "-" || bundle(a, "e", "rIKCxEWFi0")),
+        "php" => rest
+            .iter()
+            .any(|a| a == "-" || bundle(a, "rRBEa", "cdfzhtT")),
+        "lua" | "luajit" => rest
+            .iter()
+            .any(|a| a == "-" || a == "-i" || a.starts_with("-e")),
+        "osascript" => rest
+            .iter()
+            .any(|a| a == "-" || a == "-i" || a.starts_with("-e")),
+        "rscript" => rest
+            .iter()
+            .zip(lower)
+            .any(|(a, l)| a == "-e" || l.starts_with("--expression")),
+        _ => false,
+    }
 }
 
 /// A repository-relative path: no `..`, not absolute, forward slashes only.
