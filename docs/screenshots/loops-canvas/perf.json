@@ -1,0 +1,10 @@
+{
+  "nodes": 200,
+  "moves": 120,
+  "frames": 242,
+  "avgMs": 16.67,
+  "p50Ms": 16.7,
+  "p95Ms": 16.7,
+  "maxMs": 16.8,
+  "renderer": "headless chromium (software)"
+}
