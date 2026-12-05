@@ -118,7 +118,19 @@ export type ConfirmKind =
 /**  A `.env` file inside a folder of the run that is EDITED or written. Kept apart from reading: allowing a read never allows an edit. */
 "secretEdit" | 
 /**  The Claude CLI raised its own prompt that an Automatic or Bypass run cannot answer. */
-"cliPrompt";
+"cliPrompt" | 
+/**
+ *  A shell command that is refused but may be asked about: an Automatic refusal (outside the run's folders, the network, a command
+ *  that cannot be judged in advance, discarded work, an interpreter variable) or a lockfile that is deleted or restored.
+ */
+"command" | 
+/**
+ *  A tool call that is refused but may be asked about: a file tool outside the run's folders, a web fetch Automatic would not make,
+ *  a tool that acts outside the run, a tool this version does not know, a sub-agent type the role does not list.
+ */
+"tool" | 
+/**  A helper agent whose role (a repository role file without a set permission) is held read-only in an unattended run. */
+"roleCap";
 
 /**  What a person could allow instead of the refusal. Rides on the refusal (`PolicyDecision::confirm`) and on the card. */
 export type ConfirmOffer = {
@@ -134,6 +146,10 @@ export type ConfirmOffer = {
 	 *  would reach the home's key stores): only "allow once" for this exact file. Absent when false.
 	 */
 	onceOnly?: boolean,
+	/**  What "Allow like this for this session" would cover (the kinds `command`, `tool` and `roleCap`); absent = no such answer. */
+	like?: LikePattern | null,
+	/**  The kind `roleCap`: the role whose setting stops the call (the card names it; allowing never edits the role). */
+	role?: string | null,
 };
 
 export type CostBasis = "billed" | "estimated" | "subscription" | "included" | "unknown";
@@ -239,7 +255,12 @@ confirm?: ConfirmOffer | null } | { kind: "permission.resolved"; reqId: string; 
  *  A tier-2 card that was allowed: how far the person's yes reaches. The run log, the run summary and the Needs-You inbox
  *  read "you allowed reading .env once" from this and the request's `confirm`.
  */
-grant?: StopGrantScope | null } | { kind: "question.request"; reqId: string; toolId?: string | null; prompt: string; options?: QuestionOption[] } | { kind: "plan"; items: PlanItem[] } | 
+grant?: StopGrantScope | null } | 
+/**
+ *  What the person allowed for the whole session changed (host-made): "Allow everything for this session" was given, revoked, or
+ *  ended by Stop, a mode switch or the end of the session. The run header shows "Accepting everything this session" while it is on.
+ */
+{ kind: "permission.grants"; acceptAll?: boolean } | { kind: "question.request"; reqId: string; toolId?: string | null; prompt: string; options?: QuestionOption[] } | { kind: "plan"; items: PlanItem[] } | 
 /**  A note the user added to a running agent, the lead or one sub-agent. One event per state, joined by `note_id`. */
 { kind: "note"; noteId: string; state: NoteState; 
 /**  The sub-agent's `Agent` tool call; absent for the lead. */
@@ -262,6 +283,25 @@ delegates?: DelegateInfo[];
 slashCommands?: string[]; 
 /**  The MCP servers of this session and their state at init (`{name, status, error?, tools?}`). */
 mcpServers?: McpServerInfo[] };
+
+/**
+ *  "Allow like this for this session": what a later call must equal to be lifted without a card. Derived by the policy from the analysed
+ *  call, never from a tool input; the card shows it in words and as this exact pattern. Two calls are "alike" when `kind`, `head` and
+ *  `role` are equal and the later call's `dir` lies inside this one's (component-wise, after symlinks were followed).
+ */
+export type LikePattern = {
+	/**  `exec`, `lockfile`, `read`, `write`, `net`, `tool`, `subagent` or `rolecap`. */
+	kind: string,
+	/**
+	 *  The words that must be equal: program and subcommand (`npm run test`), an interpreter and its canonical script, `net:` scheme, host
+	 *  and port, `env:` NAME=value, a tool name, a sub-agent type.
+	 */
+	head: string[],
+	/**  The folder subtree (canonical); absent = no folder part. */
+	dir?: string | null,
+	/**  The role of the agent that asked (absent = the lead): a pattern never reaches another role. */
+	role?: string | null,
+};
 
 /**  One MCP server of a run in `session.info` (from the CLI's `system/init`): never the config, env or headers. */
 export type McpServerInfo = {
@@ -349,11 +389,16 @@ export type PendingKind = "permission" | "question";
 
 /**
  *  What a permission card can answer. Only the options of the pending `permission.request` are accepted.
- *  `AllowOnce` and `Deny` are always possible; `AllowRun` (the card's "allow always in this session") only when the
+ *  `AllowOnce` and `Deny` are always possible; `AllowEverything` when the request offers `allow_all`; `AllowRun` (the card's "allow like this for this session") only when the
  *  request offered it and the host can derive a session allow; `AllowAlways` (role + repo, persisted) is still never
  *  offered and is rejected with `optionNotOffered`.
  */
-export type PermissionDecision = "allowOnce" | "allowRun" | "allowAlways" | "deny";
+export type PermissionDecision = "allowOnce" | "allowRun" | "allowAlways" | 
+/**
+ *  "Allow everything for this session": lifts every card and question of the run except the hard stops (tier 1), until Stop, the
+ *  end of the session, a mode switch or the revoke. Only on this computer, with `confirmBroad`.
+ */
+"allowEverything" | "deny";
 
 /**  The mode a run works in: `readOnly` (Plan), `ask`, `edit` (Accept edits), `automatic` or `bypass`. */
 export type PermissionMode = "readOnly" | "edit" | "ask" | 
@@ -364,8 +409,13 @@ export type PermissionMode = "readOnly" | "edit" | "ask" |
 
 /**  What the user can answer a permission request with; `once` variants only for shell and write. */
 export type PermissionOption = "allow_once" | 
-/**  "Allow always in this session" (a saved allow the host keeps for the run). Offered only when `session_allow` is present. */
-"allow_run" | "deny";
+/**
+ *  "Allow like this for this session" (a saved allow, or the pattern of a card, the host keeps for the run). Offered only when
+ *  `session_allow` or the card's `like` is present (for a 1.15 secret card: every secret file of the run).
+ */
+"allow_run" | 
+/**  "Allow everything for this session" (a second click on a warning; the host refuses it without `confirmBroad`). */
+"allow_all" | "deny";
 
 export type PermissionOutcome = "allow" | "deny" | "cancelled";
 
@@ -534,7 +584,9 @@ challenge: string; rpId: string; expiresAt: number } | { t: "diff"; opId: string
 /**  What kind of saved allow an "Allow always in this session" answer would create. */
 export type SessionAllowKind = "exec" | "net" | "mcp" | "write" | 
 /**  A run may message one other run: the scope is that run's id. */
-"peer";
+"peer" | 
+/**  "Allow like this for this session": the offer's `like` pattern (a command head in a folder, a folder outside the run's folders). */
+"like";
 
 /**
  *  What an "Allow always in this session" answer would allow; the card states exactly this. Plain data: the UI
@@ -542,8 +594,13 @@ export type SessionAllowKind = "exec" | "net" | "mcp" | "write" |
  */
 export type SessionAllowOffer = {
 	kind: SessionAllowKind,
-	/**  exec: the argv prefix joined by one space (`git status`); net: the host; mcp: `server.tool`; write: empty. */
+	/**
+	 *  exec: the argv prefix joined by one space (`git status`); net: the host; mcp: `server.tool`; write: empty; like: the pattern's
+	 *  head words joined by one space.
+	 */
 	scope: string,
+	/**  The kind `like`: the exact pattern (the card shows it; the host derives its own at the click). */
+	like?: LikePattern | null,
 };
 
 export type StatusState = "idle" | "thinking" | "running" | "waitingUser" | "throttled" | "retrying" | "compacting";
@@ -561,7 +618,14 @@ export type StopGrantScope =
 /**  This one tool call. */
 "once" | 
 /**  Every stop of the same kind until Stop is pressed or the session ends. */
-"run";
+"run" | 
+/**  "Allow like this for this session": every later call that matches the card's pattern, until Stop or the end of the session. */
+"like" | 
+/**
+ *  "Allow everything for this session": every card and every question of the run except the hard stops, until Stop, the end of the
+ *  session, a mode switch or the revoke on the run header.
+ */
+"all";
 
 export type StopReason = "endTurn" | "maxTokens" | "maxTurns" | "refusal" | "cancelled" | "error";
 

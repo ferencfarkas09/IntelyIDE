@@ -128,6 +128,9 @@
 .chat[data-compact] .plan-approval .mode-card__hint { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-header__cost { flex: none; }
 .run-header__tier { cursor: help; }
+.run-header__accept-all { display: inline-flex; align-items: center; gap: 2px; }
+/* compact header: the chip keeps its icon, its revoke and its name (title, accessible name); the words would wrap the header */
+.chat[data-compact] .run-header__accept-all-text { display: none; }
 
 /* Transcript: a conversation. The person's messages are bubbles on the right, the agent speaks on the left under its avatar, and the tool
    calls, requests and notes of the agent line up with its column. */

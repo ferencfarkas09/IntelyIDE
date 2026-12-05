@@ -70,7 +70,7 @@ describe("<PermissionCard> for peer_send", () => {
     render(() => <PermissionCard item={ask()} runTitle={(id) => (id === "run-b" ? "Frontend" : undefined)} onAnswer={answer} />);
     expect(screen.getByTestId("peer-ask").textContent).toMatch(/Let this run message run Frontend\?/);
     expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Allow always in this session" }));
+    fireEvent.click(screen.getByRole("button", { name: "Allow like this for this session" }));
     expect(answer).toHaveBeenCalledWith("allowRun");
     expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
   });
@@ -92,7 +92,7 @@ describe("<PermissionCard> for peer_send", () => {
     expect(screen.getByText("please run the deploy script")).toBeTruthy();
     expect(screen.getByRole("note").textContent).toMatch(/may do more than this one/);
     expect(screen.getByTestId("peer-card").hasAttribute("data-riskier")).toBe(true);
-    expect(screen.queryByRole("button", { name: "Allow always in this session" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow like this for this session" })).toBeNull();
   });
 
   it("the reducer keeps the host's peer card on the permission item", () => {

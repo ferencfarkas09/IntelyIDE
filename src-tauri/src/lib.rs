@@ -121,6 +121,7 @@ pub fn run() {
             agents::agent_send,
             agents::agent_interrupt,
             agents::agent_answer_permission,
+            agents::agent_revoke_accept_all,
             agents::agent_set_permission,
             agents::agent_modes,
             agents::agent_mcp_status,
@@ -347,6 +348,30 @@ pub fn run() {
             modules::versions::versions_scan,
             modules::versions::versions_plan,
             modules::versions::versions_apply,
+            // ==== loops (docs/loops.md): library, runs, gates, delivery ====
+            modules::loops::loops_templates,
+            modules::loops::loops_list,
+            modules::loops::loops_load,
+            modules::loops::loops_validate,
+            modules::loops::loops_save,
+            modules::loops::loops_delete,
+            modules::loops::loops_import_review,
+            modules::loops::loops_needs_trust,
+            modules::loops::loops_user_mode,
+            modules::loops::loops_start,
+            modules::loops::loops_runs,
+            modules::loops::loops_run,
+            modules::loops::loops_deliverable,
+            modules::loops::loops_inbox,
+            modules::loops::loops_pause,
+            modules::loops::loops_resume,
+            modules::loops::loops_cancel,
+            modules::loops::loops_rerun_from,
+            modules::loops::loops_answer_gate,
+            modules::loops::loops_answer_script,
+            modules::loops::loops_deliver_plan,
+            modules::loops::loops_deliver,
+            modules::loops::loops_resolve_delivery,
             modules::vibe::vibe_mask_text,
             modules::vibe::vibe_setup_checks,
             modules::vibe::vibe_project_notes,
@@ -727,6 +752,8 @@ pub fn run() {
             modules::remote::setup(app)?;
             // ==== team state (inert unless this install already is in a team) ====
             modules::team::setup(app)?;
+            // ==== loops state (starts nothing until the UI asks; a run is never continued by itself) ====
+            modules::loops::setup(app)?;
             // ==== wave5 relay cloud state (owner: relay task T6; inert until a command runs) ====
             modules::relay_cloud::setup(app)?;
             // ==== wave3 X3 state (empty until the UI switches a feature on) ====
@@ -842,6 +869,7 @@ pub fn run() {
             modules::preview::shutdown(handle);
             modules::remote::shutdown(handle);
             modules::team::shutdown(handle);
+            modules::loops::shutdown(handle);
             #[cfg(feature = "mongo-studio")]
             modules::mongo::shutdown(handle);
             if let Some(slot) = handle.try_state::<EngineSlot>() {

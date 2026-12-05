@@ -180,7 +180,7 @@ function audit(opts = {}) {
     }
     for (const c of open) {
       // a confirm card never has the focus on a choice that allows more than this one call
-      if (c.contains(active) && active.matches('[data-testid="stop-run"], [data-testid="stop-confirm-yes"]')) cards.push(`${name}: the focus is on "${active.textContent.trim().slice(0, 30)}", a run-wide choice`);
+      if (c.contains(active) && active.matches('[data-testid="stop-run"], [data-testid="stop-confirm-yes"], [data-testid="perm-all"]')) cards.push(`${name}: the focus is on "${active.textContent.trim().slice(0, 30)}", a run-wide choice`);
       if (c.contains(active) && active.matches("button, [role='radio']")) {
         const r = c.getBoundingClientRect();
         let clip = { top: Math.max(r.top, box.top), bottom: Math.min(r.bottom, box.bottom), left: box.left, right: box.right };
@@ -579,6 +579,20 @@ const VIEWS = {
   "stop-edit": { url: "/?scenario=agent-stop-edit&mode=agent", steps: async (page) => { await openRun(page); await page.locator("section.perm[data-stop]").waitFor(); } },
   "stop-cli": { url: "/?scenario=agent-stop-cli&mode=agent", steps: async (page) => { await openRun(page); await page.locator("section.perm[data-stop]").waitFor(); } },
   "stop-once": { url: "/?scenario=agent-stop-once&mode=agent", steps: async (page) => { await openRun(page); await page.locator("section.perm[data-stop]").waitFor(); } },
+  // Ask more, block less: a refusal of Automatic as a card (with "like this"), a capped role, the second step of "everything", the chip
+  "stop-command": { url: "/?scenario=agent-stop-command&mode=agent", steps: async (page) => { await openRun(page); await page.locator("section.perm[data-stop]").waitFor(); } },
+  "stop-role": { url: "/?scenario=agent-stop-role&mode=agent", steps: async (page) => { await openRun(page); await page.locator("section.perm[data-stop]").waitFor(); } },
+  "stop-everything": {
+    url: "/?scenario=agent-stop-command&mode=agent",
+    steps: async (page) => {
+      await openRun(page);
+      await page.locator("section.perm[data-stop]").waitFor();
+      await page.locator('[data-testid="perm-all"]').click();
+      await page.locator('[data-testid="stop-confirm"]').waitFor();
+    },
+    check: async (page) => ((await page.evaluate(() => document.activeElement?.hasAttribute("data-stop-cancel"))) ? [] : ["everything: the focus is not on Cancel in the second step"]),
+  },
+  "accept-all-chip": { url: "/?scenario=agent-accept-all&mode=agent", steps: async (page) => { await openRun(page); await page.locator('[data-testid="accept-all-chip"]').waitFor(); } },
   "stop-confirm": {
     url: "/?scenario=agent-stop-read&mode=agent",
     steps: async (page) => {

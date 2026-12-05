@@ -18,7 +18,19 @@ export type ConfirmKind =
 /**  A `.env` file inside a folder of the run that is EDITED or written. Kept apart from reading: allowing a read never allows an edit. */
 "secretEdit" | 
 /**  The Claude CLI raised its own prompt that an Automatic or Bypass run cannot answer. */
-"cliPrompt";
+"cliPrompt" | 
+/**
+ *  A shell command that is refused but may be asked about: an Automatic refusal (outside the run's folders, the network, a command
+ *  that cannot be judged in advance, discarded work, an interpreter variable) or a lockfile that is deleted or restored.
+ */
+"command" | 
+/**
+ *  A tool call that is refused but may be asked about: a file tool outside the run's folders, a web fetch Automatic would not make,
+ *  a tool that acts outside the run, a tool this version does not know, a sub-agent type the role does not list.
+ */
+"tool" | 
+/**  A helper agent whose role (a repository role file without a set permission) is held read-only in an unattended run. */
+"roleCap";
 
 /**  What a person could allow instead of the refusal. Rides on the refusal (`PolicyDecision::confirm`) and on the card. */
 export type ConfirmOffer = {
@@ -34,9 +46,32 @@ export type ConfirmOffer = {
 	 *  would reach the home's key stores): only "allow once" for this exact file. Absent when false.
 	 */
 	onceOnly?: boolean,
+	/**  What "Allow like this for this session" would cover (the kinds `command`, `tool` and `roleCap`); absent = no such answer. */
+	like?: LikePattern | null,
+	/**  The kind `roleCap`: the role whose setting stops the call (the card names it; allowing never edits the role). */
+	role?: string | null,
 };
 
 export type Decision = "allow" | "deny" | "ask";
+
+/**
+ *  "Allow like this for this session": what a later call must equal to be lifted without a card. Derived by the policy from the analysed
+ *  call, never from a tool input; the card shows it in words and as this exact pattern. Two calls are "alike" when `kind`, `head` and
+ *  `role` are equal and the later call's `dir` lies inside this one's (component-wise, after symlinks were followed).
+ */
+export type LikePattern = {
+	/**  `exec`, `lockfile`, `read`, `write`, `net`, `tool`, `subagent` or `rolecap`. */
+	kind: string,
+	/**
+	 *  The words that must be equal: program and subcommand (`npm run test`), an interpreter and its canonical script, `net:` scheme, host
+	 *  and port, `env:` NAME=value, a tool name, a sub-agent type.
+	 */
+	head: string[],
+	/**  The folder subtree (canonical); absent = no folder part. */
+	dir?: string | null,
+	/**  The role of the agent that asked (absent = the lead): a pattern never reaches another role. */
+	role?: string | null,
+};
 
 /**  Reply to `policy/decide`. */
 export type PolicyDecision = {
@@ -70,7 +105,9 @@ export type PolicyRequest = {
 /**  What kind of saved allow an "Allow always in this session" answer would create. */
 export type SessionAllowKind = "exec" | "net" | "mcp" | "write" | 
 /**  A run may message one other run: the scope is that run's id. */
-"peer";
+"peer" | 
+/**  "Allow like this for this session": the offer's `like` pattern (a command head in a folder, a folder outside the run's folders). */
+"like";
 
 /**
  *  What an "Allow always in this session" answer would allow; the card states exactly this. Plain data: the UI
@@ -78,8 +115,13 @@ export type SessionAllowKind = "exec" | "net" | "mcp" | "write" |
  */
 export type SessionAllowOffer = {
 	kind: SessionAllowKind,
-	/**  exec: the argv prefix joined by one space (`git status`); net: the host; mcp: `server.tool`; write: empty. */
+	/**
+	 *  exec: the argv prefix joined by one space (`git status`); net: the host; mcp: `server.tool`; write: empty; like: the pattern's
+	 *  head words joined by one space.
+	 */
 	scope: string,
+	/**  The kind `like`: the exact pattern (the card shows it; the host derives its own at the click). */
+	like?: LikePattern | null,
 };
 
 /**  What an `Agent`/`Task` call asks for, as the broker needs it. */
@@ -140,7 +182,7 @@ export type ToolIntent = {
  */
 export type UsedGrant = {
 	offer: ConfirmOffer,
-	/**  Always `Run` (a "once" grant was logged when its card was answered). */
+	/**  `Run`, `Like` or `All` (a "once" grant was logged when its card was answered). */
 	via: StopGrantScope,
 };
 

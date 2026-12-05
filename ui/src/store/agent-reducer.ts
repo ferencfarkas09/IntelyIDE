@@ -193,6 +193,8 @@ export interface AgentView {
   prePlanMode?: PermissionMode;
   /** Why the host changed the run's mode on its own (a resume narrowed it, the kill switch): shown once above the transcript. */
   banner?: { kind: "resumeDowngrade" | "roleChanged" | "providerLimit"; seq: number };
+  /** "Allow everything for this session" holds (`permission.grants`, host-made): the run header shows it with a revoke. */
+  acceptAll?: boolean;
 }
 
 export function emptyView(agentId: string): AgentView {
@@ -215,7 +217,7 @@ function planEntry(i: PlanItem): PlanEntry {
 /** The options a permission card offers, in the card's wording (the wire says `allow_once` / `allow_run` / `deny`). */
 function decisionsOf(options: readonly PermissionOption[] | undefined): PermissionDecision[] {
   if (!options?.length) return ["allowOnce", "deny"];
-  return options.map((o) => (o === "allow_once" ? "allowOnce" : o === "allow_run" ? "allowRun" : "deny"));
+  return options.map((o) => (o === "allow_once" ? "allowOnce" : o === "allow_run" ? "allowRun" : o === "allow_all" ? "allowEverything" : "deny"));
 }
 
 /** The request that leaves plan mode: the lead's ExitPlanMode, never a delegate's. */
@@ -287,6 +289,8 @@ function applyOne(v: AgentView, ev: AgentEvent): AgentView {
 
   switch (ev.kind) {
     case "session.started":
+      // a new session starts without anything the person allowed in the last one
+      v.acceptAll = false;
       v.session = { nativeId: ev.nativeId ?? "", model: ev.model, effective: { effort: ev.effective.effort ?? undefined, permission: ev.effective.permission, sandbox: ev.effective.sandbox ?? undefined } };
       break;
     case "user.message":
@@ -341,6 +345,9 @@ function applyOne(v: AgentView, ev: AgentEvent): AgentView {
     case "permission.resolved":
       // A denial nobody here asked for, after the run's mode changed, is the host withdrawing a card its tightening made a denial.
       update<PermissionItem>(PERM(ev.reqId), (p) => ({ ...p, outcome: ev.outcome, by: ev.by, ...(ev.grant ? { grant: ev.grant } : {}), ...(ev.outcome === "deny" && !p.decision && p.modeAtRequest && v.session && v.session.effective.permission !== p.modeAtRequest ? { withdrawn: true } : {}) }));
+      break;
+    case "permission.grants":
+      v.acceptAll = ev.acceptAll === true;
       break;
     case "question.request":
       push({ ...base(QUEST(ev.reqId)), type: "question", reqId: ev.reqId, prompt: ev.prompt, options: (ev.options ?? []).map((o) => ({ id: o.label, label: o.label, description: o.description ?? undefined })), multi: false });

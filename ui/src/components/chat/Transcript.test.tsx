@@ -349,7 +349,7 @@ describe("<Transcript> permission cards", () => {
     render(() => <Transcript agentId="a1" view={view([delegate, other])} />);
     expect(await screen.findAllByRole("group", { name: "Permission request" })).toHaveLength(2);
     expect(screen.queryByRole("group", { name: "Plan approval" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Allow always in this session" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow like this for this session" })).toBeTruthy();
   });
 });
 

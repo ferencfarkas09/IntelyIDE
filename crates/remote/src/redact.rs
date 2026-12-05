@@ -450,6 +450,8 @@ impl Redactor {
                     .iter()
                     .copied()
                     .filter(|o| *o != intely_agent_core::events::PermissionOption::AllowRun)
+                    // "Allow everything for this session" is given on the computer only (the host refuses it from anywhere else)
+                    .filter(|o| *o != intely_agent_core::events::PermissionOption::AllowAll)
                     .filter(|o| intent.tool.as_deref() != Some(intely_agent_core::peer::SEND_TOOL_FULL) || *o == intely_agent_core::events::PermissionOption::Deny)
                     // a stop the person may lift (a secret file, a CLI prompt) is answered on the computer only: the gateway marks it desktop-only, so the phone shows it as "answer on the computer" and can neither allow nor refuse it
                     .filter(|o| confirm.is_none() || *o == intely_agent_core::events::PermissionOption::Deny)
@@ -461,9 +463,9 @@ impl Redactor {
                 peer: None,
                 // the kind and rule only (so the phone can say "answer on your computer"); the offer's scope and folder are blanked. The phone still
                 // gets the intent above like any card (`paths` and `summary`, capped), so it sees WHICH file the agent asked for (it cannot answer it: the gateway marks the card desktop-only)
-                confirm: confirm.as_ref().map(|c| intely_agent_core::policy::confirm::ConfirmOffer { kind: c.kind, rule: c.rule.clone(), scope: String::new(), repo: String::new(), once_only: c.once_only }),
+                confirm: confirm.as_ref().map(|c| intely_agent_core::policy::confirm::ConfirmOffer { kind: c.kind, rule: c.rule.clone(), scope: String::new(), repo: String::new(), once_only: c.once_only, like: None, role: None }),
             },
-            EventKind::PermissionResolved { .. } => e.kind.clone(),
+            EventKind::PermissionResolved { .. } | EventKind::PermissionGrants { .. } => e.kind.clone(),
             EventKind::QuestionRequest { req_id, tool_id, prompt, options } => EventKind::QuestionRequest {
                 req_id: req_id.clone(),
                 tool_id: tool_id.clone(),

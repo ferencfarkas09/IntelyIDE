@@ -2862,6 +2862,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "intely-loops-host"
+version = "0.0.0"
+dependencies = [
+ "intely-agent-gate",
+ "intely-core",
+ "intely-gitx",
+ "intely-loops",
+ "intely-runner",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "intely-mcp"
 version = "0.0.0"
 dependencies = [
@@ -3136,6 +3152,7 @@ dependencies = [
  "block2",
  "getrandom 0.4.3",
  "intely-agent-core",
+ "intely-agent-gate",
  "intely-agent-host",
  "intely-attachments",
  "intely-checks",
@@ -3149,6 +3166,8 @@ dependencies = [
  "intely-happy",
  "intely-hud",
  "intely-l10n",
+ "intely-loops",
+ "intely-loops-host",
  "intely-mcp",
  "intely-mobilehealth",
  "intely-mongo",

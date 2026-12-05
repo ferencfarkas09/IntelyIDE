@@ -4,13 +4,17 @@ import { redact } from './redact.js';
 import type { PermissionMode, PermissionOption, PolicyDecision } from './types.js';
 
 /**
- * `allow_run` ("allow always in this session", D10) is offered only when Rust attached a `sessionAllow` offer to its Ask; the allow
- * itself is derived and kept by the host, never by the sidecar. ExitPlanMode never gets it (its card is built by `planPayload`).
+ * `allow_run` ("allow like this for this session") is offered only when Rust attached a `sessionAllow` offer to its Ask, or a card whose
+ * `confirm` is not once-only; `allow_all` ("allow everything for this session", a second click in the window) on every card but a message to
+ * another run and a secret card that is once-only (the run's folder is the home folder or above it: "everything" does not reach it). What a
+ * yes allows is derived and kept by the host, never by the sidecar. ExitPlanMode never gets these (its card is built by `planPayload`).
  */
-export function offeredOptions(d: Pick<PolicyDecision, 'sessionAllow' | 'confirm'>): PermissionOption[] {
-  // a confirmable (tier 2) stop: this one time, for the run (not when Rust says only once: the run's folder is the home folder or above it), or no
-  if (d.confirm) return ['allow_once', ...(d.confirm.onceOnly ? [] : (['allow_run'] as const)), 'deny'];
-  return ['allow_once', ...(d.sessionAllow ? (['allow_run'] as const) : []), 'deny'];
+export function offeredOptions(d: Pick<PolicyDecision, 'sessionAllow' | 'confirm' | 'rule'>): PermissionOption[] {
+  const secretOnce = d.confirm?.onceOnly === true && (d.confirm.kind === 'secretFile' || d.confirm.kind === 'secretEdit');
+  const all = d.rule?.startsWith('peer.') || secretOnce ? [] : (['allow_all'] as const);
+  // a card of a refusal a person may lift: this one time, like this (not when Rust says only once), everything, or no
+  if (d.confirm) return ['allow_once', ...(d.confirm.onceOnly ? [] : (['allow_run'] as const)), ...all, 'deny'];
+  return ['allow_once', ...(d.sessionAllow ? (['allow_run'] as const) : []), ...all, 'deny'];
 }
 
 /** The working modes an ExitPlanMode approval may continue in (Bypass is never offered there, D2). */
