@@ -111,7 +111,7 @@ pub fn upload_shim(
 /// Removes the shim dir of one agent.
 pub fn remove_shim(ssh: &Ssh, cfg: &ServerCfg, home: &str, agent_id: &str) -> Result<(), SshError> {
     let dir = shim_dir(home, agent_id)?;
-    let out = ssh.exec(cfg, &format!("rm -rf -- {}\n", sh_quote(&dir)), Duration::from_secs(30))?;
+    let out = ssh.exec(cfg, &format!("{}rmrf {}\n", crate::claudepin::RMRF, sh_quote(&dir)), Duration::from_secs(30))?;
     if out.success() {
         Ok(())
     } else {

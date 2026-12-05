@@ -632,3 +632,23 @@ fn no_run_starts_on_a_server_while_a_person_is_updating_or_uninstalling_it() {
     sink.wait_turn_end(&ok.agent_id);
     host.shutdown();
 }
+
+#[test]
+fn a_finished_run_does_not_come_back_on_a_server_while_a_person_is_updating_or_uninstalling_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let srv = server(&root, 1, "cat");
+    let repo = repos(&root, &srv, true);
+    let (host, sink) = host(&root.join("data"), &srv);
+    let first = start_on(&host, &repo, "mock-plain-reply", Some("srv")).expect("first");
+    sink.wait_turn_end(&first.agent_id);
+    let second = start_on(&host, &repo, "mock-plain-reply", Some("srv")).expect("second makes room");
+    sink.wait_turn_end(&second.agent_id);
+    wait_until("the first session to be closed", 10, || session_closes(&srv).contains(&first.agent_id));
+    let mark = srv.registry.hold("srv").expect("free");
+    let e = host.resume(&first.agent_id).unwrap_err();
+    assert_eq!(e.code, "serverMaintenance", "{e:?}");
+    drop(mark);
+    host.resume(&first.agent_id).expect("after the action, the run comes back");
+    host.shutdown();
+}
