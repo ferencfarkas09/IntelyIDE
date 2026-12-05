@@ -32,6 +32,7 @@ import { register as intelyfix } from "./intelyfix";
 import { register as mcp } from "./mcp";
 import { register as mongo } from "./mongo";
 import { register as l10n } from "./l10n";
+import { register as loops } from "./loops";
 import { register as licenses } from "./licenses";
 import { register as pr } from "./pr";
 import { register as presets } from "./presets";
@@ -128,6 +129,7 @@ export const MODULES: readonly FeatureModule[] = [
   { id: "checkpoints", register: checkpoints },
   { id: "autotest", register: autotest },
   { id: "runsummary", register: runSummary },
+  { id: "loops", register: loops },
 ];
 
 /** Runs every module's `register()`. A module that throws is logged and skipped: the app and the other modules start anyway. */

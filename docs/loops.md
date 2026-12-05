@@ -2,7 +2,7 @@
 
 A loop is a small, checked graph of steps that an agent team and a few scripts work through, with a person in the middle. A loop can build and review a change, fix a bug with a test that proves it, or update the documentation, and it always ends at a person's decision.
 
-This page describes the backend foundation (the `intely-loops` crate, "Loops 1a"). The visual designer (see "The designer" below) reads and writes exactly the files described here, so it needs no migration. Applies to version 1.15.0 and later.
+This page describes the backend foundation (the `intely-loops` crate, "Loops 1a") and how the IDE runs it (`crates/loops_host` and `src-tauri/src/modules/loops.rs`, "Loops 1b"). The Loops tool window is switched on in Settings > Loops (off by default). The visual designer (see "The designer" below) reads and writes exactly the files described here, so it needs no migration. Applies to version 1.15.0 and later.
 
 ## Concepts
 
@@ -208,9 +208,76 @@ Dragging only moves the selected cards (a CSS transform on each) and re-routes t
 
 The built-in inspector is a thin one (title, the fields of each step type, edge kind and attempts, problems). A host that already has a full step editor passes it as `inspector`.
 
+## How the IDE runs a loop (Loops 1b)
+
+The engine asks the IDE for five things through traits. This is what the IDE gives it.
+
+| Engine asks for | The IDE's answer |
+|---|---|
+| `AgentRunner` | One ordinary agent run per agent step, started through the supervisor (`PortRunner` in `crates/loops_host/src/agent.rs`). The role, the model, the provider, the permission broker, the git guard and the Rewind snapshot apply as for any run. The step only gets the repository the run was started in, and no MCP server. |
+| `GateWaiter` | The Needs-You list: a human gate is a question in `Inbox` (`loops_inbox`, event `loops:changed`) until the person answers with `loops_answer_gate`. |
+| `ScriptRunner` | `ProcessScripts`: trust list, jail, scrubbed environment, repository as the working folder, git guard first on `PATH` (see below). |
+| `Clock` | The system clock. |
+| `Store` | `FsStore` under `<state>/loops/` (folders 0700, files 0600, results 0400). Next to the engine's files, a run has `host.json` (which repository, which loop) and, after a delivery, `delivered.json`; `trust.json` holds the script trust list. |
+
+**Place.** Only `local` runs in this version. A step set to a server or a sandbox fails with "is not supported yet; set its place to local" and starts nothing.
+
+**Approval modes only narrow, and the current setting wins.** The user's own setting is `runs.defaultMode` of the settings (`ask` when it is missing or unknown). It is read when a run starts, again whenever a stopped run is opened (`Engine::open` narrows the saved setting to the current one: tightening takes effect on resume, loosening does not) and once more by the runner right before every agent run. A step's mode is the strictest of the user's setting, the loop's and the step's own; Bypass never comes out of a loop.
+
+**Cancel interrupts.** `loops_cancel` sets the run's cancel flag at once: the agent run that is working is interrupted and a script's whole process group is killed. Pause takes effect after the step that is running. A run that was running when the IDE stopped is not continued by itself: it shows as interrupted and a person presses Continue (`loops_resume`).
+
+**Accounting is from real data.** Tokens are the agent run's own usage record (input plus output tokens); the time is measured by the engine's clock and by what the runners report. A step over its time limit or token budget is interrupted and fails.
+
+### Scripts: what the IDE does before one starts
+
+1. **Trust.** A script runs only when the person saw exactly what it runs and confirmed it: the first time and again after ANY change of the program, its arguments, its input, the names of its environment variables or its time limit (a hash of that identity, per loop and step, in `trust.json`). `loops_start` refuses with `needsTrust` and the list (program, arguments, input, environment names); the dialog's confirmation is sent back as `(step, hash)` pairs, and only pairs that still match the loop are recorded. The same check runs again before every start of the process. This is the same idea as the auto-test trust of the Run panel.
+2. **No script in `readOnly`**, checked by the engine and again by the runner. In `ask` mode every run is also confirmed by the hash of its exact request (`loops_answer_script`).
+3. **The jail.** `INTELY_READONLY` and the test jail refuse (`Jail::check_op`).
+4. **A scrubbed environment.** The process starts with an empty environment plus the allow-listed variables of an unattended run (`intely_runner::autotest::unattended_env`: no `SSH_AUTH_SOCK`, no tokens), `CI=1`, `GIT_TERMINAL_PROMPT=0`, the engine's `LOOP_*` variables and the loop's own `LOOP_VAR_*` ones.
+5. **A confined working folder and program.** The working folder is the repository's root. A program is a bare name, an absolute path or a path inside the repository; never one with `..`.
+6. **The git guard on `PATH`.** The allow-list `git` shim of the agent gate (`crates/agent_gate/src/shim.rs`) comes first on `PATH`. As its own page says, it is a speed bump and not a security layer: a program that calls git by absolute path bypasses it, and validation already refuses `git`, `gh` and `hub` by name. If the shim cannot be made, no script runs.
+7. A time limit, the cancel flag and output caps (1 MiB per stream).
+
+What a script does once it runs is still not promised (see above).
+
+## Delivery in the IDE
+
+A loop that reaches a `deliver` step waits for the person. The Deliver panel shows exactly what a click will do and the click goes through one confirmation dialog:
+
+1. `loops_deliver_plan` describes the delivery and changes nothing: the exact commit message, the local branch (`loop/<run-id>`), the remote branch that is pushed, the remote URL, the files (new, changed, deleted), the diffstat, files the commit guard left out (secrets, big new files) and whether the target is protected. A hash of all this and of the contents of the files comes with it.
+2. The person presses Deliver. **`loops_deliver` is the only place that makes the single-use gesture token** (`src-tauri/src/modules/loops.rs`; a test counts it, and `crates/loops/tests/guards.rs` checks that no other file names the function). The webview cannot make one or pass one in.
+3. Everything that can be refused is refused BEFORE the token is spent: the plan hash (the files changed since the dialog), the extra confirmation for a protected target, the jail.
+4. `Engine::authorize_deliver` checks and spends the token and saves the "delivering" mark. Then the git effect (`crates/loops_host/src/deliver.rs`) runs, then `Engine::complete_deliver`.
+
+**The git effect.** The commit is built with plumbing on a temporary index: the working copy, the checked-out branch and the real index are never touched. Only the listed files are added, by explicit path. It goes to a NEW local branch `loop/<run-id>` (created only if it does not exist; nothing is overwritten) and is pushed with the refspec `refs/heads/loop/<run-id>:refs/heads/<target>`. **Never a force push**: no `+`, no `--force`; a non-fast-forward fails. The target is `loop/<run-id>` unless the person typed another; a target that matches the protected or live branch patterns of the workspace (the same ones the IDE's own Push uses), or the remote's default branch, needs the extra confirmation: the exact branch name ticked or typed, as in Push. If the push fails the local branch is removed again and the request is reopened (a new click is needed); nothing is retried by itself. Because the commit is made with plumbing, repository `pre-commit` and `commit-msg` hooks do not run for it (a `pre-push` hook still does); the commit guard's list of files that are never added applies.
+
+**The pull request.** No pull request is made by the loop. The IDE's own PR panel (the GitHub CLI bridge, human-initiated) starts from the pushed branch; for GitHub remotes the result also carries a compare link (`https://github.com/<owner>/<repo>/compare/<base>...<branch>?expand=1`) that opens through the IDE's `open_external`.
+
+**After a restart.** A run found with the "delivering" mark is shown as "delivery under way"; the person says what happened (`loops_resolve_delivery`: it did happen, it did not and may be offered again, or decline it).
+
+## The Loops window
+
+Settings > Loops switches the window on (off by default; the command palette gets "Open Loops"). It has three views.
+
+- **Design.** A loop is edited as an ordered list of steps: add (agent, script, your approval, deliver), move up or down, remove. The inspector on the right changes the chosen step: prompt, role, provider and model (chips), where it runs, the approval mode (Ask every time, Accept for this run, Full access; a step can also take "Same as the loop"; a loop can only narrow your own setting and the window says so; there is no AI-review mode in this version), time limit, token budget, paths it writes, a script's program, arguments, input and environment, and the return edge (send a failure, or your rejection, back to an earlier step, 1 to 5 rounds). The settings above the list hold the name, the loop's mode, the budgets and the inputs. Every change is validated by the engine (`loops_validate`) while you type: each issue is listed with the steps and edges it points at, as buttons that select the step. A loop with parallel branches, a join or paths of its own is shown in order and its steps can be changed, but its connections are not edited here (the canvas will). Templates (Build and review, Bugfix with repro, Docs update) and JSON import with the review screen start a loop; the review shows what a file will do and flags scripts, servers and automatic approval, and only a valid file can be saved.
+- **Runs.** The run as stages ("Step topology"): every step with a state pill (waiting, running, needs you, done, failed, skipped), "attempt n of m", time and tokens, its stored results as v1, v2, ... that can be opened and compared (a result is never changed once stored), and, when a step ran again, why (what was sent back). Above it: progress, the time and token budgets, pause, resume (or continue after a restart), cancel, and re-run from a step. A step that waits for you is listed in a banner with "Go to it", and a human gate is a card that follows the 1.15 card rules: it never takes the focus from a person who is typing, it is never taller than the visible area, Enter and Space within 600 ms of the card taking the focus do nothing, Reject is the first button and has the focus, Approve is the filled button.
+- **History.** Every run in a table (sortable), newest first; Enter opens one.
+
+Starting a run asks for the repository and the inputs, shows the mode the steps will run in (your setting narrowed by the loop's), and, for every script not trusted as it is now, exactly what it runs, with a tick for each.
+
+**Deliver.** The Deliver panel stays off until the last human gate was approved (the engine only offers a delivery after it; the button repeats the rule and says why it is off). It opens one confirmation dialog with the exact commit message, the branch (editable; the default or a protected branch needs an extra tick), the remote and its URL, the files and the diffstat, and the files the commit guard leaves out. After a delivery the run view shows the branch and opens the IDE's Pull requests panel or the GitHub comparison.
+
+Screenshots from demo data (light and dark) are in `docs/loops-screenshots/`; `scripts/shots/loops-browser.mjs` makes them from the browser build's demo backend.
+
+## Commands
+
+`loops_validate` and `loops_import_review` answer with every issue next to its code, the engine's sentence and the steps and edges it points at (`nodeIds`, `edgeIds`), and the derived stages, so the designer can highlight them. Library: `loops_templates`, `loops_list`, `loops_load`, `loops_validate`, `loops_save`, `loops_delete`, `loops_import_review`. Runs: `loops_needs_trust`, `loops_user_mode`, `loops_start`, `loops_runs`, `loops_run`, `loops_deliverable`, `loops_pause`, `loops_resume`, `loops_cancel`, `loops_rerun_from`. Needs You: `loops_inbox`, `loops_answer_gate`, `loops_answer_script`. Delivery: `loops_deliver_plan`, `loops_deliver`, `loops_resolve_delivery`. The event `loops:changed` carries a run id (or an empty string when only the inbox changed).
+
 ## Not in this version
 
-- The crate itself has no screen. The canvas above is a UI component; the Tauri commands, the Needs-You and run-index integration and the screens that embed the canvas come with the Loops UI.
-- No network. The crate is not on the list of crates that may use the network (`docs/privacy.md`).
+- The step-list editor and run view are screens of the Loops window; the canvas above is a component set that is not yet embedded as the graph view next to the list. Connections of a loop with parallel branches or paths of its own are not edited in the list.
+- Loops waiting for you are in the Loops window and its tab badge; they are not yet folded into the agent runs' Needs-You count in the title bar.
+- Agent steps run on this computer only (`local`); a server or sandbox place is refused with a clear message.
+- The AI-review approval mode does not exist yet; the modes are readOnly, ask, edit and automatic.
 - Steps of parallel branches do not yet run at the same time.
 - No long-lived lock between two IDE processes that open the same run: the store's compare-and-swap (see "One driver per run") makes a second driver fail at its first save, but the IDE should still make sure that only one process drives a run.

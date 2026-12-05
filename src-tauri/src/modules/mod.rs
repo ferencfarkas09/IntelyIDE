@@ -14,6 +14,7 @@ pub mod happy;
 pub mod happy_chat;
 pub mod happy_inbox;
 pub mod hud;
+pub mod loops;
 pub mod l10n;
 pub mod mcp;
 pub mod mobilehealth;
