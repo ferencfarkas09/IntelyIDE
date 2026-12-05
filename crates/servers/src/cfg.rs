@@ -254,6 +254,10 @@ pub fn validate_identity_file(p: &str) -> Result<(), CfgError> {
     if p.contains(['"', '\'']) {
         return Err(err("identityFile", "must not contain quotes"));
     }
+    // (the path is only ever an argument of ssh, but it is also what a person may paste into a terminal: nothing a shell expands or chains)
+    if p.contains(['$', '`', ';', '&', '|', '<', '>']) {
+        return Err(err("identityFile", "must not contain $ ` ; & | < >"));
+    }
     if p.split(['/', '\\']).any(|c| c == "..") {
         return Err(err("identityFile", "must not contain '..'"));
     }

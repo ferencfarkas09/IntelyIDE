@@ -100,14 +100,8 @@ pub enum Installed {
 /// retried, never stored). The line is rebuilt from the validated key (type and key, a fixed comment), so nothing else can travel in it. The remote script
 /// is idempotent and leaves the folder 0700 and the file 0600.
 pub fn key_install(ssh: &Ssh, cfg: &ServerCfg, password: &Password) -> Result<Installed> {
-    let file = cfg.identity_file.as_deref().ok_or_else(|| ManageError::new("invalidRequest", "This server has no key yet."))?;
-    let text = std::fs::read_to_string(format!("{file}.pub")).map_err(|_| ManageError::new("keyFailed", "The public key file could not be read."))?;
-    let key = text.lines().find_map(kh::public_key_fingerprint).ok_or_else(|| ManageError::new("keyFailed", "The public key file does not hold a usable key."))?;
-    let line = format!("{} {} intelyide-{}", key.key_type, key.b64, cfg.id);
-    let script = format!(
-        "umask 077\nmkdir -p \"$HOME/.ssh\" || exit 11\nchmod 700 \"$HOME/.ssh\" 2>/dev/null\nf=\"$HOME/.ssh/authorized_keys\"\ntouch \"$f\" || exit 12\nchmod 600 \"$f\" 2>/dev/null\nline={}\nif grep -qxF -- \"$line\" \"$f\"; then echo intely-already; exit 0; fi\n[ -s \"$f\" ] && [ \"$(tail -c 1 \"$f\" | wc -l)\" -eq 0 ] && echo >> \"$f\"\nprintf '%s\\n' \"$line\" >> \"$f\" || exit 13\necho intely-added\n",
-        sh_quote(&line)
-    );
+    let line = super::keys::public_key_line(cfg)?;
+    let script = super::keys::install_script(&line)?;
     let out = ssh.bootstrap_exec(cfg, &script, password, Duration::from_secs(40))?;
     if !out.success() {
         return Err(ManageError::new("installFailed", format!("The server could not store the key (exit {}).", out.code)).with_hint("check that the home folder is writable and not full"));

@@ -486,7 +486,9 @@ fn the_terminal_command_installs_the_public_key_and_the_keys_in_ssh_are_found() 
     let g = signin::keygen(&ctx, "big", false).unwrap();
     let cfg = ServerCfg { identity_file: Some(g.path.clone()), destination: "dev@big.example.com".into(), port: Some(2222), ..test_cfg() };
     let c = signin::install_command(&cfg).unwrap();
-    assert!(c.starts_with("cat '") && c.contains(".pub' | ssh -p 2222 dev@big.example.com 'umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys'"), "{c}");
+    assert!(c.starts_with("printf '%s\\n' 'umask 077; ") && c.ends_with("' | ssh -p 2222 dev@big.example.com 'sh -s'"), "{c}");
+    assert!(c.contains(&g.public_key.split(' ').nth(1).unwrap().to_string()), "the key text is in the command: {c}");
+    assert!(!c.contains(&g.path), "no path of this machine is in the command: {c}");
     assert!(signin::install_command(&test_cfg()).is_err());
     // detection: a private key file (by its first line), its .pub gives the type; a plain file, a .pub and a hidden file are not keys
     std::fs::write(home.join(".ssh/id_ed25519"), &format!("{}\nxx\n", begin())).unwrap();
@@ -591,4 +593,52 @@ fn forgetting_a_password_reports_a_keychain_that_could_not_delete_it() {
     ok.set(&password_key("big"), &Password::new(secret("gone")).unwrap()).unwrap();
     crate::auth::forget_password(&ok, &flags, "big").unwrap();
     assert!(!ok.has(&password_key("big")).unwrap());
+}
+
+#[test]
+fn the_terminal_command_runs_the_idempotent_newline_safe_script_and_quotes_for_the_shell() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    let (app, hk, keys, home, work) = paths(&e);
+    let ctx = e.ctx(&app, &hk, &keys, &home, &work);
+    let g = signin::keygen(&ctx, "big", false).unwrap();
+    let cfg = ServerCfg { identity_file: Some(g.path.clone()), destination: "dev@big.example.com".into(), ..test_cfg() };
+    let cmd = signin::install_command(&cfg).unwrap();
+    // run the printed command's own half (what `ssh ... 'sh -s'` would run on the server) in a fresh HOME whose authorized_keys has no final newline
+    let server_home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(server_home.path().join(".ssh")).unwrap();
+    let ak = server_home.path().join(".ssh/authorized_keys");
+    std::fs::write(&ak, "ssh-ed25519 AAAAexisting other@host").unwrap();
+    std::fs::set_permissions(&ak, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let run = || {
+        let producer = cmd.split(" | ssh ").next().unwrap();
+        let out = std::process::Command::new("sh").arg("-c").arg(format!("{producer} | sh -s")).env("HOME", server_home.path()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert!(run().contains("intely-added"));
+    let text = std::fs::read_to_string(&ak).unwrap();
+    let key_b64 = g.public_key.split(' ').nth(1).unwrap();
+    assert_eq!(text.lines().count(), 2, "the new key is on its own line, not glued to the last one: {text:?}");
+    assert!(text.starts_with("ssh-ed25519 AAAAexisting other@host\n") && text.contains(key_b64));
+    assert_eq!(std::fs::metadata(&ak).unwrap().permissions().mode() & 0o777, 0o600, "the permissions are fixed");
+    // run again: nothing is added twice
+    assert!(run().contains("intely-already"));
+    assert_eq!(std::fs::read_to_string(&ak).unwrap(), text);
+    // a destination with a character a shell would glob or split on is quoted; a Windows path gives the PowerShell form without the path in it
+    let odd = ServerCfg { destination: "dev@big[1].example.com".into(), ..cfg.clone() };
+    assert!(signin::install_command(&odd).unwrap().ends_with("| ssh 'dev@big[1].example.com' 'sh -s'"));
+    let win = signin::install_command(&ServerCfg { identity_file: Some("C:\\Users\\me (work)\\id_ed25519".into()), ..cfg.clone() });
+    // (the .pub of that path does not exist here: the command is refused rather than built from nothing)
+    assert!(win.is_err());
+}
+
+#[test]
+fn an_identity_file_cannot_carry_what_a_shell_expands_or_chains() {
+    for bad in ["/k/$HOME/id", "/k/`id`/id", "/k/a;b/id", "/k/a&b", "/k/a|b", "C:\\k\\$env:X\\id", "/k/a>b", "/k/a<b"] {
+        assert!(crate::cfg::validate_identity_file(bad).is_err(), "{bad}");
+    }
+    for ok in ["/home/me/.ssh/id_ed25519", "/Users/me/Library/Application Support/x/id", "C:\\Users\\me\\.ssh\\id", "/s/a b/%d/id"] {
+        assert!(crate::cfg::validate_identity_file(ok).is_ok(), "{ok}");
+    }
 }
