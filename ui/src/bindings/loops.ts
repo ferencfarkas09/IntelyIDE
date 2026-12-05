@@ -104,7 +104,11 @@ export type EdgeState =
 "dead";
 
 export type EnvBinding = {
-	/**  `[A-Z][A-Z0-9_]{0,63}`, not one of the names that change how a process loads code or finds programs. */
+	/**
+	 *  `LOOP_VAR_` followed by upper-case letters, digits and `_` (at most 64 characters in all). The prefix keeps every name a
+	 *  program reads for its own purposes (`PATH`, `LD_*`, `GIT_*`, `NODE_*`, `BASH_ENV`, ...) out of reach, and the names the
+	 *  engine adds (`LOOP_RUN_ID` and so on) cannot be shadowed.
+	 */
 	name: string,
 	/**  Text with `{{inputs.x}}` and `{{steps.<id>.summary}}`, substituted as plain text into the variable's value. */
 	value: string,
@@ -305,7 +309,10 @@ export type RunEvent = {
 	node: string | null,
 	/**
 	 *  A short code: `started`, `step-started`, `step-finished:success`, `return:<edge>`, `paused`, `resumed`, `cancelled`,
-	 *  `rerun`, `failed:<reason>`, `done`, `delivery-requested`, `delivered`, `declined`, `recovered`.
+	 *  `rerun`, `failed:<reason>`, `done`, `gate-opened`, `delivery-requested`,
+	 *  `delivery-authorized` (a gesture was spent and the "delivering" mark saved), `delivery-reopened` (the person said an
+	 *  interrupted delivery did not happen, so a new click is needed), `delivered`, `declined`, `recovered`, and
+	 *  `mode-tightened` (the user's approval setting was stricter than the run's saved one when it was opened or resumed).
 	 */
 	what: string,
 };
@@ -346,6 +353,11 @@ export type RunState = {
 	spentGestures: string[],
 	nextSeq: number,
 	events: RunEvent[],
+	/**
+	 *  Counts the saves of this state. A save succeeds only when the stored state is the one this one was made from (see
+	 *  `Store::save_state`), so two handles on one run cannot both act on the same decision.
+	 */
+	revision?: number | null,
 };
 
 export type RunStatus = { state: "running" } | { state: "paused" } | { state: "done" } | { state: "failed"; node: string | null; reason: FailReason } | { state: "cancelled" };

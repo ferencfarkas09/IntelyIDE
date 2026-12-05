@@ -224,7 +224,8 @@ fn a_re_run_does_not_un_pause_a_run() {
     e.rerun_from(&mut r.store, &r.clock, "build").unwrap();
     assert_eq!(e.state().status, RunStatus::Paused);
     assert_eq!(r.drive(&mut e), Tick::Idle);
-    e.resume(&mut r.store, &r.clock).unwrap();
+    e.resume(&mut r.store, &r.clock, ApprovalMode::Automatic)
+        .unwrap();
     assert_eq!(
         r.drive(&mut e),
         Tick::Waiting {
@@ -399,7 +400,8 @@ fn a_resumed_run_never_has_more_freedom_than_the_current_setting() {
     assert_eq!(e.state().user_mode, ApprovalMode::Ask);
     assert_eq!(e.state().run_mode, ApprovalMode::Ask);
     assert!(e.state().events.iter().any(|x| x.what == "mode-tightened"));
-    e.resume(&mut r.store, &r.clock).unwrap();
+    e.resume(&mut r.store, &r.clock, ApprovalMode::Automatic)
+        .unwrap();
     r.drive(&mut e);
     assert_eq!(r.agents.requests[0].mode, ApprovalMode::Ask);
     drop(e);
@@ -854,4 +856,62 @@ impl Rig {
         )
         .unwrap()
     }
+}
+
+// ------------------------------------------------------------------------------------------------ S4: import is linear
+
+#[test]
+fn a_pathological_import_under_the_size_cap_costs_no_graph_work() {
+    use std::time::Instant;
+    // 4500 joins in a chain with one back edge, written compactly: under the 512 KiB cap, so it reaches `summarise`
+    let n = 4500usize;
+    let id = |i: usize| {
+        let d = b"0123456789abcdefghijklmnopqrstuvwxyz";
+        String::from_utf8(vec![d[i / 1296 % 36], d[i / 36 % 36], d[i % 36]]).unwrap()
+    };
+    let nodes: Vec<String> = (0..n)
+        .map(|i| {
+            format!(
+                r#"{{"id":"{}","spec":{{"type":"join","mode":"all"}}}}"#,
+                id(i)
+            )
+        })
+        .collect();
+    let mut edges: Vec<String> = (0..n - 1)
+        .map(|i| {
+            format!(
+                r#"{{"id":"{}","from":"{}","to":"{}","kind":"success"}}"#,
+                id(i),
+                id(i),
+                id(i + 1)
+            )
+        })
+        .collect();
+    edges.push(format!(
+        r#"{{"id":"zzz","from":"{}","to":"{}","kind":"success"}}"#,
+        id(n - 1),
+        id(10)
+    ));
+    let text = format!(
+        r#"{{"schema":1,"id":"x","name":"x","approval":"edit","nodes":[{}],"edges":[{}]}}"#,
+        nodes.join(","),
+        edges.join(",")
+    );
+    assert!(
+        text.len() < intely_loops::import::MAX_IMPORT_BYTES,
+        "the input must pass the size cap to prove anything: {} bytes",
+        text.len()
+    );
+    let t = Instant::now();
+    let review = review_import(&text);
+    assert!(t.elapsed().as_millis() < 1500, "took {:?}", t.elapsed());
+    assert!(!review.can_save);
+    assert!(review.parse_error.is_none(), "{:?}", review.parse_error);
+    let s = review.summary.expect("a parsed loop still gets a summary");
+    assert!(s.stages.is_empty(), "no stages for a loop over the limits");
+    // and `summarise` alone is safe on the same loop
+    let d = review.def.unwrap();
+    let t = Instant::now();
+    let _ = summarise(&d);
+    assert!(t.elapsed().as_millis() < 1500, "took {:?}", t.elapsed());
 }

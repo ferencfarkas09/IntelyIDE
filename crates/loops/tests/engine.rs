@@ -237,6 +237,7 @@ fn a_step_that_was_running_when_the_ide_stopped_is_ready_again() {
     let mut s = r.store.load_state("r1").unwrap();
     s.nodes.get_mut("build").unwrap().status = NodeStatus::Running;
     s.nodes.get_mut("build").unwrap().attempts = 1;
+    s.revision += 1; // a save is a compare-and-swap on the revision
     r.store.save_state(&s).unwrap();
     let mut e = Engine::open(&mut r.store, &r.clock, "r1", ApprovalMode::Automatic).unwrap();
     assert_eq!(status(&e, "build"), NodeStatus::Ready);
@@ -746,8 +747,11 @@ fn pause_resume_and_cancel() {
         RunStatus::Paused,
         "paused is persisted"
     );
-    e.resume(&mut r.store, &r.clock).unwrap();
-    assert!(e.resume(&mut r.store, &r.clock).is_err());
+    e.resume(&mut r.store, &r.clock, ApprovalMode::Automatic)
+        .unwrap();
+    assert!(e
+        .resume(&mut r.store, &r.clock, ApprovalMode::Automatic)
+        .is_err());
     assert_eq!(
         r.drive(&mut e),
         Tick::Waiting {
@@ -1276,6 +1280,7 @@ fn nothing_to_deliver_fails_the_run() {
     e.rerun_from(&mut r.store, &r.clock, "g").unwrap();
     let mut s = e.state().clone();
     s.nodes.get_mut("x").unwrap().versions.clear();
+    s.revision += 1;
     r.store.save_state(&s).unwrap();
     let mut e = Engine::open(&mut r.store, &r.clock, "r1", ApprovalMode::Automatic).unwrap();
     r.gates.push("g", GateAnswer::Approved { note: None });

@@ -1,7 +1,7 @@
 //! Management of a server's sign-in, driven by a person in Settings > Servers (the first-login wizard and the recovery actions of the server
 //! card): host key scan, trust and forget, key detection and generation, the key install with a one-time password, the password sign-in and
 //! the verification. **UI only**: the agent host, the permission broker, the sidecar and the MCP server never name anything in here, and a test
-//! (`tests/manage_guard.rs`) keeps it so, like the patch transfer.
+//! (`tests/signin_guard.rs`) keeps it so, like the patch transfer.
 //!
 //! Nothing here starts a process by itself except through the [`SystemRunner`] (the OpenSSH tools) and [`crate::ssh::Ssh`] (every `ssh`), and
 //! both ask the jail first. Every write (the host key file, a generated key) asks the jail too.

@@ -114,6 +114,7 @@ const NEGATIVES = [
   ["ci-ok without always()", "ci.yml", rep("    if: always()\n", "    if: success()\n"), "needs", "if: success()"],
   ["dependabot without the SDK ignore", "dependabot.yml", rep('    ignore:\n      - dependency-name: "@anthropic-ai/claude-agent-sdk"\n', ""), "dependabot", "updates:"],
   ["dependabot lists sdk-pin", "dependabot.yml", (t) => t + '  - package-ecosystem: npm\n    directory: "/sidecar/sdk-pin"\n    schedule:\n      interval: weekly\n', "dependabot", "sdk-pin"],
+  ["dependabot lists claude-pin", "dependabot.yml", (t) => t + '  - package-ecosystem: npm\n    directory: "/sidecar/claude-pin"\n    schedule:\n      interval: weekly\n', "dependabot", "claude-pin"],
   ["dependabot missing github-actions", "dependabot.yml", rep("  - package-ecosystem: github-actions\n    directory: \"/\"\n    schedule:\n      interval: weekly\n", ""), "dependabot", "updates:"],
   ["checkout without persist-credentials", "ci.yml", rep(`actions/checkout@${S1} # v7.0.1\n        with: { persist-credentials: false }`, `actions/checkout@${S1} # v7.0.1\n        with: { fetch-depth: 1 }`), "5.2.4", "checkout@"],
   ["job without timeout-minutes", "ci.yml", rep("    timeout-minutes: 10\n", ""), "5.2.4", "  lint-workflows:"],

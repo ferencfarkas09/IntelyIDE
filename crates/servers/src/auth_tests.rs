@@ -3,7 +3,7 @@
 
 use crate::auth::{password_key, AskpassSession, Credentials, Password, PasswordVault, SignInFlags, VaultCredentials};
 use crate::cfg::{AuthMode, ServerCfg};
-use crate::manage::{self, Ctx, ServerState, SystemRunner};
+use crate::signin::{self, Ctx, ServerState, SystemRunner};
 use crate::ssh::{SshErrorKind, TEST_DOUBLE_MARKER};
 use crate::testkit::*;
 use intely_core::jail::{Jail, Mode};
@@ -132,7 +132,7 @@ fn a_wrong_password_is_one_attempt_then_needs_sign_in_stops_every_ssh_even_after
     assert_eq!(r.f.ssh.push_tar(&r.cfg, d.path(), &["f"], "~/x", Duration::from_secs(5)).unwrap_err().kind, SshErrorKind::NeedsSignIn);
     let st = crate::probe::probe(&r.f.ssh, &r.cfg, "1.0.0");
     assert_eq!(st.error.as_ref().map(|e| e.code.as_str()), Some("needs_sign_in"), "{:?}", st.error);
-    assert_eq!(manage::state_of(r.creds.needs_sign_in("big"), Some(&st)), ServerState::NeedsSignIn);
+    assert_eq!(signin::state_of(r.creds.needs_sign_in("big"), Some(&st)), ServerState::NeedsSignIn);
     assert_eq!(r.f.starts(), 1, "ssh was started again");
     // a restart: the flag is read from its file
     let again = SignInFlags::persisted(&r.flags_file);
@@ -308,43 +308,43 @@ fn the_host_key_is_scanned_trusted_only_by_click_and_a_changed_key_is_refused() 
     let e = Env::new();
     let (app, hk, keys, home, work) = paths(&e);
     let ctx = e.ctx(&app, &hk, &keys, &home, &work);
-    let rep = manage::hostkey_scan(&ctx, "Build.Example.test", 22).unwrap();
-    assert_eq!(rep.status, manage::HostKeyState::Unknown);
+    let rep = signin::hostkey_scan(&ctx, "Build.Example.test", 22).unwrap();
+    assert_eq!(rep.status, signin::HostKeyState::Unknown);
     assert_eq!(rep.offered.len(), 1);
     assert!(rep.offered[0].fingerprint.starts_with("SHA256:") && rep.offered[0].randomart.as_deref().is_some_and(|a| a.lines().count() == 11), "{rep:?}");
     // a scan alone writes nothing, and its temporary file is gone
     assert!(!app.exists());
     assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0);
     // a trust request for a fingerprint the server does not offer is refused
-    let other = manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap().offered[0].fingerprint.replace('A', "B");
-    assert!(manage::hostkey_trust(&ctx, "build.example.test", 22, &other).is_err());
+    let other = signin::hostkey_scan(&ctx, "build.example.test", 22).unwrap().offered[0].fingerprint.replace('A', "B");
+    assert!(signin::hostkey_trust(&ctx, "build.example.test", 22, &other).is_err());
     assert!(!app.exists());
     // the click
-    manage::hostkey_trust(&ctx, "build.example.test", 22, &rep.offered[0].fingerprint).unwrap();
+    signin::hostkey_trust(&ctx, "build.example.test", 22, &rep.offered[0].fingerprint).unwrap();
     let text = std::fs::read_to_string(&app).unwrap();
     assert!(text.starts_with("build.example.test ssh-ed25519 ") && text.lines().count() == 1, "{text}");
-    assert_eq!(manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap().status, manage::HostKeyState::Known);
+    assert_eq!(signin::hostkey_scan(&ctx, "build.example.test", 22).unwrap().status, signin::HostKeyState::Known);
     // the server's key changes: refused with a clear code, never replaced
     e.tools.offer(2);
-    let rep = manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap();
-    assert_eq!(rep.status, manage::HostKeyState::Changed);
+    let rep = signin::hostkey_scan(&ctx, "build.example.test", 22).unwrap();
+    assert_eq!(rep.status, signin::HostKeyState::Changed);
     assert_eq!(rep.saved.len(), 1);
     assert_eq!(rep.saved[0].source, "app");
-    let err = manage::hostkey_trust(&ctx, "build.example.test", 22, &rep.offered[0].fingerprint).unwrap_err();
+    let err = signin::hostkey_trust(&ctx, "build.example.test", 22, &rep.offered[0].fingerprint).unwrap_err();
     assert_eq!(err.code, "hostKeyChanged", "{err}");
     assert_eq!(std::fs::read_to_string(&app).unwrap(), text, "a changed key replaced the saved one");
     // forget needs the host typed, and only then removes it (and nothing else)
-    assert_eq!(manage::hostkey_forget(&ctx, "build.example.test", 22, "other.example.test").unwrap_err().code, "typedHostMismatch");
+    assert_eq!(signin::hostkey_forget(&ctx, "build.example.test", 22, "other.example.test").unwrap_err().code, "typedHostMismatch");
     assert_eq!(std::fs::read_to_string(&app).unwrap(), text);
-    let gone = manage::hostkey_forget(&ctx, "build.example.test", 22, "build.example.test").unwrap();
+    let gone = signin::hostkey_forget(&ctx, "build.example.test", 22, "build.example.test").unwrap();
     assert_eq!(gone.len(), 1);
-    assert_eq!(manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap().status, manage::HostKeyState::Unknown);
+    assert_eq!(signin::hostkey_scan(&ctx, "build.example.test", 22).unwrap().status, signin::HostKeyState::Unknown);
     // a key saved in the user's own file is reported with its source and is never edited
     std::fs::write(&hk, format!("{}", intely_ssh_trust::knownhosts::known_hosts_line("build.example.test", 22, &ed_key(9).0, &ed_key(9).1).unwrap())).unwrap();
-    let rep = manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap();
-    assert_eq!((rep.status, rep.saved[0].source), (manage::HostKeyState::Changed, "user"));
+    let rep = signin::hostkey_scan(&ctx, "build.example.test", 22).unwrap();
+    assert_eq!((rep.status, rep.saved[0].source), (signin::HostKeyState::Changed, "user"));
     let before = std::fs::read_to_string(&hk).unwrap();
-    assert!(manage::hostkey_forget(&ctx, "build.example.test", 22, "build.example.test").unwrap().is_empty());
+    assert!(signin::hostkey_forget(&ctx, "build.example.test", 22, "build.example.test").unwrap().is_empty());
     assert_eq!(std::fs::read_to_string(&hk).unwrap(), before);
 }
 
@@ -354,16 +354,16 @@ fn a_jail_refuses_the_scan_and_every_write() {
     let (app, hk, keys, home, work) = paths(&e);
     let ro = Jail::read_only();
     let ctx = Ctx { jail: &ro, ..e.ctx(&app, &hk, &keys, &home, &work) };
-    assert_eq!(manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap_err().code, "jailed");
-    assert_eq!(manage::hostkey_trust(&ctx, "build.example.test", 22, &format!("SHA256:{}", "A".repeat(43))).unwrap_err().code, "jailed");
-    assert_eq!(manage::hostkey_forget(&ctx, "build.example.test", 22, "build.example.test").unwrap_err().code, "jailed");
-    assert_eq!(manage::keygen(&ctx, "big", false).unwrap_err().code, "jailed");
+    assert_eq!(signin::hostkey_scan(&ctx, "build.example.test", 22).unwrap_err().code, "jailed");
+    assert_eq!(signin::hostkey_trust(&ctx, "build.example.test", 22, &format!("SHA256:{}", "A".repeat(43))).unwrap_err().code, "jailed");
+    assert_eq!(signin::hostkey_forget(&ctx, "build.example.test", 22, "build.example.test").unwrap_err().code, "jailed");
+    assert_eq!(signin::keygen(&ctx, "big", false).unwrap_err().code, "jailed");
     assert!(e.tools.names().is_empty(), "a tool was started under the jail: {:?}", e.tools.names());
     assert!(!app.exists() && !keys.exists());
     // the test jail refuses a tool that is not a double and a write outside its fixture root
     let e2e = Jail::e2e(e.root().join("fixture"));
     let ctx = Ctx { jail: &e2e, ..e.ctx(&app, &hk, &keys, &home, &work) };
-    assert_eq!(manage::hostkey_scan(&ctx, "build.example.test", 22).unwrap_err().code, "jailed");
+    assert_eq!(signin::hostkey_scan(&ctx, "build.example.test", 22).unwrap_err().code, "jailed");
 }
 
 #[test]
@@ -372,10 +372,10 @@ fn hostile_hosts_never_reach_a_tool() {
     let (app, hk, keys, home, work) = paths(&e);
     let ctx = e.ctx(&app, &hk, &keys, &home, &work);
     for h in ["-oProxyCommand=x", "a b", "a;b", "a\nb", "", "*", "[::1]"] {
-        assert!(manage::hostkey_scan(&ctx, h, 22).is_err(), "{h:?}");
-        assert!(manage::hostkey_forget(&ctx, h, 22, h).is_err(), "{h:?}");
+        assert!(signin::hostkey_scan(&ctx, h, 22).is_err(), "{h:?}");
+        assert!(signin::hostkey_forget(&ctx, h, 22, h).is_err(), "{h:?}");
     }
-    assert!(manage::hostkey_scan(&ctx, "ok.example.test", 0).is_err());
+    assert!(signin::hostkey_scan(&ctx, "ok.example.test", 0).is_err());
     assert!(e.tools.names().is_empty());
 }
 
@@ -384,7 +384,7 @@ fn a_key_is_generated_private_never_overwritten_and_installed_with_a_one_time_pa
     let e = Env::new();
     let (app, hk, keys, home, work) = paths(&e);
     let ctx = e.ctx(&app, &hk, &keys, &home, &work);
-    let g = manage::keygen(&ctx, "big", false).unwrap();
+    let g = signin::keygen(&ctx, "big", false).unwrap();
     assert_eq!(g.location, "state");
     assert!(g.path.starts_with(keys.to_str().unwrap()) && !g.path.contains("/.ssh/"));
     assert!(g.public_key.starts_with("ssh-ed25519 ") && g.fingerprint.starts_with("SHA256:"));
@@ -393,15 +393,15 @@ fn a_key_is_generated_private_never_overwritten_and_installed_with_a_one_time_pa
         assert_eq!(std::fs::metadata(&g.path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(keys.join("big")).unwrap().permissions().mode() & 0o777, 0o700);
     }
-    assert_eq!(manage::keygen(&ctx, "big", false).unwrap_err().code, "keyExists");
+    assert_eq!(signin::keygen(&ctx, "big", false).unwrap_err().code, "keyExists");
     // in ~/.ssh only when asked
-    let g2 = manage::keygen(&ctx, "big", true).unwrap();
+    let g2 = signin::keygen(&ctx, "big", true).unwrap();
     assert_eq!((g2.location, g2.path.as_str()), ("ssh", home.join(".ssh/intelyide_big_ed25519").to_str().unwrap()));
     // a failing ssh-keygen leaves no half key
     *e.tools.keygen_fails.lock().unwrap() = true;
-    assert_eq!(manage::keygen(&ctx, "other", false).unwrap_err().code, "keyFailed");
+    assert_eq!(signin::keygen(&ctx, "other", false).unwrap_err().code, "keyFailed");
     assert!(!keys.join("other/id_ed25519").exists());
-    assert_eq!(manage::keygen(&ctx, "../x", false).unwrap_err().code, "invalidRequest");
+    assert_eq!(signin::keygen(&ctx, "../x", false).unwrap_err().code, "invalidRequest");
 
     // the install: the server takes the key only after it was installed with the password
     let f = Fake::new();
@@ -410,10 +410,10 @@ fn a_key_is_generated_private_never_overwritten_and_installed_with_a_one_time_pa
     let cfg = ServerCfg { identity_file: Some(g.path.clone()), destination: "dev@big.example.com".into(), port: Some(22), ..test_cfg() };
     let mut ssh = f.ssh.clone();
     ssh.askpass_root = Some(crate::auth::private_root(&f.root.join("askpass")).unwrap());
-    let before = manage::verify(&ssh, &cfg);
+    let before = signin::verify(&ssh, &cfg);
     assert_eq!((before.ok, before.state), (false, ServerState::NeedsSignIn));
     let pw = Password::new(PW).unwrap();
-    assert_eq!(manage::key_install(&ssh, &cfg, &pw).unwrap(), manage::login::Installed::Added);
+    assert_eq!(signin::key_install(&ssh, &cfg, &pw).unwrap(), signin::login::Installed::Added);
     {
         use std::os::unix::fs::PermissionsExt;
         let ak = f.home.join(".ssh/authorized_keys");
@@ -423,15 +423,15 @@ fn a_key_is_generated_private_never_overwritten_and_installed_with_a_one_time_pa
         assert_eq!(text.lines().count(), 1);
         assert!(text.trim().ends_with(" intelyide-big") && text.starts_with("ssh-ed25519 "), "{text}");
     }
-    assert!(manage::verify(&ssh, &cfg).ok);
-    assert_eq!(manage::key_install(&ssh, &cfg, &pw).unwrap(), manage::login::Installed::AlreadyThere);
+    assert!(signin::verify(&ssh, &cfg).ok);
+    assert_eq!(signin::key_install(&ssh, &cfg, &pw).unwrap(), signin::login::Installed::AlreadyThere);
     assert_eq!(std::fs::read_to_string(f.home.join(".ssh/authorized_keys")).unwrap().lines().count(), 1);
     // with a wrong password: one attempt, an error, and nothing was installed or retried
     let f2 = Fake::new();
     f2.require_password("something else");
     let mut ssh2 = f2.ssh.clone();
     ssh2.askpass_root = Some(crate::auth::private_root(&f2.root.join("askpass")).unwrap());
-    let err = manage::key_install(&ssh2, &cfg, &pw).unwrap_err();
+    let err = signin::key_install(&ssh2, &cfg, &pw).unwrap_err();
     assert_eq!(err.code, "auth", "{err}");
     assert_eq!(f2.starts(), 1);
     assert!(!f2.home.join(".ssh/authorized_keys").exists());
@@ -445,35 +445,35 @@ fn the_terminal_command_installs_the_public_key_and_the_keys_in_ssh_are_found() 
     let e = Env::new();
     let (app, hk, keys, home, work) = paths(&e);
     let ctx = e.ctx(&app, &hk, &keys, &home, &work);
-    let g = manage::keygen(&ctx, "big", false).unwrap();
+    let g = signin::keygen(&ctx, "big", false).unwrap();
     let cfg = ServerCfg { identity_file: Some(g.path.clone()), destination: "dev@big.example.com".into(), port: Some(2222), ..test_cfg() };
-    let c = manage::install_command(&cfg).unwrap();
+    let c = signin::install_command(&cfg).unwrap();
     assert!(c.starts_with("cat '") && c.contains(".pub' | ssh -p 2222 dev@big.example.com 'umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys'"), "{c}");
-    assert!(manage::install_command(&test_cfg()).is_err());
+    assert!(signin::install_command(&test_cfg()).is_err());
     // detection: a private key file (by its first line), its .pub gives the type; a plain file, a .pub and a hidden file are not keys
     std::fs::write(home.join(".ssh/id_ed25519"), &format!("{}\nxx\n", begin())).unwrap();
     std::fs::write(home.join(".ssh/id_ed25519.pub"), format!("{} {} me@laptop\n", ed_key(3).0, ed_key(3).1)).unwrap();
     std::fs::write(home.join(".ssh/config"), "Host *\n").unwrap();
     std::fs::write(home.join(".ssh/.hidden"), &format!("{}\n", begin())).unwrap();
-    let d = manage::detect_keys(Some(&home), true);
+    let d = signin::detect_keys(Some(&home), true);
     assert!(d.agent);
     assert_eq!(d.keys.len(), 1, "{d:?}");
     assert_eq!((d.keys[0].name.as_str(), d.keys[0].key_type.as_deref()), ("id_ed25519", Some("ssh-ed25519")));
     assert!(d.keys[0].fingerprint.as_deref().is_some_and(|f| f.starts_with("SHA256:")));
-    assert!(manage::detect_keys(None, false).keys.is_empty());
+    assert!(signin::detect_keys(None, false).keys.is_empty());
 }
 
 #[test]
 fn the_state_follows_the_flag_then_the_last_probe() {
     use crate::probe::{ServerStatus, StatusError};
     let st = |code: Option<&str>, reachable: bool| ServerStatus { reachable, error: code.map(|c| StatusError { code: c.into(), message: "m".into(), hint: None }), ..Default::default() };
-    assert_eq!(manage::state_of(false, None), ServerState::Unknown);
-    assert_eq!(manage::state_of(false, Some(&st(None, true))), ServerState::Connected);
-    assert_eq!(manage::state_of(true, Some(&st(None, true))), ServerState::NeedsSignIn);
-    assert_eq!(manage::state_of(false, Some(&st(Some("host_key_changed"), false))), ServerState::HostKeyChanged);
-    assert_eq!(manage::state_of(false, Some(&st(Some("auth"), false))), ServerState::NeedsSignIn);
-    assert_eq!(manage::state_of(false, Some(&st(Some("refused"), false))), ServerState::Unreachable);
-    assert_eq!(manage::state_of(false, Some(&st(Some("host_key_unknown"), false))), ServerState::Unreachable);
+    assert_eq!(signin::state_of(false, None), ServerState::Unknown);
+    assert_eq!(signin::state_of(false, Some(&st(None, true))), ServerState::Connected);
+    assert_eq!(signin::state_of(true, Some(&st(None, true))), ServerState::NeedsSignIn);
+    assert_eq!(signin::state_of(false, Some(&st(Some("host_key_changed"), false))), ServerState::HostKeyChanged);
+    assert_eq!(signin::state_of(false, Some(&st(Some("auth"), false))), ServerState::NeedsSignIn);
+    assert_eq!(signin::state_of(false, Some(&st(Some("refused"), false))), ServerState::Unreachable);
+    assert_eq!(signin::state_of(false, Some(&st(Some("host_key_unknown"), false))), ServerState::Unreachable);
 }
 
 #[test]

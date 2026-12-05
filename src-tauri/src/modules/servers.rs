@@ -2,8 +2,8 @@
 //! `intely_servers` does the work over the system `ssh` (keys and agent from the person's own `~/.ssh/config`, no password prompt, an
 //! unknown host key is an error with a hint); the runs themselves start in the agent host (`modules::agents` hands it the registry).
 //!
-//! The sign-in of a server (host key, key or password) is managed here by `intely_servers::manage` (a person's click in Settings > Servers; the
-//! agent host never reaches it, see `crates/servers/tests/manage_guard.rs`). A password is only ever in the OS vault, under
+//! The sign-in of a server (host key, key or password) is managed here by `intely_servers::signin` (a person's click in Settings > Servers; the
+//! agent host never reaches it, see `crates/servers/tests/signin_guard.rs`). A password is only ever in the OS vault, under
 //! `servers/<id>/password`, and only ever reaches `ssh` through askpass and a FIFO (`intely_servers::auth`).
 //!
 //! Events: `servers:status {id, status}` when a probe or a setup ended, `servers:setup {id, step, state, message}` while a setup runs,
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use intely_agent_core::api::RunStatus;
 use intely_agent_host::{local_origin, ServerRegistry, ServersSupplier};
 use intely_core::EngineError;
-use intely_servers::manage::{self, ManageError};
+use intely_servers::signin::{self, ManageError};
 use intely_servers::{candidates_for, clone_repo_at, default_path, find_repos, password_key, probe, repo_states_at, resolve_repo_path, setup, slug_from_name, validate_git_url, AuthMode, FoundRepo, Password, PasswordVault, RepoSpec, RepoState, ServerCfg, ServerStatus, SetupEvent, SetupOptions, SignInFlags, Ssh, VaultCredentials, Wanted};
 use intely_settings::secrets::{Secret, SecretStore};
 use intely_settings::SettingsStore;
@@ -34,8 +34,8 @@ const NS: &str = "servers";
 
 /// Everything the sign-in management needs, shared with the blocking threads of the commands.
 pub struct ManageState {
-    paths: manage::Paths,
-    tools: manage::Toolbox,
+    paths: signin::Paths,
+    tools: signin::Toolbox,
     creds: Arc<VaultCredentials>,
     vault: Arc<dyn PasswordVault>,
     secrets: Option<Arc<dyn SecretStore>>,
@@ -45,7 +45,7 @@ pub struct ManageState {
 
 impl ManageState {
     /// Runs one management step with the jail as the process reads it. The caller has called `network_allowed()` first.
-    fn with_ctx<T>(&self, f: impl FnOnce(&manage::Ctx<'_>) -> Result<T, ManageError>) -> Result<T, ManageError> {
+    fn with_ctx<T>(&self, f: impl FnOnce(&signin::Ctx<'_>) -> Result<T, ManageError>) -> Result<T, ManageError> {
         let jail = intely_core::jail::Jail::global();
         self.paths.ensure_private_dirs().map_err(|e| ManageError::new("io", format!("the folder for host keys and keys could not be made: {e}")))?;
         f(&self.tools.ctx(&self.paths, &jail))
@@ -154,7 +154,7 @@ pub fn setup_state(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let dir = control_dir();
     let data_dir = super::workspaces::agent_data_dir();
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
-    let paths = manage::Paths::under(&data_dir, home);
+    let paths = signin::Paths::under(&data_dir, home);
     let secrets = app.try_state::<SettingsState>().and_then(|s| s.parts()).map(|(_, s)| s);
     let vault: Arc<dyn PasswordVault> = match secrets.clone() {
         Some(s) => Arc::new(SecretVault(s)),
@@ -180,7 +180,7 @@ pub fn setup_state(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let known_hosts_problem = ssh.known_hosts_problem.clone();
-    let tools = manage::Toolbox::for_ssh(&ssh.bin);
+    let tools = signin::Toolbox::for_ssh(&ssh.bin);
     let registry = Arc::new(ServerRegistry::new(supplier, ssh, env!("CARGO_PKG_VERSION")));
     let manage = Arc::new(ManageState { paths, tools, creds, vault, secrets, known_hosts_problem });
     app.manage(ServersState { store, manage, registry, setups: Mutex::new(HashSet::new()), list_lock: Mutex::new(()) });
@@ -199,7 +199,7 @@ pub struct ServerView {
     /// Runs on this server that work or wait for you now.
     running: u32,
     /// What the card shows: connected, needs a sign-in, the host key changed, unreachable (`unknown` before the first check).
-    state: manage::ServerState,
+    state: signin::ServerState,
     /// A password is saved in the OS vault for this server (`auth` is `password`).
     password_stored: bool,
     /// The key saved for this host in the app's own known_hosts file.
@@ -223,9 +223,9 @@ fn view_of(state: &ServersState, cfg: ServerCfg, status: Option<ServerStatus>, r
     let m = &state.manage;
     let needs = cfg.auth == AuthMode::Password && m.creds.flags().is_set(&cfg.id);
     ServerView {
-        state: manage::state_of(needs, status.as_ref()),
+        state: signin::state_of(needs, status.as_ref()),
         password_stored: cfg.auth == AuthMode::Password,
-        host_key: manage::saved_host_key(&m.paths.app_known_hosts, &cfg).map(|(key_type, fingerprint)| HostKeyView { key_type, fingerprint }),
+        host_key: signin::saved_host_key(&m.paths.app_known_hosts, &cfg).map(|(key_type, fingerprint)| HostKeyView { key_type, fingerprint }),
         warnings: if m.known_hosts_problem.is_some() { vec!["knownHostsFallback"] } else { Vec::new() },
         cfg,
         status,
@@ -241,7 +241,7 @@ pub async fn servers_list(state: State<'_, ServersState>, agents: State<'_, Agen
         for u in intely_servers::list::split(&read_raw(store)).unusable {
             let (cfg, status) = u.placeholder();
             let mut v = view_of(&state, cfg, Some(status), 0);
-            v.state = manage::ServerState::Unreachable;
+            v.state = signin::ServerState::Unreachable;
             out.push(v);
         }
     }
@@ -419,7 +419,7 @@ pub async fn servers_remove(app: AppHandle, state: State<'_, ServersState>, agen
     blocking(move || {
         let _ = m.vault.remove(&password_key(&rid));
         m.creds.flags().set(&rid, false);
-        manage::remove_generated_key(&m.paths.keys_dir, &rid);
+        signin::remove_generated_key(&m.paths.keys_dir, &rid);
         Ok(())
     })
     .await?;
@@ -716,7 +716,7 @@ fn update_cfg(state: &ServersState, id: &str, f: impl FnOnce(&mut ServerCfg)) ->
 }
 
 fn passwords_supported() -> Res<()> {
-    if manage::capabilities().passwords {
+    if signin::capabilities().passwords {
         Ok(())
     } else {
         Err(err("unsupported", "A password login is not available on this system: use a key (the wizard shows the command that installs it from your own terminal)."))
@@ -725,24 +725,24 @@ fn passwords_supported() -> Res<()> {
 
 /// What can be done without ssh or a process: pure.
 #[tauri::command]
-pub async fn servers_capabilities() -> Res<manage::Capabilities> {
-    Ok(manage::capabilities())
+pub async fn servers_capabilities() -> Res<signin::Capabilities> {
+    Ok(signin::capabilities())
 }
 
 /// The private keys in `~/.ssh` and whether an agent is set. Reads the folder listing and the first line of each file; starts nothing.
 #[tauri::command]
-pub async fn servers_detect_keys(state: State<'_, ServersState>) -> Res<manage::DetectedKeys> {
+pub async fn servers_detect_keys(state: State<'_, ServersState>) -> Res<signin::DetectedKeys> {
     let home = state.manage.paths.home.clone();
     let agent = std::env::var_os("SSH_AUTH_SOCK").is_some_and(|v| !v.is_empty());
-    blocking(move || Ok(manage::detect_keys(home.as_deref(), agent))).await
+    blocking(move || Ok(signin::detect_keys(home.as_deref(), agent))).await
 }
 
 /// Step "Host key": what the server offers, with fingerprint and randomart, and what is saved. Changes nothing and sends no credential.
 #[tauri::command]
-pub async fn servers_hostkey_scan(state: State<'_, ServersState>, host: String, port: u16) -> Res<manage::HostKeyReport> {
+pub async fn servers_hostkey_scan(state: State<'_, ServersState>, host: String, port: u16) -> Res<signin::HostKeyReport> {
     network_allowed()?;
     let m = state.manage.clone();
-    blocking(move || m.with_ctx(|ctx| manage::hostkey_scan(ctx, &host, port)).map_err(merr)).await
+    blocking(move || m.with_ctx(|ctx| signin::hostkey_scan(ctx, &host, port)).map_err(merr)).await
 }
 
 /// The explicit Trust click: saves the key with exactly this fingerprint in the app's own known_hosts file. A changed key is refused.
@@ -750,7 +750,7 @@ pub async fn servers_hostkey_scan(state: State<'_, ServersState>, host: String, 
 pub async fn servers_hostkey_trust(app: AppHandle, state: State<'_, ServersState>, host: String, port: u16, fingerprint: String) -> Res<()> {
     network_allowed()?;
     let m = state.manage.clone();
-    blocking(move || m.with_ctx(|ctx| manage::hostkey_trust(ctx, &host, port, &fingerprint)).map_err(merr)).await?;
+    blocking(move || m.with_ctx(|ctx| signin::hostkey_trust(ctx, &host, port, &fingerprint)).map_err(merr)).await?;
     emit_changed(&app, "");
     Ok(())
 }
@@ -760,24 +760,24 @@ pub async fn servers_hostkey_trust(app: AppHandle, state: State<'_, ServersState
 pub async fn servers_hostkey_forget(app: AppHandle, state: State<'_, ServersState>, host: String, port: u16, typed: String) -> Res<Vec<String>> {
     network_allowed()?;
     let m = state.manage.clone();
-    let gone = blocking(move || m.with_ctx(|ctx| manage::hostkey_forget(ctx, &host, port, &typed)).map_err(merr)).await?;
+    let gone = blocking(move || m.with_ctx(|ctx| signin::hostkey_forget(ctx, &host, port, &typed)).map_err(merr)).await?;
     emit_changed(&app, "");
     Ok(gone)
 }
 
 /// Makes an ed25519 key for this server (the state folder, or `~/.ssh` when asked) and records its path as the entry's `identityFile`.
 #[tauri::command]
-pub async fn servers_keygen(app: AppHandle, state: State<'_, ServersState>, id: String, in_ssh_dir: bool) -> Res<manage::GeneratedKey> {
+pub async fn servers_keygen(app: AppHandle, state: State<'_, ServersState>, id: String, in_ssh_dir: bool) -> Res<signin::GeneratedKey> {
     network_allowed()?;
     server_cfg(&state, &id)?;
     let (m, kid) = (state.manage.clone(), id.clone());
-    let key = blocking(move || m.with_ctx(|ctx| manage::keygen(ctx, &kid, in_ssh_dir)).map_err(merr)).await?;
+    let key = blocking(move || m.with_ctx(|ctx| signin::keygen(ctx, &kid, in_ssh_dir)).map_err(merr)).await?;
     let path = key.path.clone();
     if let Err(e) = update_cfg(&state, &id, move |c| c.identity_file = Some(path)) {
         // the entry could not take the key: the key is not left behind
         let m = state.manage.clone();
         let _ = blocking(move || {
-            manage::remove_generated_key(&m.paths.keys_dir, &id);
+            signin::remove_generated_key(&m.paths.keys_dir, &id);
             Ok(())
         })
         .await;
@@ -795,24 +795,24 @@ pub async fn servers_key_install(state: State<'_, ServersState>, id: String, pas
     let cfg = server_cfg(&state, &id)?;
     let pw = Password::new(password).map_err(|e| err("invalidPassword", e.detail))?;
     let registry = state.registry();
-    blocking(move || manage::key_install(registry.ssh(), &cfg, &pw).map(|_| ()).map_err(merr)).await
+    blocking(move || signin::key_install(registry.ssh(), &cfg, &pw).map(|_| ()).map_err(merr)).await
 }
 
 /// The command for the person's own terminal that installs the entry's public key. Pure.
 #[tauri::command]
 pub async fn servers_install_command(state: State<'_, ServersState>, id: String) -> Res<String> {
     let cfg = server_cfg(&state, &id)?;
-    manage::install_command(&cfg).map_err(merr)
+    signin::install_command(&cfg).map_err(merr)
 }
 
 /// Signs in the entry's own way in one connection and says what the card shows; the answer is also the card's last known status.
 #[tauri::command]
-pub async fn servers_verify(app: AppHandle, state: State<'_, ServersState>, id: String) -> Res<manage::VerifyReport> {
+pub async fn servers_verify(app: AppHandle, state: State<'_, ServersState>, id: String) -> Res<signin::VerifyReport> {
     network_allowed()?;
     let cfg = server_cfg(&state, &id)?;
     let registry = state.registry();
     let report = blocking(move || {
-        let report = manage::verify(registry.ssh(), &cfg);
+        let report = signin::verify(registry.ssh(), &cfg);
         // a good login is followed by the usual look at the server (system, Node, Claude Code, git ...); a bad one is the status
         let status = if report.ok {
             probe(registry.ssh(), &cfg, registry.app_version())
@@ -830,7 +830,7 @@ pub async fn servers_verify(app: AppHandle, state: State<'_, ServersState>, id: 
 /// ONE login attempt with the password. When it works the password is saved in the OS vault (`servers/<id>/password`), the entry becomes a password
 /// login and "Needs sign-in" is cleared; when it does not, nothing changes (and nothing is tried again). The report says what happened.
 #[tauri::command]
-pub async fn servers_password_set(app: AppHandle, state: State<'_, ServersState>, id: String, password: String) -> Res<manage::VerifyReport> {
+pub async fn servers_password_set(app: AppHandle, state: State<'_, ServersState>, id: String, password: String) -> Res<signin::VerifyReport> {
     network_allowed()?;
     passwords_supported()?;
     let cfg = server_cfg(&state, &id)?;
@@ -848,7 +848,7 @@ pub async fn servers_password_set(app: AppHandle, state: State<'_, ServersState>
     let registry = state.registry();
     let (m2, attempt2) = (m.clone(), attempt.clone());
     let report = blocking(move || {
-        let report = manage::password_check(registry.ssh(), &attempt2, &pw);
+        let report = signin::password_check(registry.ssh(), &attempt2, &pw);
         if report.ok {
             m2.vault
                 .set(&password_key(&attempt2.id), &pw)
@@ -981,6 +981,310 @@ pub async fn servers_ssh_command(state: State<'_, ServersState>, id: String) -> 
         Some(p) => format!("ssh -p {p} {}", cfg.destination),
         None => format!("ssh {}", cfg.destination),
     })
+}
+
+// ---- the Servers console: machine health, update, uninstall (a person's clicks; see `intely_servers::manage`) ----------------------------
+
+/// The runs of this IDE that work or wait for you on a server, counted again every time it is called (the update and the uninstall ask twice).
+fn busy_counter(agents: &AgentSlot, id: &str) -> impl Fn() -> u32 + Send + 'static {
+    let host = agents.host().clone();
+    let id = id.to_string();
+    move || {
+        host.list()
+            .iter()
+            .filter(|s| {
+                s.location.as_deref() == Some(id.as_str())
+                    && matches!(s.status, RunStatus::Running | RunStatus::NeedsYou)
+            })
+            .count() as u32
+    }
+}
+
+/// One action at a time per server: setup, update, rollback and uninstall share the slot.
+fn begin_op(state: &ServersState, id: &str) -> Res<()> {
+    if lock(&state.setups).insert(id.to_string()) {
+        Ok(())
+    } else {
+        Err(err(
+            "setupBusy",
+            "another action on this server (set up, update or uninstall) is already running",
+        ))
+    }
+}
+
+fn end_op(state: &ServersState, id: &str) {
+    lock(&state.setups).remove(id);
+}
+
+/// The IDE's own files, staged when this is a development build; `true` = a temporary folder to remove afterwards.
+fn resources_for(data_dir: &Path, id: &str) -> Res<(PathBuf, bool)> {
+    stage_resources(data_dir, id)
+        .map_err(|e| err("stage", format!("cannot prepare the IDE's files: {e}")))
+}
+
+/// The address the health samples belong to: another destination or port is another machine.
+fn health_key(cfg: &ServerCfg) -> String {
+    format!("{}|{:?}", cfg.destination, cfg.port)
+}
+
+/// After an update, a rollback or an uninstall what is known of the server is another picture: look again and tell the windows.
+fn refresh_status(app: &AppHandle, registry: &ServerRegistry, cfg: &ServerCfg) {
+    let status = probe(registry.ssh(), cfg, registry.app_version());
+    registry.set_status(&cfg.id, status.clone());
+    emit_status(app, &cfg.id, &status);
+}
+
+/// Says to the poller whether a card of this server is on screen. The Rust side decides whether anything is read: a hidden card, a server that
+/// needs sign-in, a changed host key and an unreachable server are never asked.
+#[tauri::command]
+pub async fn servers_health_visible(
+    state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
+    id: String,
+    visible: bool,
+) -> Res<super::servers_console::HealthView> {
+    network_allowed()?;
+    let cfg = state
+        .registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    Ok(console.set_visible(&id, &health_key(&cfg), visible))
+}
+
+/// One poll step: reads only when the poller says so (`force` is the person's Retry); otherwise answers with what it has.
+#[tauri::command]
+pub async fn servers_health_poll(
+    state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
+    id: String,
+    force: bool,
+) -> Res<super::servers_console::HealthView> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    let key = health_key(&cfg);
+    match console.begin_poll(&id, &key, force, registry.cached(&id).as_ref()) {
+        super::servers_console::Step::Skip(v) => Ok(*v),
+        super::servers_console::Step::Read => {
+            // (a failed task is a failed read too: the "reading" flag must always be released, or this server would never be asked again)
+            let result = match blocking(move || {
+                Ok(intely_servers::manage::read_health(
+                    registry.ssh(),
+                    &cfg,
+                    super::servers_console::now_ms(),
+                ))
+            })
+            .await
+            {
+                Ok(r) => r,
+                Err(e) => Err(intely_servers::manage::HealthFailure::Script { code: -1, tail: e.message }),
+            };
+            Ok(console.finish_poll(&id, &key, result))
+        }
+    }
+}
+
+/// What an update would do on this server (read-only).
+#[tauri::command]
+pub async fn servers_update_plan(
+    state: State<'_, ServersState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+) -> Res<intely_servers::manage::UpdatePlan> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    let (running, data_dir) = (running_on(&agents, &id), agents.data_dir().to_path_buf());
+    blocking(move || {
+        let (dir, temp) = resources_for(&data_dir, &cfg.id)?;
+        let opts = intely_servers::manage::UpdateOptions {
+            resources_dir: dir.clone(),
+            app_version: registry.app_version().to_string(),
+        };
+        let plan = intely_servers::manage::update_plan(registry.ssh(), &cfg, &opts, running);
+        if temp {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        plan.map_err(|e| err(e.code, e.message))
+    })
+    .await
+}
+
+/// Runs the update the person confirmed (`plan_id` from the plan they saw). Progress goes out as `servers:update {id, step, state, message}`.
+#[tauri::command]
+pub async fn servers_update_apply(
+    app: AppHandle,
+    state: State<'_, ServersState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+    plan_id: String,
+) -> Res<intely_servers::manage::UpdateOutcome> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    begin_op(&state, &id)?;
+    let (busy, data_dir) = (busy_counter(&agents, &id), agents.data_dir().to_path_buf());
+    let result = blocking(move || {
+        let audit = intely_servers::manage::Audit::new(&data_dir);
+        let version = registry.app_version().to_string();
+        let detail = format!("to-{version}");
+        let event = intely_servers::manage::audit_event::UPDATE;
+        let (dir, temp) = resources_for(&data_dir, &cfg.id)?;
+        let outcome = (|| {
+            audit.append(super::servers_console::now_ms(), event, &cfg.id, &detail, "started").map_err(|e| err("audit", e.to_string()))?;
+            let emit = |e: intely_servers::manage::UpdateEvent| {
+                let _ = app.emit("servers:update", serde_json::json!({ "id": cfg.id, "step": e.step, "state": e.state, "message": e.message }));
+            };
+            let opts = intely_servers::manage::UpdateOptions { resources_dir: dir.clone(), app_version: version.clone() };
+            let r = intely_servers::manage::update_apply(registry.ssh(), &cfg, &opts, &plan_id, &busy, &emit);
+            let end = match &r {
+                Ok(_) => "ok".to_string(),
+                Err(e) => format!("failed:{}", e.code),
+            };
+            let _ = audit.append(super::servers_console::now_ms(), event, &cfg.id, &detail, &end);
+            r.map_err(|e| err(e.code, if e.rolled_back { format!("{} The server runs the version it ran before.", e.message) } else { e.message }))
+        })();
+        if temp {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        refresh_status(&app, &registry, &cfg);
+        outcome
+    })
+    .await;
+    end_op(&state, &id);
+    result
+}
+
+/// Goes back to the previous version of the agent files (the rollback copy the last update kept). Idle only.
+#[tauri::command]
+pub async fn servers_update_rollback(
+    app: AppHandle,
+    state: State<'_, ServersState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+) -> Res<String> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    begin_op(&state, &id)?;
+    let (busy, data_dir) = (busy_counter(&agents, &id), agents.data_dir().to_path_buf());
+    let result = blocking(move || {
+        let audit = intely_servers::manage::Audit::new(&data_dir);
+        let event = intely_servers::manage::audit_event::ROLLBACK;
+        audit
+            .append(
+                super::servers_console::now_ms(),
+                event,
+                &cfg.id,
+                "to-previous",
+                "started",
+            )
+            .map_err(|e| err("audit", e.to_string()))?;
+        let r = intely_servers::manage::update_rollback(registry.ssh(), &cfg, &busy);
+        let end = match &r {
+            Ok(_) => "ok".to_string(),
+            Err(e) => format!("failed:{}", e.code),
+        };
+        let _ = audit.append(
+            super::servers_console::now_ms(),
+            event,
+            &cfg.id,
+            "to-previous",
+            &end,
+        );
+        refresh_status(&app, &registry, &cfg);
+        r.map_err(|e| err(e.code, e.message))
+    })
+    .await;
+    end_op(&state, &id);
+    result
+}
+
+/// What an uninstall would remove (read-only), with a one-time confirmation code for the next step.
+#[tauri::command]
+pub async fn servers_uninstall_plan(
+    state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+) -> Res<intely_servers::manage::UninstallPlan> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    let (running, pending) = (running_on(&agents, &id), console.pending.clone());
+    blocking(move || {
+        intely_servers::manage::uninstall_plan(
+            registry.ssh(),
+            &cfg,
+            running,
+            &pending,
+            super::servers_console::now_ms(),
+        )
+        .map_err(|e| err(e.code, e.message))
+    })
+    .await
+}
+
+/// The destructive step. Needs the plan's code, the server's name typed exactly and a real click (`trusted` is the event's `isTrusted`).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn servers_uninstall_run(
+    app: AppHandle,
+    state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
+    agents: State<'_, AgentSlot>,
+    id: String,
+    nonce: String,
+    typed_name: String,
+    include_claude_state: bool,
+    trusted: bool,
+) -> Res<intely_servers::manage::UninstallOutcome> {
+    network_allowed()?;
+    let registry = state.registry();
+    let cfg = registry
+        .cfg(&id)
+        .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    begin_op(&state, &id)?;
+    let (busy, pending, data_dir) = (
+        busy_counter(&agents, &id),
+        console.pending.clone(),
+        agents.data_dir().to_path_buf(),
+    );
+    let result = blocking(move || {
+        let audit = intely_servers::manage::Audit::new(&data_dir);
+        let req = intely_servers::manage::UninstallRequest {
+            nonce,
+            typed_name,
+            include_claude_state,
+            trusted_gesture: trusted,
+        };
+        let r = intely_servers::manage::uninstall_run(
+            registry.ssh(),
+            &cfg,
+            &pending,
+            &audit,
+            &req,
+            &busy,
+            super::servers_console::now_ms(),
+        );
+        if r.is_ok() {
+            refresh_status(&app, &registry, &cfg);
+        }
+        r.map_err(|e| err(e.code, e.message))
+    })
+    .await;
+    end_op(&state, &id);
+    result
 }
 
 #[cfg(test)]

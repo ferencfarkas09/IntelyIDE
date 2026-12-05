@@ -29,7 +29,7 @@ const SSH_ENTRY: [&str; 23] = [
     ".ssh()", ".ready(", "probe(", "setup(", "find_repos(", "clone_repo_at(", "repo_states_at(", "server_changes(", "server_file(",
     "upload_shim(", "exec(", "exec_with(", "push_tar(",
     // the management steps: a connection, or an OpenSSH tool (a process the jail also keeps from starting)
-    "bootstrap_exec(", "bootstrap_command(", "hostkey_scan(", "hostkey_trust(", "hostkey_forget(", "keygen(", "key_install(", "password_check(", "manage::verify(", ".command(",
+    "bootstrap_exec(", "bootstrap_command(", "hostkey_scan(", "hostkey_trust(", "hostkey_forget(", "keygen(", "key_install(", "password_check(", "signin::verify(", ".command(",
 ];
 
 fn root() -> PathBuf {
