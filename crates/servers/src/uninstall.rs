@@ -16,8 +16,8 @@ use crate::audit::{event, Audit};
 use crate::cfg::{validate_remote_path, ServerCfg};
 use crate::quote::sh_quote;
 use crate::ssh::{tail, Ssh, SshError};
-use crate::stream::clean_line;
-use crate::paths::{equal_or_nested, expand_home};
+use crate::stream::{clean_line, clean_text};
+use crate::paths::expand_home;
 use crate::update::{exit_busy, hex, parse_sidecars, IDLE_OR_EXIT, PS_UNKNOWN_MSG, SIDECAR_COUNT};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -387,7 +387,36 @@ fn items_of(l: &Look) -> Vec<PlanItem> {
         .collect()
 }
 
-/// Marks the items that have a configured repository folder (`root`, `repoPaths`) at, inside or around one of their existing paths. Text
+/// `repo` is `path` or inside it: only then does removing `path` take a repository's files. A repository folder that merely contains the
+/// path (a `root` of `~` or `/`) loses nothing, so it does not block.
+fn at_or_inside(repo: &str, path: &str) -> bool {
+    let (repo, path) = (repo.trim_end_matches('/'), path.trim_end_matches('/'));
+    !path.is_empty()
+        && (repo == path || repo.strip_prefix(path).is_some_and(|r| r.starts_with('/')))
+}
+
+/// A saved setting the server's commands would refuse (a `repoPaths` entry saved before the rules were stricter, say) is named here, as its
+/// own error, before anything is sent.
+fn check_cfg(cfg: &ServerCfg) -> Result<(), UninstallError> {
+    for (k, v) in &cfg.repo_paths {
+        if let Err(e) = crate::cfg::validate_repo_path(v) {
+            return Err(fail(
+                "config",
+                format!("the saved repository folder \"{}\" -> \"{}\" is not allowed ({}); change or remove it in the server's settings first", clean_text(k), clean_text(v), e.reason),
+                "",
+            ));
+        }
+    }
+    cfg.validate().map_err(|e| {
+        fail(
+            "config",
+            format!("the server's settings are not valid ({e}); fix them first"),
+            "",
+        )
+    })
+}
+
+/// Marks the items that have a configured repository folder (`root`, `repoPaths`) at or inside one of their existing paths. Text
 /// only, as everywhere in the configuration; `~` is the server's home from the look.
 fn mark_repo_conflicts(items: &mut [PlanItem], cfg: &ServerCfg, home: &str) {
     let repos: Vec<String> = std::iter::once(cfg.root.as_str())
@@ -398,7 +427,7 @@ fn mark_repo_conflicts(items: &mut [PlanItem], cfg: &ServerCfg, home: &str) {
     for it in items.iter_mut() {
         for p in it.paths.iter().filter(|p| p.exists || p.is_link) {
             let abs = expand_home(&p.path, home);
-            if let Some(r) = repos.iter().find(|r| equal_or_nested(r, &abs)) {
+            if let Some(r) = repos.iter().find(|r| at_or_inside(r, &abs)) {
                 it.repo_conflict = Some(r.clone());
                 break;
             }
@@ -431,6 +460,7 @@ pub fn uninstall_plan(
     pending: &Pending,
     now_ms: u64,
 ) -> Result<UninstallPlan, UninstallError> {
+    check_cfg(cfg)?;
     let out = ssh.exec(cfg, &look_script(), T_SHORT).map_err(ssh_fail)?;
     let look = parse_look(&out.stdout_text());
     let home = look.home.clone().ok_or_else(|| {
@@ -525,8 +555,9 @@ rm_one() {{
   done
   if [ -L "$p" ]; then rm -f -- "$p" && echo "removed|$rel" || {{ echo "failed|$rel|the link could not be removed"; rc=1; }}
   elif [ -e "$p" ]; then
-    # the SDK is installed read-only (directories 0555); the owner makes it writable first (no glob, no following of links)
-    chmod -R u+w -- "$p" 2>/dev/null
+    # the SDK is installed read-only (directories 0555); the owner makes it readable, writable and searchable first (no glob, no following of links)
+    # a folder nobody can enter is opened by one pass and its content by the next (a pass does not follow links; 30 levels at most)
+    k=0; while ! chmod -R u+rwX -- "$p" 2>/dev/null && [ "$k" -lt 30 ]; do k=$((k+1)); done
     e=$(rm -rf $rmx -- "$p" 2>&1 >/dev/null | head -n 1 | tr -d '|\r')
     if [ -e "$p" ] || [ -L "$p" ]; then echo "failed|$rel|${{e:-it could not be removed}}"; rc=1; else echo "removed|$rel"; fi
   else echo "absent|$rel"; fi
@@ -593,6 +624,7 @@ pub fn uninstall_run(
         ));
     }
     // the world as it is now, against what the person saw
+    check_cfg(cfg)?;
     let out = ssh.exec(cfg, &look_script(), T_SHORT).map_err(ssh_fail)?;
     let look = parse_look(&out.stdout_text());
     let Some(home) = look.home.clone().filter(|h| home_ok(h)) else {
@@ -963,7 +995,8 @@ mod tests {
         // `rm` that refuses the SDK only
         f.stub(
             "rm",
-            "case \"$*\" in *intely-no-such-folder*) exit 0;; esac\nfor a in \"$@\"; do case \"$a\" in */IntelyIDE) printf 'rm: cannot remove: Permission denied\\033[2J\\n' >&2; exit 1;; esac; done\nexec /bin/rm \"$@\"",
+            // the `--one-file-system` probe goes to the real `rm` (GNU takes the flag, BSD answers "illegal option" and the script falls back)
+            "case \"$*\" in *intely-no-such-folder*) exec /bin/rm \"$@\";; esac\nfor a in \"$@\"; do case \"$a\" in */IntelyIDE) printf 'rm: cannot remove: Permission denied\\033[2J\\n' >&2; exit 1;; esac; done\nexec /bin/rm \"$@\"",
         );
         let r = Rig::new();
         let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap();
@@ -974,6 +1007,134 @@ mod tests {
         assert!(!e.message.contains('\u{1b}') && !e.tail.contains('\u{1b}'), "control characters reach the screen");
         assert!(!f.home.join(".intely").exists() && f.home.join(".local/share/IntelyIDE").exists());
         assert_eq!(r.audit().read().last().unwrap().outcome, "failed:exit-1");
+    }
+
+    #[test]
+    fn a_bsd_rm_without_the_one_file_system_flag_still_removes_everything() {
+        let f = Fake::new();
+        lay_out(&f);
+        // like BSD `rm`: the flag is an illegal option; the script must fall back to no flag and never pass it on
+        f.stub(
+            "rm",
+            "case \"$*\" in *--one-file-system*) echo 'rm: illegal option -- -' >&2; exit 64;; esac\nprintf '%s\\n' \"$*\" >> \"$HOME/rm-calls\"\nexec /bin/rm \"$@\"",
+        );
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap();
+        let out = uninstall_run(
+            &f.ssh,
+            &f.cfg,
+            &r.pending,
+            &r.audit(),
+            &req(&plan, "Big", false),
+            &|| 0,
+            1,
+        )
+        .unwrap();
+        assert!(out.removed.contains(&"~/.intely".to_string()), "{out:?}");
+        assert!(!f.home.join(".intely").exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gnu_rm_gets_the_one_file_system_flag() {
+        let f = Fake::new();
+        lay_out(&f);
+        f.stub(
+            "rm",
+            "printf '%s\\n' \"$*\" >> \"$HOME/rm-calls\"\nexec /bin/rm \"$@\"",
+        );
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap();
+        uninstall_run(
+            &f.ssh,
+            &f.cfg,
+            &r.pending,
+            &r.audit(),
+            &req(&plan, "Big", false),
+            &|| 0,
+            1,
+        )
+        .unwrap();
+        let calls = std::fs::read_to_string(f.home.join("rm-calls")).unwrap_or_default();
+        assert!(calls.contains("-rf --one-file-system -- "), "{calls}");
+    }
+
+    #[test]
+    fn a_folder_inside_the_sdk_that_nobody_can_enter_is_still_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fake::new();
+        lay_out(&f);
+        let deep = f
+            .home
+            .join(".local/share/IntelyIDE/sdk/node_modules/pkg/private");
+        std::fs::create_dir_all(deep.join("inner")).unwrap();
+        std::fs::write(deep.join("inner/a.js"), "x").unwrap();
+        // (the files are given to the plain user first, then the folder is closed)
+        if !f.as_plain_user() {
+            eprintln!("skipped: cannot run the fake server as a plain user here");
+            return;
+        }
+        std::fs::set_permissions(&deep, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap();
+        let out = uninstall_run(
+            &f.ssh,
+            &f.cfg,
+            &r.pending,
+            &r.audit(),
+            &req(&plan, "Big", false),
+            &|| 0,
+            1,
+        );
+        // (whatever the test run does, the folder must not stay locked for the next try)
+        let _ = std::fs::set_permissions(&deep, std::fs::Permissions::from_mode(0o700));
+        out.unwrap();
+        assert!(!f.home.join(".local/share/IntelyIDE").exists());
+    }
+
+    #[test]
+    fn a_root_that_contains_the_ide_folders_does_not_block_the_uninstall() {
+        for root in ["~", "~/", "/"] {
+            let f = Fake::new();
+            lay_out(&f);
+            let mut cfg = f.cfg.clone();
+            cfg.root = root.into();
+            assert!(cfg.validate().is_ok(), "{root}: {:?}", cfg.validate());
+            let r = Rig::new();
+            let plan = uninstall_plan(&f.ssh, &cfg, 0, &r.pending, 0).unwrap();
+            assert!(plan.blocked.is_none(), "{root}: {:?}", plan.blocked);
+            assert!(
+                plan.items.iter().all(|i| i.repo_conflict.is_none()),
+                "{root}"
+            );
+        }
+        assert!(
+            at_or_inside("/h/.intely", "/h/.intely")
+                && at_or_inside("/h/.intely/x/y", "/h/.intely")
+        );
+        assert!(
+            !at_or_inside("/h", "/h/.intely")
+                && !at_or_inside("/", "/h/.intely")
+                && !at_or_inside("/h/.intelyx", "/h/.intely")
+        );
+    }
+
+    #[test]
+    fn a_saved_repository_folder_that_is_now_forbidden_is_named_in_a_typed_error() {
+        let f = Fake::new();
+        lay_out(&f);
+        let mut cfg = f.cfg.clone();
+        cfg.repo_paths
+            .insert("acme/app".into(), "~/.claude/projects/x".into());
+        let r = Rig::new();
+        let e = uninstall_plan(&f.ssh, &cfg, 0, &r.pending, 0).unwrap_err();
+        assert_eq!(e.code, "config", "{e:?}");
+        assert!(
+            e.message.contains("acme/app") && e.message.contains("~/.claude/projects/x"),
+            "{}",
+            e.message
+        );
+        assert!(!e.message.contains("invalid input"), "{}", e.message);
     }
 
     #[test]

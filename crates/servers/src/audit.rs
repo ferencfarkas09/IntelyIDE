@@ -281,7 +281,8 @@ impl Audit {
     /// a healthy record is never set aside.
     pub fn quarantine_if_damaged(&self, ts: u64) -> Result<Option<PathBuf>, AuditError> {
         self.exclusive(|| {
-            if Self::check(&self.text().map_err(AuditError::Damaged)?).is_ok() {
+            // a log that cannot be read (not UTF-8, no permission) is a damaged one: it is the case this button is for
+            if self.text().is_ok_and(|t| Self::check(&t).is_ok()) {
                 return Ok(None);
             }
             self.set_aside(ts).map(Some)
@@ -460,5 +461,26 @@ mod tests {
         let again = a.quarantine_if_damaged(6).unwrap().unwrap();
         assert_ne!(again, aside);
         assert!(aside.exists() && again.exists());
+    }
+
+    #[test]
+    fn a_log_that_is_not_utf8_is_damaged_and_can_be_set_aside() {
+        let d = tempfile::tempdir().unwrap();
+        let a = Audit::new(d.path());
+        a.append(1, event::UPDATE, "big", "v1", "ok").unwrap();
+        let bytes = [b'{', 0xff, 0xfe, b'\n'];
+        fs::write(a.path(), bytes).unwrap();
+        assert!(a.append(2, event::UPDATE, "big", "v1", "ok").is_err());
+        let aside = a
+            .quarantine_if_damaged(9)
+            .unwrap()
+            .expect("an unreadable log is a damaged one");
+        assert_eq!(
+            fs::read(&aside).unwrap(),
+            bytes,
+            "the old file is kept as it was"
+        );
+        assert_eq!(a.verify(), Ok(1));
+        a.append(10, event::UPDATE, "big", "v1", "ok").unwrap();
     }
 }

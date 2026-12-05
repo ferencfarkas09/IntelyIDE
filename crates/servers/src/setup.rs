@@ -4,6 +4,7 @@
 //! Events of the SDK step are replayed after the installer exits (the exec call returns the whole output at once).
 
 use crate::cfg::{valid_version, ServerCfg};
+use crate::claudepin;
 use crate::probe::{probe_facts, status_from_facts, ProbeFacts, ServerStatus};
 use crate::quote::{sh_quote, sh_quote_path_for_remote};
 use crate::ssh::{tail, ExecOut, Ssh, SshError};
@@ -143,9 +144,10 @@ fn prepare_script() -> String {
 
 fn node_script(pin: &NodePin) -> String {
     let (url, sha, file, dir) = (sh_quote(&pin.url), sh_quote(pin.sha256), sh_quote(&pin.file), sh_quote(&pin.dir));
+    let rmrf = claudepin::RMRF;
     format!(
         r#"set -eu
-d="$HOME/.intely"; dl="$d/downloads"
+{rmrf}d="$HOME/.intely"; dl="$d/downloads"
 mkdir -p "$dl"
 f="$dl"/{file}
 command -v xz >/dev/null 2>&1 || {{ echo "xz is needed to unpack Node (install xz-utils)" >&2; exit 14; }}
@@ -156,9 +158,9 @@ if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "$f.part" </dev/nu
 else sum=$(shasum -a 256 "$f.part" </dev/null | awk '{{print $1}}'); fi
 if [ "$sum" != {sha} ]; then rm -f "$f.part"; echo "sha256 mismatch for the Node download: $sum" >&2; exit 13; fi
 mv "$f.part" "$f"
-rm -rf "$d"/{dir}.tmp; mkdir "$d"/{dir}.tmp
+rmrf "$d"/{dir}.tmp; mkdir "$d"/{dir}.tmp
 tar -xJf "$f" -C "$d"/{dir}.tmp --strip-components=1 </dev/null
-rm -rf "$d"/{dir}; mv "$d"/{dir}.tmp "$d"/{dir}
+rmrf "$d"/{dir}; mv "$d"/{dir}.tmp "$d"/{dir}
 rm -f "$d/node"; ln -s {dir} "$d/node"
 rm -f "$f"
 "$d/node/bin/node" --version </dev/null
@@ -168,17 +170,21 @@ rm -f "$f"
 
 fn bundle_prep_script(v: &str) -> String {
     let tmp = sh_quote_path_for_remote(&format!("~/.intely/{v}.tmp"));
-    format!("set -eu\nrm -rf {tmp}\nmkdir -p {tmp}/resources\n")
+    format!(
+        "set -eu\n{}rmrf {tmp}\nmkdir -p {tmp}/resources\n",
+        claudepin::RMRF
+    )
 }
 
 /// Moves the uploaded tree into place and keeps the two newest bundles (the new one always stays).
 fn bundle_finish_script(v: &str) -> String {
     let qv = sh_quote(v);
+    let rmrf = claudepin::RMRF;
     format!(
         r#"set -eu
-d="$HOME/.intely"; v={qv}
+{rmrf}d="$HOME/.intely"; v={qv}
 chmod 600 "$d/$v.tmp/resources/sidecar/index.js" "$d/$v.tmp/resources/sidecar/sdk-install.js"
-rm -rf "$d/$v"
+rmrf "$d/$v"
 mv "$d/$v.tmp" "$d/$v"
 n=1
 for p in $(ls -1t "$d" 2>/dev/null); do
@@ -186,7 +192,7 @@ for p in $(ls -1t "$d" 2>/dev/null); do
   [ "$p" = "$v" ] && continue
   [ -f "$d/$p/resources/sidecar/index.js" ] || continue
   n=$((n+1))
-  if [ "$n" -gt 2 ]; then rm -rf "$d/$p"; fi
+  if [ "$n" -gt 2 ]; then rmrf "$d/$p"; fi
 done
 "#
     )
@@ -691,6 +697,20 @@ mod tests {
         assert_eq!(state_of(&ev, SetupStep::Node), [StepState::Started, StepState::Failed]);
     }
 
+    #[test]
+    fn every_removal_of_a_folder_stays_on_one_file_system_where_rm_can() {
+        let pin = node_pin_for("Linux", "x86_64").expect("a pin");
+        for s in [
+            node_script(&pin),
+            bundle_prep_script("1.0"),
+            bundle_finish_script("1.0"),
+        ] {
+            let bare = s.replace(claudepin::RMRF, "");
+            assert!(!bare.contains("rm -rf") && bare.contains("rmrf "), "{s}");
+            assert!(s.contains("--one-file-system"), "{s}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn claude_step_installs_with_npm_into_the_managed_prefix() {
@@ -710,8 +730,13 @@ mod tests {
         o.install_claude = true;
         let (r, ev) = run(&f, &o);
         if !cfg!(target_os = "linux") {
-            // the pinned install is for Linux servers: elsewhere it says so and the person installs Claude Code themselves
-            assert_eq!(r.unwrap_err().step, SetupStep::Claude);
+            // the pinned install is for Linux servers: a Darwin server skips the step (the set-up goes on) and the person installs Claude Code themselves
+            assert!(r.is_ok(), "{:?}", r.err());
+            assert_eq!(
+                state_of(&ev, SetupStep::Claude).last(),
+                Some(&StepState::Skipped)
+            );
+            assert!(!f.home.join(".intely/claude").exists());
             return;
         }
         assert!(r.unwrap().ready);

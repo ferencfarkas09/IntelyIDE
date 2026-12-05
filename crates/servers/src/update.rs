@@ -537,6 +537,15 @@ pub fn update_plan(
 
 // ---- apply ---------------------------------------------------------------------------------------------------------------------------------
 
+/// Removes the staging folder of a version that did not make it.
+fn rm_tmp_script(v: &str) -> String {
+    format!(
+        "{}rmrf \"$HOME/.intely/\"{}.tmp\n",
+        claudepin::RMRF,
+        sh_quote(v)
+    )
+}
+
 fn tmp_prep_script(v: &str) -> String {
     let (v, rmrf) = (sh_quote(v), claudepin::RMRF);
     format!("set -eu\n{rmrf}d=\"$HOME/.intely\"; v={v}\nmkdir -p \"$d\" && chmod 700 \"$d\"\nrmrf \"$d/$v.tmp\"\nmkdir -p \"$d/$v.tmp/resources\"\n")
@@ -837,11 +846,7 @@ fn run_update(
         "the uploaded files do not match the manifest",
     );
     if let Err(e) = verified {
-        let _ = ssh.exec(
-            cfg,
-            &format!("rm -rf \"$HOME/.intely/\"{}.tmp\n", sh_quote(v)),
-            T_SHORT,
-        );
+        let _ = ssh.exec(cfg, &rm_tmp_script(v), T_SHORT);
         return Err(e);
     }
     ev(
@@ -861,11 +866,7 @@ fn run_update(
         "looking at idleness once more, then switching",
     );
     if let Err(e) = idle(ssh, cfg, busy, S::Switch) {
-        let _ = ssh.exec(
-            cfg,
-            &format!("rm -rf \"$HOME/.intely/\"{}.tmp\n", sh_quote(v)),
-            T_SHORT,
-        );
+        let _ = ssh.exec(cfg, &rm_tmp_script(v), T_SHORT);
         return Err(e);
     }
     if let Err(e) = run(
@@ -879,7 +880,7 @@ fn run_update(
     ) {
         if e.code == "busy" {
             // the server's own last look found an agent: nothing was moved, the staging folder goes
-            let _ = ssh.exec(cfg, &format!("rm -rf \"$HOME/.intely/\"{}.tmp\n", sh_quote(v)), T_SHORT);
+            let _ = ssh.exec(cfg, &rm_tmp_script(v), T_SHORT);
         }
         return Err(e);
     }
@@ -946,7 +947,9 @@ fn run_update(
         );
     } else {
         // the switch is done; the SDK folder is written next, and an agent that started meanwhile must not find it half there
-        idle(ssh, cfg, busy, S::Sdk)?;
+        // the switch already happened: an agent that appeared meanwhile sends the old version back (a server on the new version with no SDK
+        // would look up to date to the next plan)
+        idle(ssh, cfg, busy, S::Sdk).map_err(|e| back(ssh, e))?;
         ev(
             on,
             S::Sdk,
@@ -1147,6 +1150,16 @@ mod tests {
         std::fs::remove_file(res.join("sidecar/bad name")).unwrap();
         std::fs::remove_file(res.join("sidecar/sdk-install.js")).unwrap();
         assert!(local_manifest(&res).is_err());
+    }
+
+    #[test]
+    fn the_staging_folder_is_removed_on_one_file_system_where_rm_can() {
+        for sc in [rm_tmp_script("1.1.0"), tmp_prep_script("1.1.0")] {
+            assert!(
+                !sc.replace(claudepin::RMRF, "").contains("rm -rf") && sc.contains("rmrf "),
+                "{sc}"
+            );
+        }
     }
 
     #[test]
@@ -1493,6 +1506,31 @@ mod tests {
             "1.0.0"
         );
         assert!(ev.iter().any(|e| e.state == StepState::Failed));
+    }
+
+    #[test]
+    fn an_agent_that_appears_after_the_switch_sends_the_old_version_back_before_the_sdk_step() {
+        let f = Fake::new();
+        server_with(&f, &["1.0.0"], Some("1.0.0"));
+        // the new bundle's SDK is missing, so the SDK step is reached
+        let o = opts(f.resources("res", false), "1.1.0");
+        let plan = update_plan(&f.ssh, &f.cfg, &o, 0).unwrap();
+        // idle at the start, a run at the look right before the SDK folder is written (the 4th look: check, switch, then this one)
+        let calls = std::cell::Cell::new(0u32);
+        let busy = || {
+            calls.set(calls.get() + 1);
+            u32::from(calls.get() >= 3)
+        };
+        let e = update_apply(&f.ssh, &f.cfg, &o, &plan.plan_id, &busy, &|_| {}).unwrap_err();
+        assert!(e.step == UpdateStep::Sdk && e.code == "busy", "{e:?}");
+        assert!(e.rolled_back, "{e:?}");
+        assert_eq!(
+            std::fs::read_link(f.home.join(".intely/current"))
+                .unwrap()
+                .to_string_lossy(),
+            "1.0.0"
+        );
+        assert!(!f.home.join("sdk-install-ran").exists());
     }
 
     #[test]

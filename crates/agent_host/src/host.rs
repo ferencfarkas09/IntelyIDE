@@ -1773,9 +1773,19 @@ impl Inner {
         let (resumed, reason) = self.resume_mode_for(&role, &meta);
         role.permission = resumed;
         let native = native.ok_or_else(|| err("cannotResume", "this run has no session to resume"))?;
-        // a run on a server that is brought back takes a place there like a new one
+        // a run on a server that is brought back takes a place there like a new one; as a new run does, it first sets the starting mark of its
+        // folders and then looks for the hold of an update, rollback or uninstall, so one of the two sees the other. The mark stays until the
+        // session is open.
+        let mut _starting = None;
         if let (Some(loc), Some(registry)) = (meta.location.as_deref(), self.cfg.servers.as_ref()) {
             let scfg = registry.cfg(loc).ok_or_else(|| err("serverNotReady", NotReady::Unknown.message()))?;
+            if let Some(r) = &meta.remote {
+                _starting = Some(intely_servers::repolock::begin_run(loc, &r.dirs).map_err(|m| err("repoBusy", m))?);
+            }
+            if registry.is_held(loc) {
+                let name = scfg.name.clone();
+                return Err(err(NotReady::Maintenance(name.clone()).code(), NotReady::Maintenance(name).message()));
+            }
             self.check_server_slot(loc, &scfg.name, scfg.max_agents, Some(agent_id))?;
         }
         if resumed != meta.permission {
