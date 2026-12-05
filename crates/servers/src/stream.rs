@@ -92,6 +92,20 @@ pub fn clean_line(raw: &[u8], max: usize) -> String {
     out
 }
 
+/// Text that a server controls, for a screen: newlines stay, tabs become a space, every other control character (ESC and so ANSI sequences,
+/// DEL, C1) and the bidi and zero-width characters that can disguise text are dropped.
+pub fn clean_text(s: &str) -> String {
+    s.chars()
+        .filter_map(|c| match c {
+            '\n' => Some('\n'),
+            '\t' => Some(' '),
+            c if c.is_control() => None,
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
 impl LineStream {
     pub fn new(max_lines: usize, max_bytes: usize, max_line: usize) -> Self {
         Self {

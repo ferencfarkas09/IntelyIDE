@@ -24,14 +24,21 @@ const T_LONG: Duration = Duration::from_secs(900);
 pub struct PinError {
     pub message: String,
     pub tail: String,
+    /// The server's OS or CPU has no pinned Claude Code binary (exit 15 or 16 of the script): not a failure of the install, a "not here".
+    pub unsupported: bool,
 }
 
 fn err(message: impl Into<String>, t: &str) -> PinError {
     PinError {
         message: message.into(),
         tail: tail(t),
+        unsupported: false,
     }
 }
+
+/// The exit codes of the install script that mean "this server cannot have the pinned CLI".
+const EXIT_NO_CPU: i32 = 15;
+const EXIT_NO_OS: i32 = 16;
 
 /// The pinned version of `<resources>/claude-pin`: one exact `x.y.z` in `package.json` that the lock file's root and package entry agree on.
 pub fn read_pin(resources_dir: &Path) -> Result<String, PinError> {
@@ -73,6 +80,11 @@ pub fn read_pin(resources_dir: &Path) -> Result<String, PinError> {
 pub(crate) const SWAP_LINK: &str = r#"swap_link() { t="$1"; l="$2"; tmp="$l.new.$$"; rm -f "$tmp"; ln -s "$t" "$tmp" && { mv -T "$tmp" "$l" 2>/dev/null || mv -fh "$tmp" "$l"; }; }
 "#;
 
+/// `rmrf`: `rm -rf` that stays on one file system where `rm` knows how (GNU `--one-file-system`), always with `--`.
+pub(crate) const RMRF: &str = r#"rmx=""; if rm -rf --one-file-system -- /intely-no-such-folder >/dev/null 2>&1; then rmx="--one-file-system"; fi
+rmrf() { rm -rf $rmx -- "$@"; }
+"#;
+
 fn node_dir_of(node: &str) -> &str {
     node.rsplit_once('/').map_or("", |(d, _)| d)
 }
@@ -86,14 +98,14 @@ pub fn install_script(node: &str, version: &str) -> String {
     format!(
         r#"set -eu
 PATH={nd}:"$PATH"; export PATH
-{SWAP_LINK}d="$HOME/.intely"; v={v}
+{SWAP_LINK}{RMRF}d="$HOME/.intely"; v={v}
 src="$d/claude-src"; dst="$d/claude-$v"
 [ "$(uname -s)" = Linux ] || {{ echo "the pinned Claude Code install supports Linux servers; install Claude Code yourself on this one" >&2; exit 16; }}
 case "$(uname -m)" in x86_64|amd64) a=x64;; aarch64|arm64) a=arm64;; *) echo "no pinned Claude Code binary for $(uname -m)" >&2; exit 15;; esac
 l=glibc; sfx=""
 if ldd --version 2>&1 </dev/null | grep -qi musl; then l=musl; sfx=-musl; fi
 [ -f "$src/package.json" ] && [ -f "$src/package-lock.json" ] || {{ echo "the pin files were not uploaded" >&2; exit 14; }}
-rm -rf "$dst.tmp"; mkdir -p "$dst.tmp"
+rmrf "$dst.tmp"; mkdir -p "$dst.tmp"
 cp "$src/package.json" "$src/package-lock.json" "$dst.tmp/"
 cd "$dst.tmp"
 npm ci --ignore-scripts --no-audit --no-fund --os=linux --cpu="$a" --libc="$l" </dev/null
@@ -103,10 +115,21 @@ mkdir -p bin; ln -s "../$bin" bin/claude
 out=$("$dst.tmp/bin/claude" --version </dev/null 2>&1) || {{ echo "claude --version failed: $out" >&2; exit 18; }}
 case "$out" in *"$v"*) ;; *) echo "claude --version said '$out', not the pinned $v" >&2; exit 19;; esac
 cd "$d"
-rm -rf "$dst"; mv "$dst.tmp" "$dst"
-if [ -e claude ] && [ ! -L claude ]; then rm -rf claude.old; mv claude claude.old; fi
+rmrf "$dst"; mv "$dst.tmp" "$dst"
+if [ -e claude ] && [ ! -L claude ]; then rmrf claude.old; mv claude claude.old; fi
+oldt=$(readlink "$d/claude" 2>/dev/null || true); oldt=${{oldt##*/}}
 swap_link "claude-$v" "$d/claude"
-rm -rf "$src"
+# the one before stays as the way back; every other `claude-<version>` folder goes (they are ~200 MB each)
+case "$oldt" in claude-[0-9]*) case "$oldt" in *[!A-Za-z0-9._+-]*|"claude-$v") ;; *) [ -d "$d/$oldt" ] && swap_link "$oldt" "$d/claude.previous";; esac;; esac
+prevt=$(readlink "$d/claude.previous" 2>/dev/null || true); prevt=${{prevt##*/}}
+for p in "$d"/claude-[0-9]*; do
+  [ -d "$p" ] && [ ! -L "$p" ] || continue
+  b=${{p##*/}}
+  case "$b" in *.tmp|*.old|*[!A-Za-z0-9._+-]*) continue;; esac
+  if [ "$b" = "claude-$v" ] || [ "$b" = "$prevt" ]; then continue; fi
+  rmrf "$p"
+done
+rmrf "$src"
 "$d/claude/bin/claude" --version </dev/null
 "#
     )
@@ -147,6 +170,15 @@ pub fn install(
         .map_err(|e| err(e.to_string(), &e.detail))?;
     if !out.success() {
         let both = format!("{}\n{}", out.stderr, out.stdout_text());
+        if out.code == EXIT_NO_OS || out.code == EXIT_NO_CPU {
+            return Err(PinError {
+                unsupported: true,
+                ..err(
+                    "this server's system has no pinned Claude Code install (Linux on x86-64 or arm64 only); install Claude Code there yourself",
+                    &both,
+                )
+            });
+        }
         return Err(err(
             format!(
                 "installing Claude Code {version} failed (exit {})",
@@ -253,5 +285,46 @@ mod tests {
         assert!(e.tail.contains("not the pinned"), "{e:?}");
         assert!(!g.home.join(".intely/claude").exists());
         assert!(!g.home.join(".intely/claude-2.1.332").exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn old_claude_folders_are_pruned_and_the_one_before_stays_as_the_way_back() {
+        use crate::testkit::*;
+        let f = Fake::new();
+        for v in ["2.1.330", "2.1.331", "2.1.332"] {
+            f.stub("npm", &npm_stub(v));
+            install(&f.ssh, &f.cfg, pin_dir(v, v).path(), "/usr/bin/node").unwrap();
+        }
+        let d = f.home.join(".intely");
+        assert!(d.join("claude-2.1.332/bin/claude").exists() && d.join("claude-2.1.331/bin/claude").exists());
+        assert!(!d.join("claude-2.1.330").exists(), "the oldest copy (about 200 MB) is gone");
+        assert_eq!(std::fs::read_link(d.join("claude")).unwrap().to_string_lossy(), "claude-2.1.332");
+        assert_eq!(std::fs::read_link(d.join("claude.previous")).unwrap().to_string_lossy(), "claude-2.1.331");
+        // reinstalling the same version changes nothing
+        install(&f.ssh, &f.cfg, pin_dir("2.1.332", "2.1.332").path(), "/usr/bin/node").unwrap();
+        assert!(d.join("claude-2.1.331").exists());
+        // something else in the folder is not ours to prune
+        std::fs::create_dir_all(d.join("claude-notes")).unwrap();
+        std::fs::create_dir_all(d.join("node")).unwrap();
+        f.stub("npm", &npm_stub("2.1.333"));
+        install(&f.ssh, &f.cfg, pin_dir("2.1.333", "2.1.333").path(), "/usr/bin/node").unwrap();
+        assert!(d.join("claude-notes").exists() && d.join("node").exists() && !d.join("claude-2.1.331").exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_server_of_another_kind_is_unsupported_not_failed() {
+        use crate::testkit::*;
+        let f = Fake::new();
+        f.stub("uname", "case \"$1\" in -s) echo Darwin;; *) exec /usr/bin/uname \"$@\";; esac");
+        let e = install(&f.ssh, &f.cfg, pin_dir("2.1.332", "2.1.332").path(), "/srv/nonode/node").unwrap_err();
+        assert!(e.unsupported, "{e:?}");
+        f.stub("uname", "case \"$1\" in -m) echo riscv64;; *) exec /usr/bin/uname \"$@\";; esac");
+        assert!(install(&f.ssh, &f.cfg, pin_dir("2.1.332", "2.1.332").path(), "/srv/nonode/node").unwrap_err().unsupported);
+        // a real failure is not "unsupported"
+        f.stub("uname", "exec /usr/bin/uname \"$@\"");
+        f.stub("npm", "exit 1");
+        assert!(!install(&f.ssh, &f.cfg, pin_dir("2.1.332", "2.1.332").path(), "/srv/nonode/node").unwrap_err().unsupported);
     }
 }

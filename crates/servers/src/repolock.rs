@@ -81,6 +81,11 @@ pub fn begin_run(server: &str, dirs: &[String]) -> Result<StartGuard, String> {
     Ok(StartGuard { keys })
 }
 
+/// How many runs are starting on `server` right now (marked, not yet registered): the server is not idle while there are any.
+pub fn starting_on(server: &str) -> usize {
+    state().starting.iter().filter(|(s, _)| s == server).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +103,15 @@ mod tests {
         assert!(lock_for_transfer("lock-s1", "/srv/other").is_ok());
         drop(g);
         assert!(lock_for_transfer("lock-s1", "/srv/app").is_ok());
+    }
+
+    #[test]
+    fn starting_runs_are_counted_per_server() {
+        assert_eq!(starting_on("lock-s9"), 0);
+        let g = begin_run("lock-s9", &["/srv/a".into(), "/srv/b".into()]).unwrap();
+        assert_eq!(starting_on("lock-s9"), 2);
+        assert_eq!(starting_on("lock-s8"), 0);
+        drop(g);
+        assert_eq!(starting_on("lock-s9"), 0);
     }
 }

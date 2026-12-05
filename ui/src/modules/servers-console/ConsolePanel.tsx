@@ -1,8 +1,10 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { ipc } from "../../ipc";
+import type { AuditView } from "../../ipc/serversConsole";
 import { t } from "../../i18n";
 import type { ServerView } from "../../ipc/servers";
 import { openSettings } from "../../platform/settings";
-import { Badge, Button, EmptyState, RefreshCw, Server, Settings, Skeleton, StatusDot } from "../../ui-kit";
+import { Badge, Button, CircleAlert, Dialog, EmptyState, Icon, RefreshCw, Server, Settings, Skeleton, StatusDot } from "../../ui-kit";
 import { loaded, loadError, loadServers, servers } from "../servers/store";
 import { MachineCard } from "./MachineCard";
 import { UninstallDialog } from "./UninstallDialog";
@@ -42,7 +44,23 @@ export default function ConsolePanel() {
   const [updating, setUpdating] = createSignal<string | undefined>(undefined);
   const [uninstalling, setUninstalling] = createSignal<string | undefined>(undefined);
   let grid: HTMLUListElement | undefined;
-  onMount(() => void loadServers());
+  const [audit, setAudit] = createSignal<AuditView | undefined>(undefined);
+  const [confirming, setConfirming] = createSignal(false);
+  const [auditError, setAuditError] = createSignal<string | undefined>(undefined);
+  const lookAtAudit = () => void ipc.serversConsole.auditStatus().then(setAudit, () => setAudit(undefined));
+  onMount(() => {
+    void loadServers();
+    lookAtAudit();
+  });
+  const setAside = async (e: MouseEvent) => {
+    setAuditError(undefined);
+    try {
+      setAudit(await ipc.serversConsole.auditReset(e.isTrusted));
+      setConfirming(false);
+    } catch (err) {
+      setAuditError((err as { message?: string } | null)?.message ?? String(err));
+    }
+  };
 
   const enabled = createMemo(() => servers().filter((s) => s.cfg.enabled));
   const summary = createMemo(() => {
@@ -111,6 +129,40 @@ export default function ConsolePanel() {
         </div>
       </header>
 
+      <Show when={audit()?.damaged}>
+        {(d) => (
+          <div class="srvc-callout" data-tone="danger" role="alert">
+            <Icon icon={CircleAlert} size={16} />
+            <span>
+              <strong>{t("srvc.audit.title")}</strong> {t("srvc.audit.body", { line: d()[0], why: d()[1] })}
+            </span>
+            <Button size="sm" variant="secondary" onClick={() => setConfirming(true)}>
+              {t("srvc.audit.action")}
+            </Button>
+          </div>
+        )}
+      </Show>
+      <Dialog
+        open={confirming()}
+        onClose={() => setConfirming(false)}
+        role="alertdialog"
+        size="sm"
+        title={t("srvc.audit.confirmTitle")}
+        description={t("srvc.audit.confirmBody")}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirming(false)} data-autofocus>
+              {t("srvc.cancel")}
+            </Button>
+            <Button variant="danger" onClick={(e) => void setAside(e)}>
+              {t("srvc.audit.confirm")}
+            </Button>
+          </>
+        }
+      >
+        <Show when={auditError()}>{(m) => <p class="srvc-callout" data-tone="danger" role="alert">{m()}</p>}</Show>
+      </Dialog>
+
       <Show when={loaded()} fallback={<div class="srvc-loading" aria-busy="true"><Skeleton height={64} /><Skeleton height={64} /></div>}>
         <Show when={loadError()}>{(m) => <p class="srvc-callout" data-tone="danger" role="alert">{m()}</p>}</Show>
         <Show
@@ -155,8 +207,8 @@ export default function ConsolePanel() {
         </Show>
       </Show>
 
-      <Show when={find(updating())}>{(v) => <UpdateDialog server={v()} open onClose={() => setUpdating(undefined)} />}</Show>
-      <Show when={find(uninstalling())}>{(v) => <UninstallDialog server={v()} open onClose={() => setUninstalling(undefined)} />}</Show>
+      <Show when={find(updating())}>{(v) => <UpdateDialog server={v()} open onClose={() => { setUpdating(undefined); lookAtAudit(); }} />}</Show>
+      <Show when={find(uninstalling())}>{(v) => <UninstallDialog server={v()} open onClose={() => { setUninstalling(undefined); lookAtAudit(); }} />}</Show>
     </section>
   );
 }

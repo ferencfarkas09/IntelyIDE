@@ -14,5 +14,5 @@ pub use host::{repo_files, AgentHost, AnswerExtra, CreatedHook, HostSink, SetMod
 pub use host::{local_origin, ProbeReport, PROBE_ROLE};
 pub use host::{CheckpointSettings, ConfigCopy, RepoCheckpoint, RepoCheckpointPlan, RepoCheckpointRestore, RunCheckpoint};
 pub use intely_agent_gate::rewind::FileDiff as CheckpointFileDiff;
-pub use remote::{NotReady, ServerRegistry, ServersSupplier};
+pub use remote::{Maintenance, NotReady, ServerRegistry, ServersSupplier};
 pub use run::{RemoteDirs, RepoRef, RunPicks, TeamRun};

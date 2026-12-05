@@ -604,6 +604,8 @@ pub fn run() {
             modules::servers::servers_update_rollback,
             modules::servers::servers_uninstall_plan,
             modules::servers::servers_uninstall_run,
+            modules::servers::servers_audit_status,
+            modules::servers::servers_audit_reset,
             modules::viewers::viewers_stat,
             modules::viewers::viewers_read_range,
             modules::viewers::viewers_open_external,

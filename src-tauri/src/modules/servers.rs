@@ -9,7 +9,7 @@
 //! Events: `servers:status {id, status}` when a probe or a setup ended, `servers:setup {id, step, state, message}` while a setup runs,
 //! `servers:changed {id}` when something the list shows changed (the state, a host key, the auth); `id` is empty when it may be any server.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -100,7 +100,8 @@ pub struct ServersState {
     manage: Arc<ManageState>,
     registry: Arc<ServerRegistry>,
     /// Ids whose setup is running (one at a time per server).
-    setups: Mutex<HashSet<String>>,
+    /// (each one also holds the server in the registry: no run starts on it meanwhile)
+    setups: Mutex<HashMap<String, intely_agent_host::Maintenance>>,
     /// Serialises read-modify-write of the list.
     list_lock: Mutex<()>,
 }
@@ -187,7 +188,7 @@ pub fn setup_state(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let tools = signin::Toolbox::for_ssh(&ssh.bin);
     let registry = Arc::new(ServerRegistry::new(supplier, ssh, env!("CARGO_PKG_VERSION")));
     let manage = Arc::new(ManageState { paths, tools, creds, vault, secrets, known_hosts_problem });
-    app.manage(ServersState { store, manage, registry, setups: Mutex::new(HashSet::new()), list_lock: Mutex::new(()) });
+    app.manage(ServersState { store, manage, registry, setups: Mutex::new(HashMap::new()), list_lock: Mutex::new(()) });
     Ok(())
 }
 
@@ -422,7 +423,7 @@ fn emit_changed(app: &AppHandle, id: &str) {
 }
 
 #[tauri::command]
-pub async fn servers_remove(app: AppHandle, state: State<'_, ServersState>, agents: State<'_, AgentSlot>, id: String) -> Res<()> {
+pub async fn servers_remove(app: AppHandle, state: State<'_, ServersState>, console: State<'_, super::servers_console::ConsoleState>, agents: State<'_, AgentSlot>, id: String) -> Res<()> {
     let store = state_store(&state)?.clone();
     // (a run that works or waits for you holds the server; finished runs give up their sessions, and the connection is closed with the entry)
     let (host, rid) = (agents.host().clone(), id.clone());
@@ -434,6 +435,8 @@ pub async fn servers_remove(app: AppHandle, state: State<'_, ServersState>, agen
         write_list(&store, &list, &[id.as_str()])?;
         state.registry.forget(&id);
     }
+    // the health samples, the poller and the open uninstall plan of the server go with it
+    console.forget_server(&id);
     // what the app kept for the server goes with it: the saved password, the sign-in flag and a key it generated in its own folder (a key in ~/.ssh stays)
     let (m, rid) = (state.manage.clone(), id.clone());
     let deleted = blocking(move || {
@@ -505,9 +508,7 @@ pub async fn servers_setup(app: AppHandle, state: State<'_, ServersState>, agent
     network_allowed()?;
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
-    if !lock(&state.setups).insert(id.clone()) {
-        return Err(err("setupBusy", "a setup of this server is already running"));
-    }
+    begin_op(&state, &id)?;
     let data_dir = agents.data_dir().to_path_buf();
     let app2 = app.clone();
     let id2 = id.clone();
@@ -537,7 +538,7 @@ pub async fn servers_setup(app: AppHandle, state: State<'_, ServersState>, agent
         Ok(())
     })
     .await;
-    lock(&state.setups).remove(&id);
+    end_op(&state, &id);
     result
 }
 
@@ -1011,30 +1012,40 @@ fn busy_counter(agents: &AgentSlot, id: &str) -> impl Fn() -> u32 + Send + 'stat
     let host = agents.host().clone();
     let id = id.to_string();
     move || {
-        host.list()
+        // runs that work or wait, and runs that are starting (marked, not registered yet)
+        let live = host
+            .list()
             .iter()
             .filter(|s| {
                 s.location.as_deref() == Some(id.as_str())
                     && matches!(s.status, RunStatus::Running | RunStatus::NeedsYou)
             })
-            .count() as u32
+            .count();
+        (live + intely_servers::repolock::starting_on(&id)) as u32
     }
 }
 
-/// One action at a time per server: setup, update, rollback and uninstall share the slot.
+/// One action at a time per server: setup, update, rollback and uninstall share the slot. Holding it also marks the server in the registry, so that
+/// no run starts there until the action is over (the agent host refuses with `serverMaintenance`).
 fn begin_op(state: &ServersState, id: &str) -> Res<()> {
-    if lock(&state.setups).insert(id.to_string()) {
-        Ok(())
-    } else {
-        Err(err(
-            "setupBusy",
-            "another action on this server (set up, update or uninstall) is already running",
-        ))
+    let mut ops = lock(&state.setups);
+    let busy = || err("setupBusy", "another action on this server (set up, update or uninstall) is already running");
+    if ops.contains_key(id) {
+        return Err(busy());
     }
+    let mark = state.registry.hold(id).ok_or_else(busy)?;
+    ops.insert(id.to_string(), mark);
+    Ok(())
 }
 
 fn end_op(state: &ServersState, id: &str) {
     lock(&state.setups).remove(id);
+}
+
+/// The audit error as the screen needs it: a damaged record has a code of its own, which has a button.
+fn audit_err(e: intely_servers::manage::AuditError) -> EngineError {
+    let code = if matches!(e, intely_servers::manage::AuditError::Damaged(_)) { "auditDamaged" } else { "audit" };
+    err(code, e.to_string())
 }
 
 /// The IDE's own files, staged when this is a development build; `true` = a temporary folder to remove afterwards.
@@ -1140,6 +1151,7 @@ pub async fn servers_update_plan(
 pub async fn servers_update_apply(
     app: AppHandle,
     state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
     agents: State<'_, AgentSlot>,
     id: String,
     plan_id: String,
@@ -1151,14 +1163,14 @@ pub async fn servers_update_apply(
         .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     begin_op(&state, &id)?;
     let (busy, data_dir) = (busy_counter(&agents, &id), agents.data_dir().to_path_buf());
+    let audit = console.audit(&data_dir);
     let result = blocking(move || {
-        let audit = intely_servers::manage::Audit::new(&data_dir);
         let version = registry.app_version().to_string();
         let detail = format!("to-{version}");
         let event = intely_servers::manage::audit_event::UPDATE;
         let (dir, temp) = resources_for(&data_dir, &cfg.id)?;
         let outcome = (|| {
-            audit.append(super::servers_console::now_ms(), event, &cfg.id, &detail, "started").map_err(|e| err("audit", e.to_string()))?;
+            audit.append(super::servers_console::now_ms(), event, &cfg.id, &detail, "started").map_err(audit_err)?;
             let emit = |e: intely_servers::manage::UpdateEvent| {
                 let _ = app.emit("servers:update", serde_json::json!({ "id": cfg.id, "step": e.step, "state": e.state, "message": e.message }));
             };
@@ -1187,6 +1199,7 @@ pub async fn servers_update_apply(
 pub async fn servers_update_rollback(
     app: AppHandle,
     state: State<'_, ServersState>,
+    console: State<'_, super::servers_console::ConsoleState>,
     agents: State<'_, AgentSlot>,
     id: String,
 ) -> Res<String> {
@@ -1197,8 +1210,8 @@ pub async fn servers_update_rollback(
         .ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     begin_op(&state, &id)?;
     let (busy, data_dir) = (busy_counter(&agents, &id), agents.data_dir().to_path_buf());
+    let audit = console.audit(&data_dir);
     let result = blocking(move || {
-        let audit = intely_servers::manage::Audit::new(&data_dir);
         let event = intely_servers::manage::audit_event::ROLLBACK;
         audit
             .append(
@@ -1208,7 +1221,7 @@ pub async fn servers_update_rollback(
                 "to-previous",
                 "started",
             )
-            .map_err(|e| err("audit", e.to_string()))?;
+            .map_err(audit_err)?;
         let r = intely_servers::manage::update_rollback(registry.ssh(), &cfg, &busy);
         let end = match &r {
             Ok(_) => "ok".to_string(),
@@ -1281,8 +1294,8 @@ pub async fn servers_uninstall_run(
         console.pending.clone(),
         agents.data_dir().to_path_buf(),
     );
+    let audit = console.audit(&data_dir);
     let result = blocking(move || {
-        let audit = intely_servers::manage::Audit::new(&data_dir);
         let req = intely_servers::manage::UninstallRequest {
             nonce,
             typed_name,
@@ -1298,14 +1311,44 @@ pub async fn servers_uninstall_run(
             &busy,
             super::servers_console::now_ms(),
         );
-        if r.is_ok() {
-            refresh_status(&app, &registry, &cfg);
-        }
+        // what is known of the server is another picture after an attempt too: a removal that stopped half way left half of it
+        refresh_status(&app, &registry, &cfg);
         r.map_err(|e| err(e.code, e.message))
     })
     .await;
     end_op(&state, &id);
     result
+}
+
+/// Whether the record of changes to servers (`servers-audit.jsonl`) is intact.
+#[tauri::command]
+pub async fn servers_audit_status(
+    console: State<'_, super::servers_console::ConsoleState>,
+    agents: State<'_, AgentSlot>,
+) -> Res<super::servers_console::AuditView> {
+    let audit = console.audit(agents.data_dir());
+    blocking(move || Ok(super::servers_console::audit_view(&audit))).await
+}
+
+/// Sets a damaged record aside (the old file is kept, renamed) and starts a new chain. Only a person's click, and only when it is damaged.
+#[tauri::command]
+pub async fn servers_audit_reset(
+    console: State<'_, super::servers_console::ConsoleState>,
+    agents: State<'_, AgentSlot>,
+    trusted: bool,
+) -> Res<super::servers_console::AuditView> {
+    if !trusted {
+        return Err(err("gesture", "the damaged record is only set aside by a click of yours in the app"));
+    }
+    let audit = console.audit(agents.data_dir());
+    blocking(move || {
+        audit
+            .quarantine_if_damaged(super::servers_console::now_ms())
+            .map_err(audit_err)?
+            .ok_or_else(|| err("auditIntact", "the record of changes is not damaged; nothing was set aside"))?;
+        Ok(super::servers_console::audit_view(&audit))
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -212,7 +212,8 @@ pub fn parse_sdk_lines(stdout: &str) -> (Vec<String>, Option<Result<String, Stri
     for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         let Some(o) = v.as_object() else { continue };
-        let s = |k: &str| o.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        // what the server's installer says reaches a screen: no escape sequences, no bidi tricks
+        let s = |k: &str| o.get(k).and_then(|x| x.as_str()).map(|x| crate::stream::clean_line(x.as_bytes(), 400));
         match o.get("result").and_then(|r| r.as_str()) {
             Some("ok") => result = Some(Ok(s("version").map_or("SDK installed".into(), |x| format!("SDK {x}")))),
             Some("error") => {
@@ -403,8 +404,12 @@ fn run_setup(
     } else if let Some(node) = &node_path {
         ev(on, S::Claude, T::Started, "installing the Claude CLI");
         // the IDE's own pin (exact version, lock file with hashes, no install scripts), not whatever the registry serves today
-        let said = crate::claudepin::install(ssh, cfg, &opts.resources_dir, node).map_err(|e| fail(S::Claude, e.message, &e.tail))?;
-        ev(on, S::Claude, T::Done, format!("the pinned Claude CLI is installed in ~/.intely/claude ({said})"));
+        match crate::claudepin::install(ssh, cfg, &opts.resources_dir, node) {
+            Ok(said) => ev(on, S::Claude, T::Done, format!("the pinned Claude CLI is installed in ~/.intely/claude ({said})")),
+            // a server of another kind (macOS, an unusual CPU) cannot have the pinned CLI: that is a skipped step, not a failed set-up
+            Err(e) if e.unsupported => ev(on, S::Claude, T::Skipped, e.message),
+            Err(e) => return Err(fail(S::Claude, e.message, &e.tail)),
+        }
     } else {
         return Err(fail(S::Claude, "Node and npm are needed to install the Claude CLI", ""));
     }
@@ -718,6 +723,40 @@ mod tests {
             "the unpinned install is gone: {args}"
         );
         assert!(f.home.join(".intely/claude/bin/claude").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_cannot_have_the_pinned_claude_skips_that_step_and_the_setup_goes_on() {
+        let f = Fake::new();
+        f.stub_node("v24.9.0");
+        f.stub("npm", "exit 99");
+        // a macOS server: the pinned Linux install says so (exit 16) and everything else of the set-up stands
+        f.stub("uname", "case \"$1\" in -s) echo Darwin;; *) exec /usr/bin/uname \"$@\";; esac");
+        let res = f.resources("res", true);
+        let mut o = opts(&f, res);
+        o.install_sdk = false;
+        o.install_claude = true;
+        let (r, ev) = run(&f, &o);
+        assert!(r.is_ok(), "{:?}", r.err());
+        let st = state_of(&ev, SetupStep::Claude);
+        assert_eq!(st.last(), Some(&StepState::Skipped), "{st:?}");
+        assert!(!st.contains(&StepState::Failed));
+        let msg = ev.iter().find(|e| e.step == SetupStep::Claude && e.state == StepState::Skipped).unwrap();
+        assert!(msg.message.contains("no pinned Claude Code install"), "{}", msg.message);
+        assert!(!f.home.join(".intely/claude").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_the_sdk_installer_prints_is_cleaned_for_the_screen() {
+        let line = "{\"result\":\"error\",\"code\":\"disk\",\"detail\":\"full\\u001b[2J \\u202egnp.exe\"}";
+        let (_, r) = parse_sdk_lines(line);
+        let why = r.unwrap().unwrap_err();
+        assert!(!why.contains('\u{1b}') && !why.contains('\u{202e}'), "{why:?}");
+        assert!(why.starts_with("disk full"), "{why:?}");
+        let (p, _) = parse_sdk_lines("{\"stage\":\"dl\\u0007\",\"detail\":\"x\\u200b\"}");
+        assert_eq!(p, ["dl: x"]);
     }
 
     #[cfg(unix)]

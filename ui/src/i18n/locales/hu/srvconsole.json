@@ -113,5 +113,14 @@
   "srvc.un.done": "{n, plural, one {# mappa törölve} other {# mappa törölve}}.",
   "srvc.un.item.intely": "Az IDE ügynökfájljai, a Node.js és a rögzített Claude Code",
   "srvc.un.item.sdk": "A telepített Agent SDK",
-  "srvc.un.item.claude_state": "A Claude Code saját mappája és beállításai"
+  "srvc.un.item.claude_state": "A Claude Code saját mappája és beállításai",
+  "srvc.un.repoConflict": "A szerver egyik tárház-mappája ({path}) ebben a mappában van, ezért nem törölhető.",
+  "srvc.un.failedAgain": "Újra megnézem",
+  "srvc.audit.title": "A szerverváltozások naplója sérült",
+  "srvc.audit.body": "A frissítés, a visszaállítás és az eltávolítás szünetel, amíg félre nem teszed. A régi fájl érintetlenül megmarad, és új napló indul. (Sérülés a(z) {line}. sorban: {why}.)",
+  "srvc.audit.action": "A sérült napló félretétele",
+  "srvc.audit.confirmTitle": "Félreteszed a sérült naplót?",
+  "srvc.audit.confirmBody": "A régi fájl átnevezve az alkalmazás mappájában marad. Az új napló egy erről szóló sorral indul.",
+  "srvc.audit.confirm": "Félreteszem",
+  "srvc.audit.done": "Új napló indult."
 }

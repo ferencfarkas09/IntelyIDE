@@ -17,7 +17,8 @@ use crate::cfg::{validate_remote_path, ServerCfg};
 use crate::quote::sh_quote;
 use crate::ssh::{tail, Ssh, SshError};
 use crate::stream::clean_line;
-use crate::update::hex;
+use crate::paths::{equal_or_nested, expand_home};
+use crate::update::{exit_busy, hex, parse_sidecars, IDLE_OR_EXIT, PS_UNKNOWN_MSG, SIDECAR_COUNT};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -87,6 +88,9 @@ pub struct PlanItem {
     pub item: Item,
     pub optional: bool,
     pub paths: Vec<PlanPath>,
+    /// A repository folder of this server (its `root` or a `repoPaths` entry) is the same as, inside or around a path of this item. The item
+    /// is never removed while that is so: "your repositories are never touched" holds by checking, not by hoping.
+    pub repo_conflict: Option<String>,
 }
 
 impl PlanItem {
@@ -123,7 +127,7 @@ pub struct UninstallPlan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UninstallError {
-    /// `busy`, `nonce`, `name`, `gesture`, `changed`, `nothing`, `home`, `audit`, `remove`, `ssh`.
+    /// `busy`, `nonce`, `name`, `gesture`, `changed`, `nothing`, `home`, `repo`, `audit`, `auditDamaged`, `remove`, `ssh`.
     pub code: &'static str,
     pub message: String,
     pub tail: String,
@@ -205,7 +209,8 @@ impl Pending {
         Self::default()
     }
 
-    fn issue(&self, server_id: &str, digest: &str, now_ms: u64) -> (String, u64) {
+    /// A nonce for a plan whose digest is `digest` (public so the console's tests can open a plan without a server).
+    pub fn issue(&self, server_id: &str, digest: &str, now_ms: u64) -> (String, u64) {
         let mut m = self.map.lock().unwrap_or_else(|e| e.into_inner());
         m.retain(|_, i| i.expires_ms > now_ms);
         // one open plan per server: a new plan replaces the old nonce
@@ -223,6 +228,16 @@ impl Pending {
         (nonce, expires)
     }
 
+    /// Drops the open plan of a server that was removed from the list.
+    pub fn forget_server(&self, server_id: &str) {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, i| i.server_id != server_id);
+    }
+
+    /// How many plans of this server are open (not used, not expired).
+    pub fn open_plans(&self, server_id: &str) -> usize {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|i| i.server_id == server_id).count()
+    }
+
     /// Takes the nonce out (single use) when it was issued for this server and has not expired.
     fn take(&self, nonce: &str, server_id: &str, now_ms: u64) -> Option<String> {
         let mut m = self.map.lock().unwrap_or_else(|e| e.into_inner());
@@ -234,16 +249,16 @@ impl Pending {
 // ---- the read-only look ---------------------------------------------------------------------------------------------------------------------
 
 fn look_script() -> String {
-    let mut s = String::from(
+    let mut s: String = (
         r#"LC_ALL=C; export LC_ALL
 kv() { printf '%s=%s\n' "$1" "$(printf %s "$2" | head -n 1 | head -c 300 | tr -d '\r')"; }
 kv home "$HOME"
-kv sidecars "$(ps -eo args= 2>/dev/null | grep -F "$HOME/.intely/" | grep -F 'sidecar/index.js' | grep -vc 'grep -F')"
-look() { p="$HOME/$2"
+@SIDECAR_COUNT@look() { p="$HOME/$2"
   if [ -L "$p" ]; then printf 'path=%s|yes|link|0\n' "$1";
   elif [ -e "$p" ]; then printf 'path=%s|yes|real|%s\n' "$1" "$(du -sk "$p" 2>/dev/null | cut -f1)";
   else printf 'path=%s|no|none|0\n' "$1"; fi; }
-"#,
+"#
+        .replace("@SIDECAR_COUNT@", SIDECAR_COUNT)
     );
     for it in Item::ALL {
         for rel in it.rels() {
@@ -273,6 +288,8 @@ exit 0
 struct Look {
     home: Option<String>,
     sidecars: u32,
+    /// The process list could not be read: idleness is unknown, so the server counts as busy.
+    ps_unknown: bool,
     /// `(item key, rel path)` -> look
     paths: Vec<(String, String, PlanPath)>,
     children: Vec<Child>,
@@ -286,7 +303,7 @@ fn kb(v: &str) -> Option<u64> {
 }
 
 fn parse_look(text: &str) -> Look {
-    let mut l = Look::default();
+    let mut l = Look { ps_unknown: true, ..Look::default() };
     for line in text.lines().take(200) {
         let line = line.trim_end_matches('\r');
         let Some((k, v)) = line.split_once('=') else {
@@ -297,7 +314,10 @@ fn parse_look(text: &str) -> Look {
                 l.home = Some(v.trim().to_string())
                     .filter(|h| h.starts_with('/') && validate_remote_path("home", h).is_ok())
             }
-            "sidecars" => l.sidecars = v.trim().parse().ok().filter(|n| *n < 100_000).unwrap_or(0),
+            "sidecars" => match parse_sidecars(v) {
+                Some(n) => (l.sidecars, l.ps_unknown) = (n, false),
+                None => l.ps_unknown = true,
+            },
             "path" => {
                 let f: Vec<&str> = v.split('|').collect();
                 let (Some(id), Some(exists), Some(kind), Some(size)) =
@@ -362,8 +382,28 @@ fn items_of(l: &Look) -> Vec<PlanItem> {
                         .map(|(_, _, p)| p.clone())
                 })
                 .collect(),
+            repo_conflict: None,
         })
         .collect()
+}
+
+/// Marks the items that have a configured repository folder (`root`, `repoPaths`) at, inside or around one of their existing paths. Text
+/// only, as everywhere in the configuration; `~` is the server's home from the look.
+fn mark_repo_conflicts(items: &mut [PlanItem], cfg: &ServerCfg, home: &str) {
+    let repos: Vec<String> = std::iter::once(cfg.root.as_str())
+        .chain(cfg.repo_paths.values().map(String::as_str))
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| expand_home(p, home))
+        .collect();
+    for it in items.iter_mut() {
+        for p in it.paths.iter().filter(|p| p.exists || p.is_link) {
+            let abs = expand_home(&p.path, home);
+            if let Some(r) = repos.iter().find(|r| equal_or_nested(r, &abs)) {
+                it.repo_conflict = Some(r.clone());
+                break;
+            }
+        }
+    }
 }
 
 /// What the confirmation is bound to: the server, its home, and which of the folders exist (not their sizes: logs grow).
@@ -407,15 +447,23 @@ pub fn uninstall_plan(
             &home,
         ));
     }
-    let items = items_of(&look);
+    let mut items = items_of(&look);
+    mark_repo_conflicts(&mut items, cfg, &home);
     let blocked = if running > 0 {
         Some(format!(
             "{running} run(s) of this IDE use the server; stop them first"
         ))
+    } else if look.ps_unknown {
+        Some(format!("{PS_UNKNOWN_MSG}; nothing is removed until it can be told"))
     } else if look.sidecars > 0 {
         Some(format!(
             "{} agent process(es) run on the server; end them first",
             look.sidecars
+        ))
+    } else if let Some(i) = items.iter().find(|i| !i.optional && i.exists() && i.repo_conflict.is_some()) {
+        Some(format!(
+            "a repository folder of this server ({}) is at, inside or around the IDE's own folders; change it in the server's settings first",
+            i.repo_conflict.as_deref().unwrap_or_default()
         ))
     } else if !items.iter().any(|i| !i.optional && i.exists()) {
         Some("nothing of the IDE is on the server".into())
@@ -465,15 +513,29 @@ case "$H" in /?*/?*|/root) ;; *) echo "the home folder is too shallow" >&2; exit
 [ -d "$H" ] && [ -O "$H" ] || {{ echo "the home folder is not a folder of this user" >&2; exit 53; }}
 case "$H" in *..*|*//*) echo "the home folder is not clean" >&2; exit 54;; esac
 rc=0
+# `--one-file-system` where rm knows it (GNU); BSD rm does not, and then the check on the links below is what there is
+rmx=""; if rm -rf --one-file-system -- /intely-no-such-folder >/dev/null 2>&1; then rmx="--one-file-system"; fi
 rm_one() {{
   rel="$1"; p="$H/$rel"
-  if [ -L "$p" ]; then rm -f -- "$p" && echo "removed|$rel" || rc=1
-  elif [ -e "$p" ]; then rm -rf -- "$p" && echo "removed|$rel" || {{ echo "failed|$rel" ; rc=1; }}
+  # every folder above the target must be a real folder of the home: a link in the middle would send the removal elsewhere
+  q="$H"; rest="$rel"
+  while :; do
+    case "$rest" in */*) c=${{rest%%/*}}; rest=${{rest#*/}}; q="$q/$c"
+      if [ -L "$q" ]; then echo "failed|$rel|a folder above it is a link"; rc=1; return; fi;; *) break;; esac
+  done
+  if [ -L "$p" ]; then rm -f -- "$p" && echo "removed|$rel" || {{ echo "failed|$rel|the link could not be removed"; rc=1; }}
+  elif [ -e "$p" ]; then
+    # the SDK is installed read-only (directories 0555); the owner makes it writable first (no glob, no following of links)
+    chmod -R u+w -- "$p" 2>/dev/null
+    e=$(rm -rf $rmx -- "$p" 2>&1 >/dev/null | head -n 1 | tr -d '|\r')
+    if [ -e "$p" ] || [ -L "$p" ]; then echo "failed|$rel|${{e:-it could not be removed}}"; rc=1; else echo "removed|$rel"; fi
   else echo "absent|$rel"; fi
 }}
 "#,
         sh_quote(home)
     );
+    // the last look, on the server, right before the first removal: a run that started since the look of this step is found here
+    s.push_str(IDLE_OR_EXIT);
     for it in items {
         for rel in it.rels() {
             s.push_str(&format!("rm_one {}\n", sh_quote(rel)));
@@ -540,6 +602,9 @@ pub fn uninstall_run(
             "",
         ));
     };
+    if look.ps_unknown {
+        return Err(fail("busy", format!("{PS_UNKNOWN_MSG}; nothing is removed until it can be told"), ""));
+    }
     if look.sidecars > 0 {
         return Err(fail(
             "busy",
@@ -550,11 +615,26 @@ pub fn uninstall_run(
             "",
         ));
     }
-    let items = items_of(&look);
+    let mut items = items_of(&look);
     if digest(&cfg.id, &home, &items) != bound {
         return Err(fail(
             "changed",
             "what is on the server changed since the plan was shown; look at the plan again",
+            "",
+        ));
+    }
+    mark_repo_conflicts(&mut items, cfg, &home);
+    if let Some(i) = items
+        .iter()
+        .find(|i| i.exists() && (!i.optional || req.include_claude_state) && i.repo_conflict.is_some())
+    {
+        return Err(fail(
+            "repo",
+            format!(
+                "a repository folder of this server ({}) is at, inside or around {}; nothing is removed",
+                i.repo_conflict.as_deref().unwrap_or_default(),
+                i.paths.iter().find(|p| p.exists).map_or("the IDE's folders", |p| p.path.as_str())
+            ),
             "",
         ));
     }
@@ -571,7 +651,10 @@ pub fn uninstall_run(
     // the record comes first: no record, no removal
     audit
         .append(now_ms, event::UNINSTALL, &cfg.id, &detail, "started")
-        .map_err(|e| fail("audit", e.to_string(), ""))?;
+        .map_err(|e| {
+            let damaged = matches!(e, crate::audit::AuditError::Damaged(_));
+            fail(if damaged { "auditDamaged" } else { "audit" }, e.to_string(), "")
+        })?;
     let result = ssh.exec(cfg, &remove_script(&home, &chosen), T_REMOVE);
     let finish = |outcome: &str| {
         let _ = audit.append(now_ms, event::UNINSTALL, &cfg.id, &detail, outcome);
@@ -584,21 +667,39 @@ pub fn uninstall_run(
         }
     };
     let text = out.stdout_text();
-    let (mut removed, mut absent) = (Vec::new(), Vec::new());
+    let (mut removed, mut absent, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     for l in text.lines().take(50) {
-        match l.split_once('|') {
-            Some(("removed", r)) => removed.push(format!("~/{r}")),
-            Some(("absent", r)) => absent.push(format!("~/{r}")),
+        let mut f = l.splitn(3, '|');
+        let (kind, rel, why) = (f.next(), f.next(), f.next());
+        // only the closed table of paths is ever named back; what the server adds to it is text for a screen, cleaned
+        let Some(rel) = rel.filter(|r| Item::ALL.iter().any(|i| i.rels().contains(r))) else {
+            continue;
+        };
+        match kind {
+            Some("removed") => removed.push(format!("~/{rel}")),
+            Some("absent") => absent.push(format!("~/{rel}")),
+            Some("failed") => failed.push((format!("~/{rel}"), clean_line(why.unwrap_or("").as_bytes(), 120))),
             _ => {}
         }
     }
+    if exit_busy(out.code) {
+        finish("failed:busy");
+        return Err(fail(
+            "busy",
+            "an agent process started on the server a moment ago (or the process list cannot be read); nothing was removed. End it and look at the plan again",
+            &out.stderr,
+        ));
+    }
     if !out.success() {
         finish(&format!("failed:exit-{}", out.code.clamp(0, 255)));
-        return Err(fail(
-            "remove",
-            format!("the server could not remove everything (exit {})", out.code),
-            &format!("{}\n{text}", out.stderr),
-        ));
+        let what = if failed.is_empty() {
+            format!("the server could not remove everything (exit {})", out.code)
+        } else {
+            let list: Vec<String> = failed.iter().map(|(p, why)| format!("{p}: {why}")).collect();
+            format!("the server could not remove {} (exit {})", list.join("; "), out.code)
+        };
+        let done = if removed.is_empty() { String::new() } else { format!(" Removed: {}.", removed.join(", ")) };
+        return Err(fail("remove", format!("{what}.{done}"), &format!("{}\n{text}", out.stderr)));
     }
     finish("ok");
     Ok(UninstallOutcome { removed, absent })
@@ -816,6 +917,178 @@ mod tests {
         assert!(!f.home.join(".intely").exists() && precious.join("keep").exists());
     }
 
+    /// What the SDK installer leaves: nested folders 0555, files 0444, the root 0700.
+    fn lock_down(root: &std::path::Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fn walk(d: &std::path::Path) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p);
+                    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o555)).unwrap();
+                } else {
+                    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o444)).unwrap();
+                }
+            }
+        }
+        walk(root);
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_read_only_sdk_tree_is_removed_by_a_plain_user() {
+        let f = Fake::new();
+        lay_out(&f);
+        let sdk = f.home.join(".local/share/IntelyIDE/sdk/node_modules/pkg/lib");
+        std::fs::create_dir_all(&sdk).unwrap();
+        std::fs::write(sdk.join("a.js"), "x").unwrap();
+        lock_down(&f.home.join(".local/share/IntelyIDE"));
+        if !f.as_plain_user() {
+            eprintln!("skipped: cannot run the fake server as a plain user here");
+            return;
+        }
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap();
+        let out = uninstall_run(&f.ssh, &f.cfg, &r.pending, &r.audit(), &req(&plan, "Big", false), &|| 0, 1).unwrap();
+        assert!(out.removed.contains(&"~/.local/share/IntelyIDE".to_string()), "{out:?}");
+        assert!(!f.home.join(".local/share/IntelyIDE").exists());
+        // the second run of the same plan has nothing left of the SDK; the rest of the home is untouched
+        assert!(f.home.join("work/orders-api/README").exists() && f.home.join(".ssh/authorized_keys").exists());
+    }
+
+    #[test]
+    fn a_failed_removal_names_the_path_and_the_reason_and_keeps_what_was_removed_in_the_message() {
+        let f = Fake::new();
+        lay_out(&f);
+        // `rm` that refuses the SDK only
+        f.stub(
+            "rm",
+            "case \"$*\" in *intely-no-such-folder*) exit 0;; esac\nfor a in \"$@\"; do case \"$a\" in */IntelyIDE) printf 'rm: cannot remove: Permission denied\\033[2J\\n' >&2; exit 1;; esac; done\nexec /bin/rm \"$@\"",
+        );
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap();
+        let e = uninstall_run(&f.ssh, &f.cfg, &r.pending, &r.audit(), &req(&plan, "Big", false), &|| 0, 1).unwrap_err();
+        assert_eq!(e.code, "remove");
+        assert!(e.message.contains("~/.local/share/IntelyIDE: rm: cannot remove: Permission denied"), "{}", e.message);
+        assert!(e.message.contains("Removed: ~/.intely"), "{}", e.message);
+        assert!(!e.message.contains('\u{1b}') && !e.tail.contains('\u{1b}'), "control characters reach the screen");
+        assert!(!f.home.join(".intely").exists() && f.home.join(".local/share/IntelyIDE").exists());
+        assert_eq!(r.audit().read().last().unwrap().outcome, "failed:exit-1");
+    }
+
+    #[test]
+    fn a_link_above_the_target_stops_the_removal() {
+        let f = Fake::new();
+        lay_out(&f);
+        // ~/.local is a link to another place that holds a folder of the same name: it is not followed
+        let elsewhere = f.dir.path().join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("share/IntelyIDE")).unwrap();
+        std::fs::write(elsewhere.join("share/IntelyIDE/keep"), "x").unwrap();
+        std::fs::remove_dir_all(f.home.join(".local")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, f.home.join(".local")).unwrap();
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap();
+        let e = uninstall_run(&f.ssh, &f.cfg, &r.pending, &r.audit(), &req(&plan, "Big", false), &|| 0, 1).unwrap_err();
+        assert_eq!(e.code, "remove");
+        assert!(e.message.contains("a folder above it is a link"), "{}", e.message);
+        assert!(elsewhere.join("share/IntelyIDE/keep").exists());
+    }
+
+    #[test]
+    fn an_unreadable_process_list_is_not_an_idle_server() {
+        let f = Fake::new();
+        lay_out(&f);
+        f.stub("ps", "echo 'ps: not supported' >&2; exit 1");
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap();
+        assert!(plan.blocked.as_deref().unwrap().contains("process list"), "{:?}", plan.blocked);
+        let e = uninstall_run(&f.ssh, &f.cfg, &r.pending, &r.audit(), &req(&plan, "Big", false), &|| 0, 1).unwrap_err();
+        assert_eq!(e.code, "busy");
+        assert!(f.home.join(".intely").exists());
+        // no ps at all behaves the same
+        f.stub("ps", "exit 127");
+        assert!(uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap().blocked.is_some());
+        // a ps that prints nothing is not "nobody runs" either
+        f.stub("ps", "exit 0");
+        assert!(uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap().blocked.is_some());
+        assert!(parse_look("home=/home/me\n").ps_unknown && !parse_look("home=/home/me\nsidecars=0\n").ps_unknown);
+    }
+
+    #[test]
+    fn a_repository_folder_inside_what_is_removed_is_never_removed() {
+        // (the `~/` forms are refused by the validation already; these are the absolute forms, which only the real home folder can tell)
+        for (root, repo, claude) in [
+            ("~/work", "{h}/.claude/projects/app", true),
+            ("~/work", "{h}/Library/Application Support/IntelyIDE/app", false),
+            ("{h}/.claude/work", "", true),
+            ("~/work", "{h}/.intely", false),
+            ("{h}/.local/share/IntelyIDE/x", "", false),
+        ] {
+            let f = Fake::new();
+            lay_out(&f);
+            let h = f.home.to_string_lossy().into_owned();
+            let (root, repo) = (root.replace("{h}", &h), repo.replace("{h}", &h));
+            std::fs::create_dir_all(f.home.join("Library/Application Support/IntelyIDE")).unwrap();
+            let mut cfg = f.cfg.clone();
+            cfg.root = root.clone();
+            if !repo.is_empty() {
+                cfg.repo_paths.insert("acme/app".into(), repo.clone());
+            }
+            let r = Rig::new();
+            let plan = uninstall_plan(&f.ssh, &cfg, 0, &r.pending, 0).unwrap();
+            let hit = plan.items.iter().any(|i| i.repo_conflict.is_some());
+            assert!(hit, "{root} {repo}");
+            let e = uninstall_run(&f.ssh, &cfg, &r.pending, &r.audit(), &req(&plan, "Big", claude), &|| 0, 1).unwrap_err();
+            assert_eq!(e.code, "repo", "{root} {repo}: {e:?}");
+            for keep in [".intely", ".claude/projects/s.jsonl", ".local/share/IntelyIDE", "Library/Application Support/IntelyIDE"] {
+                assert!(f.home.join(keep).exists(), "{keep}");
+            }
+            assert!(r.audit().read().is_empty(), "nothing is audited, nothing ran");
+        }
+    }
+
+    #[test]
+    fn a_repository_next_to_the_folders_does_not_get_in_the_way_and_claude_conflicts_only_count_when_ticked() {
+        let f = Fake::new();
+        lay_out(&f);
+        let mut cfg = f.cfg.clone();
+        cfg.root = "~/work".into();
+        cfg.repo_paths.insert("acme/app".into(), format!("{}/.claude/projects/app", f.home.display()));
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &cfg, 0, &r.pending, 0).unwrap();
+        // the repository is in Claude's folder, which is optional: the plan can go on, the item says why it cannot be ticked
+        assert!(plan.blocked.is_none(), "{:?}", plan.blocked);
+        assert!(plan.items.iter().find(|i| i.item == Item::ClaudeState).unwrap().repo_conflict.is_some());
+        let out = uninstall_run(&f.ssh, &cfg, &r.pending, &r.audit(), &req(&plan, "Big", false), &|| 0, 1).unwrap();
+        assert!(out.removed.contains(&"~/.intely".to_string()));
+        assert!(f.home.join("work/orders-api/README").exists() && f.home.join(".claude/projects/s.jsonl").exists());
+    }
+
+    #[test]
+    fn a_run_that_starts_after_the_last_look_never_loses_its_folders_or_its_git_guard_shim() {
+        let f = Fake::new();
+        lay_out(&f);
+        // the per-run git-guard shim of a run: ~/.intely/shims/<agentId>/git
+        std::fs::create_dir_all(f.home.join(".intely/shims/agent-7")).unwrap();
+        std::fs::write(f.home.join(".intely/shims/agent-7/git"), "#!/bin/sh\n").unwrap();
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap(); // ps call 1
+        // call 2 = the look of the step (idle), call 3 = the remove script, where an agent has started meanwhile
+        f.stub(
+            "ps",
+            "c=$(cat \"$HOME/../ps-count\" 2>/dev/null || echo 1); c=$((c+1)); echo $c > \"$HOME/../ps-count\"\nif [ $c -ge 3 ]; then echo \"node $HOME/.intely/1.0.0/resources/sidecar/index.js\"; else echo init; fi",
+        );
+        let audit = r.audit();
+        let e = uninstall_run(&f.ssh, &f.cfg, &r.pending, &audit, &req(&plan, "Big", false), &|| 0, 1).unwrap_err();
+        assert_eq!(e.code, "busy", "{e:?}");
+        assert!(f.home.join(".intely/shims/agent-7/git").exists(), "the shim of the run is still there");
+        assert!(f.home.join(".intely/1.0.0/resources/sidecar/index.js").exists() && f.home.join(".local/share/IntelyIDE/sdk/a").exists());
+        // the record says what happened: started, then failed:busy
+        let o: Vec<String> = audit.read().iter().map(|x| x.outcome.clone()).collect();
+        assert_eq!(o, ["started", "failed:busy"]);
+        assert!(remove_script("/home/me", &[Item::Intely]).contains("exit 55"));
+    }
+
     #[test]
     fn what_changed_since_the_plan_is_refused() {
         let f = Fake::new();
@@ -857,7 +1130,8 @@ mod tests {
             1,
         )
         .unwrap_err();
-        assert_eq!(e.code, "audit");
+        assert_eq!(e.code, "auditDamaged");
+        assert!(e.message.contains("Set aside the damaged log"), "{}", e.message);
         assert!(f.home.join(".intely").exists());
     }
 

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { t } from "../../i18n";
 import { ipc } from "../../ipc";
 import type { UninstallOutcome, UninstallPlan } from "../../ipc/serversConsole";
@@ -25,6 +25,13 @@ export function UninstallDialog(props: { server: ServerView; open: boolean; onCl
   const [now, setNow] = createSignal(Date.now());
   const [showChildren, setShowChildren] = createSignal(false);
 
+  // the clock of the confirmation: it runs while the dialog is open, so "expired" and "Make a new plan" appear by themselves
+  createEffect(() => {
+    if (!props.open) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(timer));
+  });
+
   const load = async () => {
     setPhase("loading");
     setError(undefined);
@@ -32,6 +39,7 @@ export function UninstallDialog(props: { server: ServerView; open: boolean; onCl
     try {
       setPlan(await ipc.serversConsole.uninstallPlan(id()));
       setNow(Date.now());
+      setClaude(false);
       setPhase("plan");
     } catch (e) {
       setError(messageOf(e));
@@ -89,9 +97,9 @@ export function UninstallDialog(props: { server: ServerView; open: boolean; onCl
       description={t("srvc.un.desc")}
       footer={
         <>
-          <Show when={phase() === "plan" && gate() === "expired"}>
+          <Show when={(phase() === "plan" && gate() === "expired") || (phase() === "failed" && !!plan())}>
             <Button variant="secondary" onClick={() => void load()}>
-              {t("srvc.un.again")}
+              {phase() === "failed" ? t("srvc.un.failedAgain") : t("srvc.un.again")}
             </Button>
           </Show>
           <span class="srvc-footer__sep" />
@@ -137,7 +145,7 @@ export function UninstallDialog(props: { server: ServerView; open: boolean; onCl
                             </span>
                           }
                         >
-                          <input id={`un-claude-${id()}`} type="checkbox" class="srvc-item__box" checked={claude()} disabled={phase() === "running"} onChange={(e) => setClaude(e.currentTarget.checked)} />
+                          <input id={`un-claude-${id()}`} type="checkbox" class="srvc-item__box" checked={claude()} disabled={phase() === "running" || !!it.repoConflict} onChange={(e) => setClaude(e.currentTarget.checked)} />
                         </Show>
                         <label for={it.optional ? `un-claude-${id()}` : undefined} class="srvc-item__body">
                           <span class="srvc-item__name">{t(`srvc.un.item.${it.item}` as const)}</span>
@@ -146,6 +154,9 @@ export function UninstallDialog(props: { server: ServerView; open: boolean; onCl
                           </span>
                           <Show when={it.optional}>
                             <span class="srvc-item__warn">{t("srvc.un.claudeWarn")}</span>
+                          </Show>
+                          <Show when={it.repoConflict}>
+                            {(r) => <span class="srvc-item__warn" role="status">{t("srvc.un.repoConflict", { path: r() })}</span>}
                           </Show>
                         </label>
                         <span class="srvc-item__size ui-tnum">{formatKb(it.paths.reduce((n, x) => n + (x.exists ? (x.kb ?? 0) : 0), 0))}</span>

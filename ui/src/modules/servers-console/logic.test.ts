@@ -75,8 +75,8 @@ describe("the destructive step", () => {
     serverName: "Build server",
     home: "/home/me",
     items: [
-      { item: "intely", optional: false, paths: [{ path: "~/.intely", exists: true, isLink: false, kb: 100 }] },
-      { item: "claude_state", optional: true, paths: [{ path: "~/.claude", exists: true, isLink: false, kb: 50 }] },
+      { item: "intely", optional: false, paths: [{ path: "~/.intely", exists: true, isLink: false, kb: 100 }], repoConflict: null },
+      { item: "claude_state", optional: true, paths: [{ path: "~/.claude", exists: true, isLink: false, kb: 50 }], repoConflict: null },
     ],
     children: [],
     running: 0,
@@ -94,7 +94,7 @@ describe("the destructive step", () => {
     expect(uninstallGate(plan(), "  Build server ", 0)).toBe("ok");
     expect(uninstallGate(plan(), "Build server", 1000)).toBe("expired");
     expect(uninstallGate(plan({ blocked: "runs" }), "Build server", 0)).toBe("blocked");
-    expect(uninstallGate(plan({ items: [{ item: "claude_state", optional: true, paths: [{ path: "~/.claude", exists: true, isLink: false, kb: 1 }] }] }), "Build server", 0)).toBe("nothing");
+    expect(uninstallGate(plan({ items: [{ item: "claude_state", optional: true, paths: [{ path: "~/.claude", exists: true, isLink: false, kb: 1 }], repoConflict: null }] }), "Build server", 0)).toBe("nothing");
     expect(nameMatches("", "")).toBe(false);
   });
 

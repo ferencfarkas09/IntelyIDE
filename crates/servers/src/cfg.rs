@@ -274,7 +274,13 @@ pub fn validate_repo_key(k: &str) -> Result<(), CfgError> {
 
 /// Folders that are never a repository folder: system roots, and the places where the home folder keeps keys, settings and the IDE's own files.
 const SYSTEM_ROOTS: [&str; 8] = ["/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/bin", "/sbin"];
-const HOME_PRIVATE: [&str; 4] = [".ssh", ".config", ".local", ".intely"];
+/// Relative to the home folder; a folder at or inside one of these is never a repository folder (an uninstall removes the IDE's own ones, Claude Code's
+/// folder can be removed on request, and none of them may hold a repository).
+const HOME_PRIVATE: [&str; 7] = [".ssh", ".config", ".local", ".intely", ".claude", ".claude.json", "Library/Application Support/IntelyIDE"];
+
+fn home_private(rel: &str) -> bool {
+    HOME_PRIVATE.iter().any(|p| within(rel, p))
+}
 
 fn within(p: &str, root: &str) -> bool {
     p == root || p.strip_prefix(root).is_some_and(|r| r.starts_with('/'))
@@ -315,9 +321,8 @@ pub fn forbidden_repo_dir(canonical: &str, home: Option<&str>) -> Option<&'stati
         if r.is_empty() {
             return Some("must be a folder inside the home folder, not the home folder itself");
         }
-        let first = r.split('/').next().unwrap_or("");
-        if HOME_PRIVATE.contains(&first) {
-            return Some("must not be inside ~/.ssh, ~/.config, ~/.local or ~/.intely");
+        if home_private(&r) {
+            return Some("must not be inside ~/.ssh, ~/.config, ~/.local, ~/.intely, ~/.claude or the IDE's folder in ~/Library");
         }
         return None;
     }
@@ -613,7 +618,7 @@ mod tests {
         c.repo_paths.insert("acme/orders-api".into(), "/srv/apps/orders api".into());
         c.repo_paths.insert("dir:web-shop".into(), "~/code/web-shop".into());
         assert!(c.validate().is_ok());
-        for bad in ["", "~", "~/", "/", "//", "rel/x", "/a/../b", "/a\nb", "/a\u{0}b", "~user/x", "~/.", "~/./", "/srv", "/srv/", "/./srv", "//opt//", "/home", "/etc/x", "/root/app", "/proc/1", "~/.ssh", "~/.ssh/keys", "~/.config/x", "~/.local/share/x", "~/.intely/node", "/usr", "/var"] {
+        for bad in ["", "~", "~/", "/", "//", "rel/x", "/a/../b", "/a\nb", "/a\u{0}b", "~user/x", "~/.", "~/./", "/srv", "/srv/", "/./srv", "//opt//", "/home", "/etc/x", "/root/app", "/proc/1", "~/.ssh", "~/.ssh/keys", "~/.config/x", "~/.local/share/x", "~/.intely/node", "~/.claude", "~/.claude/projects/app", "~/.claude.json", "~/Library/Application Support/IntelyIDE", "~/Library/Application Support/IntelyIDE/x", "/usr", "/var"] {
             let mut c = good();
             c.repo_paths.insert("k".into(), bad.into());
             assert!(c.validate().is_err(), "{bad:?}");
@@ -638,7 +643,7 @@ mod tests {
 
     #[test]
     fn a_physical_path_is_judged_with_the_servers_home() {
-        for bad in ["/", "/home/me", "/home/me/", "/home", "/srv", "/home/me/.ssh", "/home/me/.config/a", "/home/me/.intely/x", "/etc/app", "/root/x"] {
+        for bad in ["/", "/home/me", "/home/me/", "/home", "/srv", "/home/me/.ssh", "/home/me/.config/a", "/home/me/.intely/x", "/home/me/.claude", "/home/me/.claude/projects/x", "/home/me/Library/Application Support/IntelyIDE/x", "/etc/app", "/root/x"] {
             assert!(forbidden_repo_dir(&canonical_path(bad), Some("/home/me")).is_some(), "{bad}");
         }
         for ok in ["/home/me/work/x", "/srv/apps/x", "/opt/x/y", "/home/alice/x"] {

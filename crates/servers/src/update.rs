@@ -4,7 +4,7 @@
 //! symlinks `~/.intely/current` (the version in use) and `~/.intely/previous` (the one before, the rollback copy). An update
 //!
 //! 1. refuses unless the server is idle (no run of this IDE uses it, and no `sidecar/index.js` process of any IDE runs there),
-//! 2. refuses a downgrade (a version lower than the newest one there, or than `current`),
+//! 2. refuses a downgrade (a version lower than `current`, or than the newest folder there; going back is [`update_rollback`] only),
 //! 3. hashes the IDE's own bundled files (never anything read back from the server) into a manifest, uploads them to `<version>.tmp`,
 //!    and lets the server check every file against that manifest and that nothing else is in the tree,
 //! 4. looks at idleness once more, then moves the folder into place and switches `current` with one `rename`,
@@ -70,8 +70,36 @@ pub fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
         (None, None) => Ordering::Equal,
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
-        (Some(x), Some(y)) => x.cmp(&y),
+        (Some(x), Some(y)) => cmp_pre(&x, &y),
     })
+}
+
+/// Semver 2.0 pre-release precedence: dot-separated identifiers; numeric ones compare as numbers and sort before alphanumeric ones; a
+/// longer list wins when all the shared identifiers are equal. (`beta.2` < `beta.10`.)
+fn cmp_pre(a: &str, b: &str) -> Ordering {
+    fn num(s: &str) -> Option<&str> {
+        (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())).then(|| s.trim_start_matches('0'))
+    }
+    let (mut xa, mut xb) = (a.split('.'), b.split('.'));
+    loop {
+        match (xa.next(), xb.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                let o = match (num(x), num(y)) {
+                    // equal-length digit strings compare bytewise, a longer one is the larger number
+                    (Some(nx), Some(ny)) => nx.len().cmp(&ny.len()).then_with(|| nx.cmp(ny)),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => x.cmp(y),
+                };
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+        }
+    }
 }
 
 // ---- the manifest of the IDE's own files ---------------------------------------------------------------------------------------------------
@@ -204,21 +232,45 @@ struct Remote {
     bundles: Vec<String>,
     /// Processes of any IDE that run a `sidecar/index.js` from `~/.intely`.
     sidecars: u32,
+    /// The process list could not be read (or was not reported): idleness is unknown, so the server counts as busy.
+    ps_unknown: bool,
 }
+
+/// The shell lines that count the agent processes (`kv` must exist). A `ps` that is missing, fails or prints nothing says `unknown`, never `0`:
+/// "I could not look" is not "nobody runs".
+pub(crate) const SIDECAR_COUNT: &str = r#"if o=$(ps -eo args= 2>/dev/null) && [ -n "$o" ]; then kv sidecars "$(printf '%s\n' "$o" | grep -F "$HOME/.intely/" | grep -F 'sidecar/index.js' | grep -vc 'grep -F')"; else kv sidecars unknown; fi
+"#;
+
+/// `Some(n)` for a count the server printed, `None` for anything else (including `unknown`): the caller treats that as not idle.
+pub(crate) fn parse_sidecars(v: &str) -> Option<u32> {
+    v.trim().parse().ok().filter(|n| *n < 100_000)
+}
+
+/// Shell lines that stop a destructive script (exit 55 / 56) when an agent process runs, or the process list cannot be read, at the moment
+/// they run: the last look before the step, on the server itself, not a look from a minute ago.
+pub(crate) const IDLE_OR_EXIT: &str = r#"if o=$(ps -eo args= 2>/dev/null) && [ -n "$o" ]; then n=$(printf '%s\n' "$o" | grep -F "$HOME/.intely/" | grep -F 'sidecar/index.js' | grep -vc 'grep -F') || true; [ "$n" = 0 ] || { echo "an agent process started on the server; nothing was changed" >&2; exit 55; }; else echo "the process list cannot be read; nothing was changed" >&2; exit 56; fi
+"#;
+/// The exit codes of [`IDLE_OR_EXIT`].
+pub(crate) fn exit_busy(code: i32) -> bool {
+    code == 55 || code == 56
+}
+
+pub(crate) const PS_UNKNOWN_MSG: &str = "the server's process list could not be read (ps is missing or failed), so it cannot be told whether an agent runs there";
 
 fn state_script() -> String {
     r#"LC_ALL=C; export LC_ALL
 kv() { printf '%s=%s\n' "$1" "$(printf %s "$2" | head -n 1 | head -c 200 | tr -d '\r')"; }
 kv current "$(readlink "$HOME/.intely/current" 2>/dev/null)"
 kv previous "$(readlink "$HOME/.intely/previous" 2>/dev/null)"
-kv sidecars "$(ps -eo args= 2>/dev/null | grep -F "$HOME/.intely/" | grep -F 'sidecar/index.js' | grep -vc 'grep -F')"
-for f in "$HOME"/.intely/*/resources/sidecar/index.js; do
+@SIDECAR_COUNT@for f in "$HOME"/.intely/*/resources/sidecar/index.js; do
   [ -f "$f" ] || continue
-  v=${f#"$HOME"/.intely/}; v=${v%%/*}; kv bundle "$v"
+  v=${f#"$HOME"/.intely/}; v=${v%%/*}
+  case $v in current|previous) continue;; esac  # the links point at folders that are listed under their own names
+  kv bundle "$v"
 done
 exit 0
 "#
-    .into()
+    .replace("@SIDECAR_COUNT@", SIDECAR_COUNT)
 }
 
 fn link_version(v: &str) -> Option<String> {
@@ -227,7 +279,7 @@ fn link_version(v: &str) -> Option<String> {
 }
 
 fn parse_state(text: &str) -> Remote {
-    let mut r = Remote::default();
+    let mut r = Remote { ps_unknown: true, ..Remote::default() };
     for line in text.lines().take(200) {
         let Some((k, v)) = line.trim_end_matches('\r').split_once('=') else {
             continue;
@@ -235,9 +287,13 @@ fn parse_state(text: &str) -> Remote {
         match k {
             "current" if r.current.is_none() => r.current = link_version(v),
             "previous" if r.previous.is_none() => r.previous = link_version(v),
-            "sidecars" => r.sidecars = v.trim().parse().ok().filter(|n| *n < 100_000).unwrap_or(0),
+            "sidecars" => match parse_sidecars(v) {
+                Some(n) => (r.sidecars, r.ps_unknown) = (n, false),
+                None => r.ps_unknown = true,
+            },
             "bundle"
                 if valid_version(v.trim())
+                    && !matches!(v.trim(), "current" | "previous")
                     && r.bundles.len() < 64
                     && !r.bundles.iter().any(|b| b == v.trim()) =>
             {
@@ -370,24 +426,26 @@ fn verdict(app: &str, r: &Remote) -> Verdict {
     if r.current.as_deref() == Some(app) {
         return Verdict::UpToDate;
     }
-    // the reference: what is in use, else the newest folder there
-    let mut reference: Option<&String> = r.current.as_ref();
-    if reference.is_none() {
-        for b in &r.bundles {
-            match reference.map(|x| compare_versions(b, x)) {
-                None | Some(Some(Ordering::Greater)) => reference = Some(b),
-                Some(None) => return Verdict::Unknown,
-                _ => {}
-            }
+    // the references: what is in use AND the newest folder there; an update never goes below either (a rollback is the way to an older one)
+    let mut newest: Option<&String> = None;
+    for b in &r.bundles {
+        match newest.map(|x| compare_versions(b, x)) {
+            None | Some(Some(Ordering::Greater)) => newest = Some(b),
+            Some(None) => return Verdict::Unknown,
+            _ => {}
         }
     }
-    match reference.and_then(|c| compare_versions(app, c)) {
-        Some(Ordering::Greater) => Verdict::Update,
-        // the same version as the newest folder there, but not in use: switching is not a downgrade
-        Some(Ordering::Equal) => Verdict::Update,
-        Some(Ordering::Less) => Verdict::Downgrade,
-        None => Verdict::Unknown,
+    let mut verdict = Verdict::Update;
+    for reference in r.current.iter().chain(newest) {
+        match compare_versions(app, reference) {
+            Some(Ordering::Greater) => {}
+            // the same version as a folder there, but not in use: switching is not a downgrade
+            Some(Ordering::Equal) => {}
+            Some(Ordering::Less) => return Verdict::Downgrade,
+            None => verdict = Verdict::Unknown,
+        }
     }
+    verdict
 }
 
 fn pin_status(ssh: &Ssh, cfg: &ServerCfg, resources: &Path) -> (Option<String>, bool, bool) {
@@ -450,6 +508,7 @@ pub fn update_plan(
     let (claude_pin, claude_managed, claude_will_change) =
         pin_status(ssh, cfg, &opts.resources_dir);
     let blocked = match (&v, running, remote.sidecars) {
+        (Verdict::Update, _, _) if remote.ps_unknown => Some(format!("{PS_UNKNOWN_MSG}; the update waits until it can be told")),
         (Verdict::Update, r, _) if r > 0 => Some(format!("{r} run(s) of this IDE use the server; the update waits until they are finished")),
         (Verdict::Update, _, s) if s > 0 => Some(format!("{s} agent process(es) run on the server (from this or another IDE); the update waits until they end")),
         (Verdict::Downgrade, ..) => Some("the server has newer agent files than this IDE; an update never installs an older version over them".into()),
@@ -479,8 +538,8 @@ pub fn update_plan(
 // ---- apply ---------------------------------------------------------------------------------------------------------------------------------
 
 fn tmp_prep_script(v: &str) -> String {
-    let v = sh_quote(v);
-    format!("set -eu\nd=\"$HOME/.intely\"; v={v}\nmkdir -p \"$d\" && chmod 700 \"$d\"\nrm -rf \"$d/$v.tmp\"\nmkdir -p \"$d/$v.tmp/resources\"\n")
+    let (v, rmrf) = (sh_quote(v), claudepin::RMRF);
+    format!("set -eu\n{rmrf}d=\"$HOME/.intely\"; v={v}\nmkdir -p \"$d\" && chmod 700 \"$d\"\nrmrf \"$d/$v.tmp\"\nmkdir -p \"$d/$v.tmp/resources\"\n")
 }
 
 fn verify_script(v: &str) -> String {
@@ -493,8 +552,12 @@ cd "$d/$v.tmp/resources"
 find . -type f | sed 's|^\./||' | LC_ALL=C sort > ../files.list
 awk '{{print $2}}' ../MANIFEST.sha256 | LC_ALL=C sort > ../expected.list
 cmp -s ../files.list ../expected.list || {{ echo "the uploaded files are not exactly the ones of the manifest" >&2; diff ../expected.list ../files.list | head -n 20 >&2; exit 21; }}
-if command -v sha256sum >/dev/null 2>&1; then sha256sum -c ../MANIFEST.sha256 >/dev/null </dev/null
-else shasum -a 256 -c ../MANIFEST.sha256 >/dev/null </dev/null; fi
+# `sha256sum -c` skips a line it cannot read: every line must be a hash and a plain name before it is run, and `--strict` where it exists
+bad=$(grep -Evc '^[0-9a-f]{{64}}  [A-Za-z0-9._/+@-]+$' ../MANIFEST.sha256 || true)
+[ "$bad" = 0 ] || {{ echo "the manifest holds a line that is not a hash and a name" >&2; exit 24; }}
+strict=""; if command -v sha256sum >/dev/null 2>&1 && sha256sum --help 2>&1 | grep -q -- --strict; then strict="--strict"; fi
+if command -v sha256sum >/dev/null 2>&1; then sha256sum -c $strict ../MANIFEST.sha256 >/dev/null </dev/null
+else shasum -a 256 -c $strict ../MANIFEST.sha256 >/dev/null </dev/null; fi
 echo verified
 "#
     )
@@ -502,38 +565,48 @@ echo verified
 
 fn switch_script(v: &str) -> String {
     let v = sh_quote(v);
-    let swap = claudepin::SWAP_LINK;
+    let (swap, rmrf, idle) = (claudepin::SWAP_LINK, claudepin::RMRF, IDLE_OR_EXIT);
     format!(
         r#"set -eu
-{swap}d="$HOME/.intely"; v={v}
-[ -f "$d/$v.tmp/resources/sidecar/index.js" ] || {{ echo "the staged files are gone" >&2; exit 23; }}
+{swap}{rmrf}d="$HOME/.intely"; v={v}
+{idle}[ -f "$d/$v.tmp/resources/sidecar/index.js" ] || {{ echo "the staged files are gone" >&2; exit 23; }}
 chmod 600 "$d/$v.tmp/resources/sidecar/index.js" "$d/$v.tmp/resources/sidecar/sdk-install.js"
 rm -f "$d/$v.tmp/files.list" "$d/$v.tmp/expected.list"
 prev=$(readlink "$d/current" 2>/dev/null || true); prev=${{prev##*/}}
-rm -rf "$d/$v.old"
+rmrf "$d/$v.old"
 if [ -d "$d/$v" ]; then mv "$d/$v" "$d/$v.old"; fi
 mv "$d/$v.tmp" "$d/$v"
 swap_link "$v" "$d/current"
 case "$prev" in ""|"$v"|*[!A-Za-z0-9._+-]*) ;; *) if [ -d "$d/$prev" ]; then swap_link "$prev" "$d/previous"; fi;; esac
-rm -rf "$d/$v.old"
+rmrf "$d/$v.old"
 cur=$(readlink "$d/current" 2>/dev/null || true); prv=$(readlink "$d/previous" 2>/dev/null || true); n=0
 for p in $(ls -1t "$d" 2>/dev/null); do
   case $p in *[!A-Za-z0-9._+-]*|*.tmp|*.old|current|previous|claude*|node*|downloads|shims) continue;; esac
   [ -f "$d/$p/resources/sidecar/index.js" ] || continue
   if [ "$p" = "${{cur##*/}}" ] || [ "$p" = "${{prv##*/}}" ]; then continue; fi
-  n=$((n+1)); if [ "$n" -gt 2 ]; then rm -rf "$d/$p"; fi
+  n=$((n+1)); if [ "$n" -gt 2 ]; then rmrf "$d/$p"; fi
 done
 echo switched
 "#
     )
 }
 
+/// The way back that undoes a failed update (no idleness check: it puts the server back as it was).
 fn rollback_script() -> String {
+    rollback_script_with("")
+}
+
+/// The person's rollback: the server itself looks once more, right before the switch.
+fn rollback_script_checked() -> String {
+    rollback_script_with(IDLE_OR_EXIT)
+}
+
+fn rollback_script_with(idle: &str) -> String {
     let swap = claudepin::SWAP_LINK;
     format!(
         r#"set -eu
 {swap}d="$HOME/.intely"
-prv=$(readlink "$d/previous" 2>/dev/null || true); prv=${{prv##*/}}
+{idle}prv=$(readlink "$d/previous" 2>/dev/null || true); prv=${{prv##*/}}
 cur=$(readlink "$d/current" 2>/dev/null || true); cur=${{cur##*/}}
 case "$prv" in ""|*[!A-Za-z0-9._+-]*) echo "there is no previous version to go back to" >&2; exit 41;; esac
 [ -f "$d/$prv/resources/sidecar/index.js" ] || {{ echo "the previous version's files are gone" >&2; exit 42; }}
@@ -594,6 +667,9 @@ fn idle(
         ));
     }
     let r = read_remote(ssh, cfg).map_err(|e| ssh_fail(step.clone(), e))?;
+    if r.ps_unknown {
+        return Err(fail(step, "busy", format!("{PS_UNKNOWN_MSG}; the update only runs when it is known to be idle"), ""));
+    }
     if r.sidecars > 0 {
         return Err(fail(
             step,
@@ -624,6 +700,8 @@ fn run(
         return Ok(out.stdout_text());
     }
     let both = format!("{}\n{}", out.stderr, out.stdout_text());
+    // the server's own last look found an agent (or could not look): the same "busy" as the looks before
+    let code = if exit_busy(out.code) { "busy" } else { code };
     Err(fail(
         step,
         code,
@@ -790,7 +868,7 @@ fn run_update(
         );
         return Err(e);
     }
-    run(
+    if let Err(e) = run(
         ssh,
         cfg,
         S::Switch,
@@ -798,7 +876,13 @@ fn run_update(
         &switch_script(v),
         T_SHORT,
         "cannot move the new version into place",
-    )?;
+    ) {
+        if e.code == "busy" {
+            // the server's own last look found an agent: nothing was moved, the staging folder goes
+            let _ = ssh.exec(cfg, &format!("rm -rf \"$HOME/.intely/\"{}.tmp\n", sh_quote(v)), T_SHORT);
+        }
+        return Err(e);
+    }
 
     // the new sidecar has to start; if it does not, the old version is back before anyone notices
     let facts = probe_facts(ssh, cfg, v).map_err(|e| ssh_fail(S::Switch, e))?;
@@ -861,6 +945,8 @@ fn run_update(
             "the Agent SDK is installed and verified",
         );
     } else {
+        // the switch is done; the SDK folder is written next, and an agent that started meanwhile must not find it half there
+        idle(ssh, cfg, busy, S::Sdk)?;
         ev(
             on,
             S::Sdk,
@@ -916,6 +1002,9 @@ fn run_update(
             T::Skipped,
             "the Claude CLI already is the pinned version",
         );
+    } else if let Err(e) = idle(ssh, cfg, busy, S::Claude) {
+        ev(on, S::Claude, T::Skipped, format!("{}; the old Claude CLI is still in place", e.message));
+        out.claude_error = Some(e.message);
     } else if pin.is_some() {
         ev(
             on,
@@ -928,6 +1017,7 @@ fn run_update(
                 out.claude_installed = true;
                 ev(on, S::Claude, T::Done, said);
             }
+            Err(e) if e.unsupported => ev(on, S::Claude, T::Skipped, e.message),
             Err(e) => {
                 ev(
                     on,
@@ -956,7 +1046,7 @@ pub fn update_rollback(
         cfg,
         S::Switch,
         "switch",
-        &rollback_script(),
+        &rollback_script_checked(),
         T_SHORT,
         "cannot go back",
     )?;
@@ -1092,7 +1182,7 @@ mod tests {
 
     #[test]
     fn the_server_state_parses_and_distrusts_links() {
-        let t = "current=1.2.0\nprevious=/etc/x/1.1.0\nsidecars=2\nbundle=1.1.0\nbundle=1.2.0\nbundle=../x\nnoise\ncurrent=9.9.9\n";
+        let t = "current=1.2.0\nprevious=/etc/x/1.1.0\nsidecars=2\nbundle=1.1.0\nbundle=1.2.0\nbundle=current\nbundle=previous\nbundle=../x\nnoise\ncurrent=9.9.9\n";
         let r = parse_state(t);
         assert_eq!(
             (r.current.as_deref(), r.previous.as_deref(), r.sidecars),
@@ -1105,6 +1195,124 @@ mod tests {
             "a link to a folder that is not there is no current"
         );
         assert_eq!(parse_state("sidecars=99999999999\n").sidecars, 0);
+    }
+
+    #[test]
+    fn pre_release_identifiers_compare_as_semver_says() {
+        use Ordering::*;
+        for (a, b, w) in [
+            ("1.14.0-beta.2", "1.14.0-beta.10", Less),
+            ("1.14.0-beta.10", "1.14.0-beta.2", Greater),
+            ("1.0.0-alpha", "1.0.0-alpha.1", Less),
+            ("1.0.0-alpha.1", "1.0.0-alpha.beta", Less),
+            ("1.0.0-alpha.beta", "1.0.0-beta", Less),
+            ("1.0.0-beta.11", "1.0.0-rc.1", Less),
+            ("1.0.0-rc.1", "1.0.0", Less),
+            ("1.0.0-1", "1.0.0-01", Equal),
+            ("1.0.0-9", "1.0.0-10", Less),
+            ("1.0.0-9", "1.0.0-a", Less),
+            ("1.0.0-beta.2", "1.0.0-beta.2", Equal),
+        ] {
+            assert_eq!(compare_versions(a, b), Some(w), "{a} {b}");
+        }
+        let r = Remote { current: Some("1.14.0-beta.10".into()), bundles: vec!["1.14.0-beta.10".into()], ..Remote::default() };
+        assert_eq!(verdict("1.14.0-beta.2", &r), Verdict::Downgrade, "a lexical compare called this an update");
+        assert_eq!(verdict("1.14.0-beta.11", &r), Verdict::Update);
+    }
+
+    #[test]
+    fn an_update_never_goes_below_the_newest_folder_either() {
+        // docs/remote-servers.md: "lower than current, or than the newest folder"; current is the older one here (after a rollback)
+        let r = Remote { current: Some("1.1.0".into()), previous: Some("1.3.0".into()), bundles: vec!["1.1.0".into(), "1.3.0".into()], ..Remote::default() };
+        assert_eq!(verdict("1.2.0", &r), Verdict::Downgrade);
+        assert_eq!(verdict("1.3.0", &r), Verdict::Update, "the same as the newest folder is switching to it, not a downgrade");
+        assert_eq!(verdict("1.4.0", &r), Verdict::Update);
+        assert_eq!(verdict("1.0.0", &r), Verdict::Downgrade);
+        // the links are not folders
+        let t = parse_state("current=1.1.0\nbundle=current\nbundle=1.1.0\nbundle=previous\n");
+        assert_eq!(t.bundles, ["1.1.0"]);
+    }
+
+    #[test]
+    fn an_unreadable_process_list_is_not_an_idle_server_for_an_update() {
+        let f = Fake::new();
+        server_with(&f, &["1.0.0"], Some("1.0.0"));
+        let o = opts(f.resources("res", true), "1.1.0");
+        for ps in ["echo 'ps: unknown option' >&2; exit 1", "exit 127", "exit 0"] {
+            f.stub("ps", ps);
+            let plan = update_plan(&f.ssh, &f.cfg, &o, 0).unwrap();
+            assert!(plan.blocked.as_deref().unwrap_or("").contains("process list"), "{ps}: {:?}", plan.blocked);
+            let e = update_apply(&f.ssh, &f.cfg, &o, &plan.plan_id, &|| 0, &|_| {}).unwrap_err();
+            assert_eq!(e.code, "busy", "{ps}");
+            assert!(e.message.contains("process list"));
+            assert!(update_rollback(&f.ssh, &f.cfg, &|| 0).is_err());
+            assert!(!f.home.join(".intely/1.1.0").exists() && !f.home.join(".intely/1.1.0.tmp").exists());
+        }
+        assert!(parse_state("current=1.0.0\n").ps_unknown && !parse_state("sidecars=0\n").ps_unknown && parse_state("sidecars=unknown\n").ps_unknown);
+    }
+
+    #[test]
+    fn a_malformed_manifest_line_is_refused_even_where_sha256sum_would_skip_it() {
+        let f = Fake::new();
+        let d = f.home.join(".intely/9.9.9.tmp");
+        std::fs::create_dir_all(d.join("resources/sidecar")).unwrap();
+        std::fs::write(d.join("resources/sidecar/index.js"), "x").unwrap();
+        // the name is listed, the hash is not a hash: a plain `sha256sum -c` warns and checks nothing for this file
+        std::fs::write(d.join("MANIFEST.sha256"), "not-a-hash  sidecar/index.js\n").unwrap();
+        let out = f.ssh.exec(&f.cfg, &verify_script("9.9.9"), T_SHORT).unwrap();
+        assert!(!out.success(), "{}", out.stderr);
+        assert!(out.stderr.contains("not a hash"), "{}", out.stderr);
+        let good = hex(&Sha256::digest(b"x"));
+        std::fs::write(d.join("MANIFEST.sha256"), format!("{good}  sidecar/index.js\n")).unwrap();
+        assert!(f.ssh.exec(&f.cfg, &verify_script("9.9.9"), T_SHORT).unwrap().success());
+        std::fs::write(d.join("MANIFEST.sha256"), format!("{}  sidecar/index.js\n", "0".repeat(64))).unwrap();
+        assert!(!f.ssh.exec(&f.cfg, &verify_script("9.9.9"), T_SHORT).unwrap().success());
+    }
+
+    #[test]
+    fn removals_stay_on_one_file_system_where_rm_can() {
+        for s in [switch_script("1.0"), tmp_prep_script("1.0")] {
+            assert!(s.contains("--one-file-system") && !s.contains("rm -rf \"$d"), "{s}");
+        }
+    }
+
+    /// A `ps` that reports no agent for its first `n - 1` calls and one from the n-th on: a run that starts in the middle of an operation.
+    fn ps_agent_from_call(f: &Fake, n: u32) {
+        f.stub(
+            "ps",
+            &format!(
+                "c=$(cat \"$HOME/../ps-count\" 2>/dev/null || echo 0); c=$((c+1)); echo $c > \"$HOME/../ps-count\"\nif [ $c -ge {n} ]; then echo \"node $HOME/.intely/1.0.0/resources/sidecar/index.js\"; else echo init; fi"
+            ),
+        );
+    }
+
+    #[test]
+    fn an_agent_that_starts_between_the_last_look_and_the_switch_stops_the_update() {
+        let f = Fake::new();
+        server_with(&f, &["1.0.0"], Some("1.0.0"));
+        let o = opts(f.resources("res", true), "1.1.0");
+        let plan = update_plan(&f.ssh, &f.cfg, &o, 0).unwrap();
+        // from here: 1 = the check, 2 = right before the switch, 3 = the switch script itself
+        ps_agent_from_call(&f, 3);
+        let e = update_apply(&f.ssh, &f.cfg, &o, &plan.plan_id, &|| 0, &|_| {}).unwrap_err();
+        assert_eq!(e.code, "busy", "{e:?}");
+        assert!(e.message.contains("exit 55"), "{}", e.message);
+        let d = f.home.join(".intely");
+        assert_eq!(std::fs::read_link(d.join("current")).unwrap().to_string_lossy(), "1.0.0");
+        assert!(!d.join("1.1.0").exists() && !d.join("1.1.0.tmp").exists());
+    }
+
+    #[test]
+    fn a_rollback_is_checked_on_the_server_right_before_the_switch() {
+        let f = Fake::new();
+        server_with(&f, &["1.0.0", "1.1.0"], Some("1.1.0"));
+        std::os::unix::fs::symlink("1.0.0", f.home.join(".intely/previous")).unwrap();
+        ps_agent_from_call(&f, 2); // 1 = the look of `idle`, 2 = the script
+        let e = update_rollback(&f.ssh, &f.cfg, &|| 0).unwrap_err();
+        assert_eq!(e.code, "busy", "{e:?}");
+        assert_eq!(std::fs::read_link(f.home.join(".intely/current")).unwrap().to_string_lossy(), "1.1.0");
+        // the recovery script of a failed update has no such check: it puts things back
+        assert!(!rollback_script().contains("exit 55") && rollback_script_checked().contains("exit 55"));
     }
 
     #[test]

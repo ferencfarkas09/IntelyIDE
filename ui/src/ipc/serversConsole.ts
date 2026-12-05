@@ -89,7 +89,13 @@ export interface UninstallPlan {
   serverId: string;
   serverName: string;
   home: string;
-  items: { item: UninstallItemId; optional: boolean; paths: { path: string; exists: boolean; isLink: boolean; kb: number | null }[] }[];
+  items: {
+    item: UninstallItemId;
+    optional: boolean;
+    paths: { path: string; exists: boolean; isLink: boolean; kb: number | null }[];
+    /** A repository folder of this server lies at, inside or around these paths: the item is never removed while that is so. */
+    repoConflict: string | null;
+  }[];
   children: { name: string; kb: number | null }[];
   running: number;
   remoteSidecars: number;
@@ -102,6 +108,12 @@ export interface UninstallPlan {
 export interface UninstallOutcome {
   removed: string[];
   absent: string[];
+}
+
+/** The record of changes to servers (`servers-audit.jsonl`): `damaged` is `[line, why]` while updates, rollbacks and uninstalls are paused. */
+export interface AuditView {
+  entries: number;
+  damaged: [number, string] | null;
 }
 
 /**
@@ -121,6 +133,10 @@ export interface ServersConsoleIpc {
   uninstallPlan(id: string): Promise<UninstallPlan>;
   /** `trusted` is `event.isTrusted` of the click. Rejects unless the name matches and the nonce is the plan's. */
   uninstallRun(id: string, nonce: string, typedName: string, includeClaudeState: boolean, trusted: boolean): Promise<UninstallOutcome>;
+  /** Whether the record of changes is intact. */
+  auditStatus(): Promise<AuditView>;
+  /** Sets a damaged record aside (the old file is kept) and starts a new one. `trusted` is `event.isTrusted` of the click. */
+  auditReset(trusted: boolean): Promise<AuditView>;
 }
 
 export function createTauriServersConsole(): ServersConsoleIpc {
@@ -133,5 +149,7 @@ export function createTauriServersConsole(): ServersConsoleIpc {
     onUpdate: (cb) => subscribe<UpdateEvent>("servers:update", cb),
     uninstallPlan: (id) => call("servers_uninstall_plan", { id }),
     uninstallRun: (id, nonce, typedName, includeClaudeState, trusted) => call("servers_uninstall_run", { id, nonce, typedName, includeClaudeState, trusted }),
+    auditStatus: () => call("servers_audit_status", {}),
+    auditReset: (trusted) => call("servers_audit_reset", { trusted }),
   };
 }

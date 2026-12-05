@@ -1,4 +1,4 @@
-import type { HealthSample, HealthView, HostInfo, ServersConsoleIpc, UninstallPlan, UpdateEvent, UpdatePlan, UpdateStepName } from "../serversConsole";
+import type { AuditView, HealthSample, HealthView, HostInfo, ServersConsoleIpc, UninstallPlan, UpdateEvent, UpdatePlan, UpdateStepName } from "../serversConsole";
 
 export interface MockConsoleOptions {
   /** Pause of an update step in ms; 0 answers at once (default 300). */
@@ -8,6 +8,10 @@ export interface MockConsoleOptions {
 export interface MockConsoleHandle extends ServersConsoleIpc {
   /** The next update fails at this step (the server stays as it was). */
   failUpdateAt(step: UpdateStepName | undefined): void;
+  /** Pretend that the record of changes is damaged (at line 3) or fine again. */
+  setAuditDamaged(damaged: boolean): void;
+  /** Pretend that a repository folder lies inside Claude Code's folder on every server. */
+  setRepoConflict(path: string | null): void;
   /** Pretend that runs use a server (an update and an uninstall wait). */
   setBusy(id: string, n: number): void;
   /** What the poller was asked, for the tests: `[id, kind]`. */
@@ -68,6 +72,8 @@ export function createMockServersConsole(opts: MockConsoleOptions = {}): MockCon
   const subs = new Set<(e: UpdateEvent) => void>();
   const calls: [string, string][] = [];
   let failAt: UpdateStepName | undefined;
+  let damaged: [number, string] | null = null;
+  let conflict: string | null = null;
   let nonce = 0;
   const APP = "1.1.1";
   const pause = (ms: number) => (ms <= 0 ? Promise.resolve() : new Promise<void>((r) => setTimeout(r, ms)));
@@ -88,6 +94,17 @@ export function createMockServersConsole(opts: MockConsoleOptions = {}): MockCon
     calls,
     failUpdateAt: (s) => void (failAt = s),
     setBusy: (id, n) => void busy.set(id, n),
+    setAuditDamaged: (d) => void (damaged = d ? [3, "sequence"] : null),
+    setRepoConflict: (p) => void (conflict = p),
+    async auditStatus(): Promise<AuditView> {
+      return { entries: damaged ? 0 : 12, damaged };
+    },
+    async auditReset(trusted): Promise<AuditView> {
+      if (!trusted) return reject("gesture", "the damaged record is only set aside by a click of yours in the app");
+      if (!damaged) return reject("auditIntact", "the record of changes is not damaged; nothing was set aside");
+      damaged = null;
+      return { entries: 1, damaged: null };
+    },
     async healthVisible(id, visible) {
       calls.push([id, visible ? "show" : "hide"]);
       if (!known(id)) return reject("unknownServer", "this server is not in the list any more");
@@ -165,9 +182,9 @@ export function createMockServersConsole(opts: MockConsoleOptions = {}): MockCon
         serverName: id === "gpu-box" ? "GPU box" : "Build server",
         home: "/home/me",
         items: [
-          { item: "intely", optional: false, paths: [{ path: "~/.intely", exists: true, isLink: false, kb: 412_300 }] },
-          { item: "sdk", optional: false, paths: [{ path: "~/.local/share/IntelyIDE", exists: true, isLink: false, kb: 38_900 }, { path: "~/Library/Application Support/IntelyIDE", exists: false, isLink: false, kb: 0 }] },
-          { item: "claude_state", optional: true, paths: [{ path: "~/.claude", exists: true, isLink: false, kb: 8_120 }, { path: "~/.claude.json", exists: true, isLink: false, kb: 4 }] },
+          { item: "intely", optional: false, paths: [{ path: "~/.intely", exists: true, isLink: false, kb: 412_300 }], repoConflict: null },
+          { item: "sdk", optional: false, paths: [{ path: "~/.local/share/IntelyIDE", exists: true, isLink: false, kb: 38_900 }, { path: "~/Library/Application Support/IntelyIDE", exists: false, isLink: false, kb: 0 }], repoConflict: null },
+          { item: "claude_state", optional: true, paths: [{ path: "~/.claude", exists: true, isLink: false, kb: 8_120 }, { path: "~/.claude.json", exists: true, isLink: false, kb: 4 }], repoConflict: conflict },
         ],
         children: [
           { name: "1.1.0", kb: 61_200 },

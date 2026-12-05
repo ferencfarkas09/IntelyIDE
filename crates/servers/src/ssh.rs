@@ -815,7 +815,9 @@ impl SshError {
 
 /// The last 2 KiB of `s`, on a char boundary, trimmed.
 pub fn tail(s: &str) -> String {
-    let s = s.trim();
+    // what a server printed reaches a screen: no escape sequences, no bidi tricks
+    let cleaned = crate::stream::clean_text(s);
+    let s = cleaned.trim();
     if s.len() <= TAIL_MAX {
         return s.to_string();
     }

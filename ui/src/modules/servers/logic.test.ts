@@ -126,7 +126,7 @@ describe("repositories", () => {
 describe("folders on the server", () => {
   it("accepts an absolute or ~/ folder and refuses the rest", () => {
     for (const ok of ["/srv/apps/orders-api", "~/code/orders api", " /opt/x/ ", "/srv//apps/./x", "~/.cache/x"]) expect(validateRepoPath(ok)).toBeUndefined();
-    for (const bad of ["", "~", "~/", "/", "orders-api", "./x", "/a/../b", "~user/x", "/a\nb", "/a\u0000b", "~/.", "/srv", "/srv/", "/./opt", "/home", "/etc/x", "/root/a", "~/.ssh", "~/.config/a", "~/.local/x", "~/.intely/y", "/usr"]) expect(validateRepoPath(bad), JSON.stringify(bad)).toBe("servers.repos.pathInvalid");
+    for (const bad of ["", "~", "~/", "/", "orders-api", "./x", "/a/../b", "~user/x", "/a\nb", "/a\u0000b", "~/.", "/srv", "/srv/", "/./opt", "/home", "/etc/x", "/root/a", "~/.ssh", "~/.config/a", "~/.local/x", "~/.intely/y", "~/.claude", "~/.claude/projects/app", "~/.claude.json", "~/Library/Application Support/IntelyIDE/x", "/usr"]) expect(validateRepoPath(bad), JSON.stringify(bad)).toBe("servers.repos.pathInvalid");
   });
 
   it("cleans a folder up the way the backend does", () => {
