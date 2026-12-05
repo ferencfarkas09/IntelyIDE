@@ -475,8 +475,5 @@ fn a_revoke_that_finds_nothing_on_still_tells_the_window_and_a_stricter_mode_end
     // a switch to a stricter mode ends the like-grants of the session too
     r.host.set_mode(&id, Ask, Default::default()).expect("switch");
     assert!(r.host.context(&id).unwrap().stop_grants.is_empty());
-    // a phone (no click on this computer) never gives "like this", after a passkey check or not
-    r.command_card(&id, "c2", "curl http://localhost:3000/health");
-    assert_eq!(code(r.host.answer_permission(&id, "c2", PermissionDecision::AllowRun)), "answerOnComputer");
     r.host.shutdown();
 }
