@@ -1,7 +1,7 @@
 // The minimap: one rectangle per occupied cell (see minimap.ts), the visible area as a frame, click and drag to move there.
 import { For, createMemo, type JSX } from "solid-js";
 import { t } from "../../../i18n";
-import { miniToWorld } from "./minimap";
+import { miniToWorld } from "./minimapModel";
 import type { CanvasStore } from "./store";
 import { centerOn } from "./viewport";
 
