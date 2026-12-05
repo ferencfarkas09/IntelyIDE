@@ -371,7 +371,7 @@ function whatsNew(ctx) {
 <h3 id="${f.id}-h">${f.h}</h3>
 <p>${f.p}</p>
 ${tickList(ctx.t, f.list, 4)}
-<p class="note">${f.note}</p>
+${f.note ? `<p class="note">${f.note}</p>` : ''}
 ${f.shot.length ? frame(picture(ctx.root, f.shot[0], f.shot[1], { sizes: '(min-width: 1200px) 510px, 92vw' })) : ''}
 </article>`)
     .join('\n');
@@ -382,7 +382,8 @@ ${secHead('new-h', n)}
 <div class="new-detail">
 ${details}
 </div>
-<div class="fixes"><h3>${n.fixesH}</h3><ul>${n.fixes.map((x) => `<li>${x}</li>`).join('')}</ul></div>
+<div class="fixes" id="${n.fixesId}"><h3>${n.fixesH}</h3><ul>${n.fixes.map((x) => `<li>${x}</li>`).join('')}</ul></div>
+<details class="more-ticks earlier"><summary>${n.earlierH}</summary><ul class="ticks">${n.earlier.map((x) => `<li>${x}</li>`).join('')}</ul></details>
 </div>
 </section>`;
 }

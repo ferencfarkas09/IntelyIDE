@@ -376,6 +376,39 @@ SHOTS["new-run"].meta = { query: "mode=agent&skin=glass" };
 SHOTS["context-meter"].meta = { query: "mode=agent&skin=glass" };
 SHOTS["ask-card"].meta = { query: "mode=agent&skin=glass", scenario: "agent-stop-read" };
 
+// 1.16: the Servers console (Settings > Servers console, off by default) with the mock servers build1, gpu and old box (demo hosts only).
+SHOTS.servers = async (c) => {
+  await c.eval(`[...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || "").startsWith("Servers"))?.click()`);
+  await waitText(c, "Refresh all");
+  await waitText(c, "Build server");
+  await sleep(1500);
+  await dismissToasts(c);
+};
+SHOTS.servers.meta = { query: "mode=editor&skin=glass", storage: { "intely.extra.servers.console": "1" } };
+
+// 1.16: Loops (Settings > Loops, off by default) from the in-memory demo backend (`loops=demo`): the designer with the template
+// "Build and review", and the run view with its stages.
+const loopsTab = async (c) => {
+  await c.waitFor(`!!document.querySelector('[data-testid="loops-tab"]')`, WAIT, "the Loops tab");
+  await c.eval(`[...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "New loop")?.click()`);
+  await sleep(300);
+  await c.eval(`document.querySelector('button[aria-label="Use the template Build and review"]')?.click()`);
+  await c.waitFor(`!!document.querySelector('[data-testid="loops-editor"]')`, WAIT, "the loop designer");
+  await sleep(700);
+};
+SHOTS["loops-design"] = async (c) => {
+  await loopsTab(c);
+  await dismissToasts(c);
+};
+SHOTS["loops-run"] = async (c) => {
+  await loopsTab(c);
+  await c.eval(`[...document.querySelectorAll('[role="tab"]')].find((b) => /Runs/.test(b.textContent))?.click()`);
+  await c.waitFor(`!!document.querySelector(".loops-runbtn")`, WAIT, "the runs of the demo");
+  await sleep(700);
+  await dismissToasts(c);
+};
+for (const n of ["loops-design", "loops-run"]) SHOTS[n].meta = { query: "loops=demo", scenario: "normal", storage: { "intely.extra.loops": "1" } };
+
 /** Team (Beta): the Team tab with the mock team of three (`team=on`). */
 async function openTeamTab(c) {
   await c.eval(`[...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || "").startsWith("Team"))?.click()`);
