@@ -484,7 +484,8 @@ function checkDependabot(file, doc, ctx) {
     if (d) dirs.push({ dir: text(d.value), line: d.keyLine });
     for (const x of items(get(u, "directories"))) dirs.push({ dir: text(x), line: x.line });
     for (const { dir, line } of dirs) {
-      if (/(^|\/)sdk-pin\/?$/.test(dir)) add(line, "/sidecar/sdk-pin must not be listed: the SDK pin is changed by hand");
+      const pin = /(^|\/)(sdk|claude)-pin\/?$/.exec(dir);
+      if (pin) add(line, `/sidecar/${pin[2]}-pin must not be listed: the ${pin[2] === "sdk" ? "SDK" : "Claude CLI"} pin is changed by hand`);
       if (eco === "npm" && !existsSync(join(ctx.root, dir, "package.json"))) add(line, `npm directory ${dir} contains no package.json`);
     }
     if (eco === "npm") {

@@ -196,25 +196,12 @@ fn node_dir_of(node: &str) -> &str {
     node.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
-fn sdk_script(node: &str, v: &str) -> String {
+pub(crate) fn sdk_script(node: &str, v: &str) -> String {
     let js = sh_quote_path_for_remote(&format!("~/.intely/{v}/resources/sidecar/sdk-install.js"));
     format!(
         "PATH={}:\"$PATH\"; export PATH\nexec {} {js} --yes </dev/null\n",
         sh_quote_path_for_remote(node_dir_of(node)),
         sh_quote_path_for_remote(node)
-    )
-}
-
-fn claude_script(node: &str) -> String {
-    format!(
-        r#"set -eu
-PATH={}:"$PATH"; export PATH
-mkdir -p "$HOME/.intely/claude"
-npm install -g --no-audit --no-fund --prefix "$HOME/.intely/claude" @anthropic-ai/claude-code </dev/null
-test -x "$HOME/.intely/claude/bin/claude"
-"$HOME/.intely/claude/bin/claude" --version </dev/null
-"#,
-        sh_quote_path_for_remote(node_dir_of(node))
     )
 }
 
@@ -356,10 +343,14 @@ fn run_setup(
         ev(on, S::Bundle, T::Started, format!("uploading the sidecar {v}"));
         check_resources(&opts.resources_dir).map_err(|m| fail(S::Bundle, m, ""))?;
         run_step(ssh, cfg, S::Bundle, &bundle_prep_script(v), T_SHORT)?;
+        let mut entries = vec!["sidecar", "sdk-pin"];
+        if opts.resources_dir.join(crate::claudepin::PIN_DIR).is_dir() {
+            entries.push(crate::claudepin::PIN_DIR);
+        }
         ssh.push_tar(
             cfg,
             &opts.resources_dir,
-            &["sidecar", "sdk-pin"],
+            &entries,
             &format!("~/.intely/{v}.tmp/resources"),
             Duration::from_secs(300),
         )
@@ -411,8 +402,9 @@ fn run_setup(
         ev(on, S::Claude, T::Skipped, "the Claude CLI is already installed");
     } else if let Some(node) = &node_path {
         ev(on, S::Claude, T::Started, "installing the Claude CLI");
-        run_step(ssh, cfg, S::Claude, &claude_script(node), T_LONG)?;
-        ev(on, S::Claude, T::Done, "the Claude CLI is installed in ~/.intely/claude");
+        // the IDE's own pin (exact version, lock file with hashes, no install scripts), not whatever the registry serves today
+        let said = crate::claudepin::install(ssh, cfg, &opts.resources_dir, node).map_err(|e| fail(S::Claude, e.message, &e.tail))?;
+        ev(on, S::Claude, T::Done, format!("the pinned Claude CLI is installed in ~/.intely/claude ({said})"));
     } else {
         return Err(fail(S::Claude, "Node and npm are needed to install the Claude CLI", ""));
     }
@@ -500,7 +492,7 @@ mod tests {
 
     #[test]
     fn scripts_never_use_sudo_and_quote_the_version() {
-        for s in [prepare_script(), bundle_prep_script("1.0"), bundle_finish_script("1.0"), sdk_script(MANAGED_NODE, "1.0"), claude_script(MANAGED_NODE)] {
+        for s in [prepare_script(), bundle_prep_script("1.0"), bundle_finish_script("1.0"), sdk_script(MANAGED_NODE, "1.0"), crate::claudepin::install_script(MANAGED_NODE, "2.1.0")] {
             assert!(!s.contains("sudo"));
         }
         assert!(bundle_finish_script("1.0").contains("v='1.0'"));
@@ -702,21 +694,30 @@ mod tests {
             return;
         }
         f.stub_node("v24.9.0");
-        // A fake npm that records its arguments and creates the binary.
+        // A fake `npm ci` that records its arguments and lays out the platform package the pin names.
         f.stub(
             "npm",
-            "printf '%s\\n' \"$@\" > \"$HOME/npm-args\"\nprefix=\"\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --prefix ] && prefix=$2; shift; done\nmkdir -p \"$prefix/bin\"\nprintf '#!/bin/sh\\necho 2.0.0\\n' > \"$prefix/bin/claude\"\nchmod +x \"$prefix/bin/claude\"",
+            "printf '%s\\n' \"$@\" > \"$HOME/npm-args\"\nfor a in x64 arm64; do mkdir -p node_modules/@anthropic-ai/claude-code-linux-$a; printf '#!/bin/sh\\necho \"2.1.0 (Claude Code)\"\\n' > node_modules/@anthropic-ai/claude-code-linux-$a/claude; chmod +x node_modules/@anthropic-ai/claude-code-linux-$a/claude; done",
         );
         let res = f.resources("res", true);
         let mut o = opts(&f, res);
         o.install_sdk = false;
         o.install_claude = true;
         let (r, ev) = run(&f, &o);
+        if !cfg!(target_os = "linux") {
+            // the pinned install is for Linux servers: elsewhere it says so and the person installs Claude Code themselves
+            assert_eq!(r.unwrap_err().step, SetupStep::Claude);
+            return;
+        }
         assert!(r.unwrap().ready);
         assert_eq!(state_of(&ev, SetupStep::Claude), [StepState::Started, StepState::Done]);
         let args = std::fs::read_to_string(f.home.join("npm-args")).unwrap();
-        assert!(args.contains("install\n-g\n") && args.contains("@anthropic-ai/claude-code"));
-        assert!(args.contains(&format!("{}/.intely/claude", f.home.display())));
+        assert!(args.starts_with("ci\n--ignore-scripts\n"), "{args}");
+        assert!(
+            !args.contains("install\n-g"),
+            "the unpinned install is gone: {args}"
+        );
+        assert!(f.home.join(".intely/claude/bin/claude").exists());
     }
 
     #[cfg(unix)]
