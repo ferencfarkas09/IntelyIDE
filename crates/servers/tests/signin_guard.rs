@@ -103,3 +103,30 @@ fn the_ui_commands_that_start_an_ssh_or_an_openssh_tool_check_the_jail_first() {
         assert!(!list.contains(bad), "servers_{bad}* must not be on the no-network allowlist");
     }
 }
+
+#[test]
+fn the_password_store_of_an_ssh_is_not_reachable_from_outside_the_servers_crate() {
+    // `registry.ssh()` hands every caller an `Ssh`: its credentials and its askpass folder must stay private to the crate, so no other crate can read a
+    // saved password through it. (A private field is a compile error for them; this keeps it from being made `pub` again.)
+    let text = fs::read_to_string(repo_root().join("crates/servers/src/ssh.rs")).unwrap();
+    for field in ["credentials: Option<Arc<dyn Credentials>>", "askpass_root: Option<PathBuf>", "logins: Arc<Logins>"] {
+        let l = text.lines().find(|l| l.contains(field)).unwrap_or_else(|| panic!("the field `{field}` is gone: update this guard"));
+        assert!(l.trim_start().starts_with("pub(crate) "), "`{field}` must be pub(crate): {l}");
+    }
+    // and no other crate calls the vault side of the credentials
+    let mut all = Vec::new();
+    for d in ["crates", "src-tauri/src"] {
+        files(&repo_root().join(d), &["rs"], &mut all);
+    }
+    let call = needle(&[".password(", "&"]);
+    for f in all {
+        let rel = f.strip_prefix(repo_root()).unwrap().to_string_lossy().into_owned();
+        if rel.starts_with("crates/servers/") || rel.ends_with("signin_guard.rs") {
+            continue;
+        }
+        let t = fs::read_to_string(&f).unwrap_or_default();
+        for l in t.lines().filter(|l| l.contains("Credentials") && l.contains(&call)) {
+            panic!("{rel} reads a saved password through Credentials: {l}");
+        }
+    }
+}

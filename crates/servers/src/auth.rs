@@ -24,7 +24,8 @@ use crate::ssh::{SshError, SshErrorKind};
 pub struct Password(Zeroizing<String>);
 
 impl Password {
-    /// 1 to 1000 bytes without a line break or NUL (what ssh can read through askpass).
+    /// 1 to 1000 bytes without a line break or NUL (what ssh can read through askpass). Pass an owned `String` where there is one (it is moved in and
+    /// zeroed with this value); a `&str` is copied, and the caller's own copy is theirs to zero.
     pub fn new(value: impl Into<String>) -> Result<Self, SshError> {
         let value = Zeroizing::new(value.into());
         intely_ssh_trust::askpass::check_secret(&value).map_err(|e| SshError::invalid(e.message))?;

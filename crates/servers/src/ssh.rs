@@ -74,9 +74,9 @@ pub struct Ssh {
     /// The jail mode this `Ssh` obeys. `None` = the process-wide jail (`INTELY_READONLY`, `INTELY_E2E`); tests set one.
     pub jail_mode: Option<Mode>,
     /// Where the passwords of `auth: password` servers come from, and where "Needs sign-in" is kept. `None` = no password server can connect.
-    pub credentials: Option<Arc<dyn Credentials>>,
+    pub(crate) credentials: Option<Arc<dyn Credentials>>,
     /// A private folder of this user for the askpass sessions of password logins ([`crate::auth::private_root`]). `None` = no password login.
-    pub askpass_root: Option<PathBuf>,
+    pub(crate) askpass_root: Option<PathBuf>,
     /// Why the app's own known_hosts file could not be used (set by [`Ssh::with_known_hosts_or_note`]); shown on the server card, never silent.
     pub known_hosts_problem: Option<String>,
     /// Which password servers have had a working login in this process, and the single-flight gate of the first one (see [`Ssh::first_login_guard`]).
@@ -427,8 +427,8 @@ impl Ssh {
     fn conclude(&self, cfg: &ServerCfg, prepared: Option<Prepared>, mut raw: Raw, timeout: Duration) -> Result<ExecOut, SshError> {
         if let Some(p) = prepared {
             p.session.finish();
-            raw.stdout = p.masker.mask_bytes(&raw.stdout);
-            raw.stderr = p.masker.mask_bytes(&raw.stderr);
+            p.masker.mask_in_place(&mut raw.stdout);
+            p.masker.mask_in_place(&mut raw.stderr);
         }
         let res = finish(raw, cfg, timeout);
         match &res {
@@ -504,8 +504,8 @@ impl Ssh {
         // (a failed one-time login is the caller's result; it sets no "Needs sign-in", which is the state of a saved password)
         let mut raw = raw;
         b.prepared.session.finish();
-        raw.stdout = b.prepared.masker.mask_bytes(&raw.stdout);
-        raw.stderr = b.prepared.masker.mask_bytes(&raw.stderr);
+        b.prepared.masker.mask_in_place(&mut raw.stdout);
+        b.prepared.masker.mask_in_place(&mut raw.stderr);
         finish(raw, cfg, timeout)
     }
 
@@ -552,8 +552,8 @@ impl Ssh {
         let mut raw = raw.map_err(|e| SshError::spawn(&self.bin, &e))?;
         if let Some(p) = prepared {
             p.session.finish();
-            raw.stdout = p.masker.mask_bytes(&raw.stdout);
-            raw.stderr = p.masker.mask_bytes(&raw.stderr);
+            p.masker.mask_in_place(&mut raw.stdout);
+            p.masker.mask_in_place(&mut raw.stderr);
         }
         if raw.timed_out {
             return Err(SshError::timeout(timeout));
