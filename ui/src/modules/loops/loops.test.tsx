@@ -12,6 +12,7 @@ import { addStep, emptyLoop } from "./logic";
 import { createMockLoops } from "./mock";
 import { NewLoopDialog } from "./NewLoopDialog";
 import { RunView } from "./RunView";
+import { ScriptCard } from "./ScriptCard";
 import { StartDialog } from "./StartDialog";
 import { TEMPLATES } from "./templates";
 import { validateDef } from "./validate";
@@ -173,7 +174,11 @@ describe("starting a run", () => {
     const started = vi.fn();
     render(() => <StartDialog open def={tpl()} onClose={() => {}} onStarted={started} />);
     await screen.findByTestId("loops-trust");
-    expect(screen.getByLabelText("Program and arguments").textContent).toBe("cargo test --workspace");
+    // the program and every argument on its own, quoted, so the boundaries are visible
+    expect(screen.getByTestId("loops-script-program").textContent).toBe("cargo");
+    expect([...screen.getByTestId("loops-script-args").querySelectorAll("li")].map((li) => li.textContent)).toEqual(['"test"', '"--workspace"']);
+    expect(screen.getByTestId("loops-script-mode").textContent).toBe("Accept for this run");
+    expect(screen.getByTestId("loops-script-writes").textContent).toMatch(/not stop the script from writing elsewhere/);
     expect(screen.getByTestId("loops-start-mode").textContent).toMatch(/Your setting is Full access, the loop asks for Accept for this run: its steps run in Accept for this run at most/);
     const go = screen.getByRole("button", { name: "Start" }) as HTMLButtonElement;
     fireEvent.input(screen.getByLabelText("What should be built?"), { target: { value: "a retry helper" } });
@@ -297,9 +302,11 @@ describe("Deliver", () => {
     render(() => <RunView runId="r-docs-refresh" />);
     fireEvent.click(await screen.findByRole("button", { name: "Deliver…" }));
     const dialog = await screen.findByTestId("loops-confirm");
-    expect(within(dialog).getByTestId("loops-confirm-message").textContent).toBe("Refresh the Loops documentation\n\nDelivered from a loop run (docs-update, run r-docs-refresh).");
+    expect(within(dialog).getByTestId("loops-confirm-message").textContent).toBe("Refresh the Loops documentation\n\nDelivered from a loop run (docs-update, run r-docs-refresh).\n\nSigned-off-by: Demo User <demo@example.invalid>");
     expect((within(dialog).getByLabelText("Branch pushed to") as HTMLInputElement).value).toBe("loop/r-docs-refresh");
-    expect(within(dialog).getByTestId("loops-confirm-remote").textContent).toBe("origin: https://github.com/ferencfarkas09/IntelyIDE.git");
+    expect(within(dialog).getByTestId("loops-confirm-remote").textContent).toBe("origin: https://***@github.com/ferencfarkas09/IntelyIDE.git");
+    expect(within(dialog).getByTestId("loops-confirm-signoff").textContent).toBe("Demo User <demo@example.invalid>");
+    expect(within(dialog).getByTestId("loops-confirm-unsigned").textContent).toMatch(/not signed.*do not run, except pre-push/);
     expect(within(dialog).getByTestId("loops-confirm-stat").textContent).toBe("3 files, +142 −7");
     const files = within(dialog).getByTestId("loops-confirm-files").textContent!;
     expect(files).toContain("src/net/retry.ts");
@@ -414,5 +421,248 @@ describe("history", () => {
   it("shows an empty state", () => {
     render(() => <History rows={[]} onOpen={() => {}} />);
     expect(screen.getByText("No runs yet")).toBeTruthy();
+  });
+});
+
+describe("the script confirmation card (Ask mode)", () => {
+  async function openRun(opts?: Parameters<typeof createMockLoops>[1]) {
+    const api = createMockLoops("cards", opts);
+    setLoopsApi(api);
+    render(() => <RunView runId="r-tests-confirm" />);
+    const card = await screen.findByTestId("loops-script-card");
+    return { api, card };
+  }
+
+  it("shows the program, every argument on its own, the input, the variables with values, the mode, the writes, the limit and the exact hash", async () => {
+    const { api, card } = await openRun();
+    const item = (await api.inbox()).find((i) => i.kind === "script")!;
+    expect(within(card).getByTestId("loops-script-program").textContent).toBe("cargo");
+    expect([...within(card).getByTestId("loops-script-args").querySelectorAll("li")].map((li) => li.textContent)).toEqual(['"test"', '"--package"', '"intely-loops"', '"--"', '"--nocapture"']);
+    const env = within(card).getByTestId("loops-script-env").textContent!;
+    expect(env).toContain('LOOP_VAR_PACKAGE = "intely-loops"');
+    expect(env).toContain("LOOP_RUN_ID");
+    expect(within(card).getByTestId("loops-script-mode").textContent).toBe("Ask every time");
+    expect(within(card).getByTestId("loops-script-writes").textContent).toContain("target/");
+    expect(card.textContent).toMatch(/\d+ s/);
+    expect(within(card).getByTestId("loops-script-hash").textContent).toBe(item.kind === "script" ? item.hash : "");
+    expect(within(card).getByTestId("loops-script-hash").textContent).toHaveLength(64);
+  });
+
+  it("makes a changed argument boundary visible: one argument with a space is not two", () => {
+    render(() => <ScriptCard item={{ kind: "script", hash: "h".repeat(64), runId: "r", nodeId: "t", argv: ["sh", "-c", "a b", ""], stdin: "in\nput", env: [["LOOP_VAR_X", ' spaced "value" ']], timeoutSecs: 5, mode: "ask", writes: [], attempt: 1 }} title="T" onAnswer={() => {}} />);
+    const args = [...screen.getByTestId("loops-script-args").querySelectorAll("li")].map((li) => li.textContent);
+    expect(args).toEqual(['"-c"', '"a b"', '""']);
+    expect(screen.getByTestId("loops-script-env").textContent).toContain('LOOP_VAR_X = " spaced \\"value\\" "');
+    expect(screen.getByTestId("loops-script-stdin").textContent).toBe("in\nput");
+  });
+
+  it("follows the card rules: Do not run first and focused, Run second, 600 ms key guard", async () => {
+    const answer = vi.fn();
+    render(() => (
+      <div class="chat">
+        <ScriptCard item={{ kind: "script", hash: "k".repeat(64), runId: "r", nodeId: "t", argv: ["make"], stdin: null, env: [], timeoutSecs: 5, mode: "ask", writes: [], attempt: 1 }} title="T" onAnswer={answer} />
+      </div>
+    ));
+    const card = screen.getByTestId("loops-script-card");
+    expect([...card.children].map((c) => c.className)).toEqual(["perm__top", "perm__body", "perm__foot"]);
+    expect([...card.querySelectorAll(".perm__foot button")].map((b) => b.textContent)).toEqual(["Do not run", "Run it"]);
+    const deny = card.querySelector("[data-primary]") as HTMLElement;
+    expect(deny.textContent).toBe("Do not run");
+    await waitFor(() => expect(document.activeElement).toBe(deny));
+    // a click made by a key right after the focus moved is ignored; a key press is swallowed
+    fireEvent.click(deny, { detail: 0 });
+    expect(answer).not.toHaveBeenCalled();
+    const e = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    deny.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    // Run is never what the focus lands on
+    fireEvent.click(screen.getByRole("button", { name: "Run it" }), { detail: 0 });
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.click(deny, { detail: 1 });
+    await waitFor(() => expect(answer).toHaveBeenCalledWith(false));
+  });
+
+  it("never takes the focus from a person who is typing", async () => {
+    render(() => (
+      <div class="chat">
+        <div class="composer"><textarea aria-label="draft" /></div>
+      </div>
+    ));
+    const draft = screen.getByLabelText("draft") as HTMLTextAreaElement;
+    draft.value = "half a sentence";
+    draft.focus();
+    render(() => <ScriptCard item={{ kind: "script", hash: "t".repeat(64), runId: "r", nodeId: "t", argv: ["make"], stdin: null, env: [], timeoutSecs: 5, mode: "ask", writes: [], attempt: 1 }} title="T" onAnswer={() => {}} />);
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(document.activeElement).toBe(draft);
+  });
+
+  it("Run answers allow for exactly that hash and the step goes on; the script waited until then", async () => {
+    const { api, card } = await openRun();
+    const before = (await api.run("r-tests-confirm")).state.nodes.tests.status;
+    expect(before).toBe("running");
+    const answer = vi.spyOn(api, "answerScript");
+    const hash = within(card).getByTestId("loops-script-hash").textContent!;
+    fireEvent.click(within(card).getByRole("button", { name: "Run it" }), { detail: 1 });
+    await waitFor(() => expect(answer).toHaveBeenCalledWith(hash, true));
+    await waitFor(() => expect(screen.queryByTestId("loops-script-card")).toBeNull());
+    expect((await api.run("r-tests-confirm")).state.nodes.tests.status).not.toBe("failed");
+  });
+
+  it("Do not run answers deny and fails the step, nothing runs", async () => {
+    const { api, card } = await openRun();
+    const answer = vi.spyOn(api, "answerScript");
+    const hash = within(card).getByTestId("loops-script-hash").textContent!;
+    fireEvent.click(within(card).getByRole("button", { name: "Do not run" }), { detail: 1 });
+    await waitFor(() => expect(answer).toHaveBeenCalledWith(hash, false));
+    await waitFor(() => expect(screen.getByTestId("loops-run-status").textContent).toBe("Failed"));
+    expect((await api.run("r-tests-confirm")).state.nodes.tests.error).toMatch(/did not confirm/);
+  });
+
+  it("an answer for a hash that is no longer asked is refused, not applied to another request", async () => {
+    const api = createMockLoops("cards");
+    await expect(api.answerScript("0".repeat(64), true)).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("an error from the answer is shown on the card and the card stays", async () => {
+    const api = createMockLoops("cards");
+    setLoopsApi(api);
+    vi.spyOn(api, "answerScript").mockRejectedValue({ message: "no such question is waiting" });
+    render(() => <RunView runId="r-tests-confirm" />);
+    const card = await screen.findByTestId("loops-script-card");
+    fireEvent.click(within(card).getByRole("button", { name: "Run it" }), { detail: 1 });
+    await waitFor(() => expect(screen.getAllByRole("alert").map((a) => a.textContent).join(" ")).toMatch(/no such question/));
+    expect(screen.getByTestId("loops-script-card")).toBeTruthy();
+  });
+});
+
+describe("the trust dialog shows what is hashed", () => {
+  it("lists the variables with their values, the mode and the declared writes, and the hash", async () => {
+    await loadWorkspace();
+    const api = createMockLoops("empty");
+    setLoopsApi(api);
+    const d = tpl();
+    const sc = d.nodes.find((n) => n.spec.type === "script")!;
+    if (sc.spec.type === "script") {
+      sc.spec.env = [{ name: "LOOP_VAR_NAME", value: "a value" }];
+      sc.spec.writes = ["out/"];
+    }
+    render(() => <StartDialog open def={d} onClose={() => {}} onStarted={() => {}} />);
+    await screen.findByTestId("loops-trust");
+    expect(screen.getByTestId("loops-script-env").textContent).toContain('LOOP_VAR_NAME = "a value"');
+    expect(screen.getByTestId("loops-script-writes").textContent).toContain("out/");
+    expect(screen.getByTestId("loops-trust").textContent).toMatch(/[0-9a-f]{20}/);
+  });
+
+  it("asks again when a value, the mode or the writes change", async () => {
+    const api = createMockLoops("empty");
+    const base = tpl();
+    const first = (await api.needsTrust(base, "backend"))[0];
+    const edit = (f: (d: LoopDef) => void) => {
+      const d = structuredClone(base);
+      f(d);
+      return d;
+    };
+    const sc = (d: LoopDef) => d.nodes.find((n) => n.spec.type === "script")!.spec as { env: { name: string; value: string }[]; writes: string[] };
+    const hashes = await Promise.all([
+      api.needsTrust(edit((d) => (sc(d).env = [{ name: "LOOP_VAR_A", value: "1" }])), "backend"),
+      api.needsTrust(edit((d) => (sc(d).writes = ["x/"])), "backend"),
+      api.needsTrust(edit((d) => (d.approval = d.approval === "ask" ? "edit" : "ask")), "backend"),
+      api.needsTrust(base, "other-repo"),
+    ]);
+    for (const h of hashes) expect(h[0].hash).not.toBe(first.hash);
+  });
+});
+
+describe("Deliver: secrets, remotes, signing and an interrupted push", () => {
+  it("lists every push URL without credentials and says it is sent to all of them", async () => {
+    setLoopsApi(createMockLoops("cards"));
+    render(() => <RunView runId="r-docs-refresh" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Deliver…" }));
+    const dialog = await screen.findByTestId("loops-confirm");
+    const remote = within(dialog).getByTestId("loops-confirm-remote");
+    expect(remote.querySelectorAll("li")).toHaveLength(2);
+    expect(remote.textContent).not.toMatch(/ghp_|:\/\/[^*/]+@/);
+    expect(within(dialog).getByTestId("loops-confirm-multi").textContent).toBe("git push sends the branch to all 2 of these addresses.");
+  });
+
+  it("a tracked secret-named file is left out until it is ticked, then it is part of the plan", async () => {
+    const api = createMockLoops("cards");
+    setLoopsApi(api);
+    const deliver = vi.spyOn(api, "deliver");
+    render(() => <RunView runId="r-docs-refresh" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Deliver…" }));
+    const dialog = await screen.findByTestId("loops-confirm");
+    expect(within(dialog).getByTestId("loops-confirm-files").textContent).not.toContain(".npmrc");
+    expect(within(dialog).getByTestId("loops-confirm-blocked").textContent).toContain(".npmrc");
+    const box = within(within(dialog).getByTestId("loops-confirm-sensitive")).getByRole("checkbox", { name: /Include \.npmrc/ });
+    fireEvent.click(box);
+    await waitFor(() => expect(within(dialog).getByTestId("loops-confirm-files").textContent).toContain(".npmrc"));
+    expect(within(dialog).getByTestId("loops-confirm-blocked").textContent).not.toContain(".npmrc");
+    fireEvent.click(screen.getByRole("button", { name: "Deliver" }));
+    await waitFor(() => expect(deliver).toHaveBeenCalled());
+    expect(deliver.mock.calls[0][4]).toEqual([".npmrc"]);
+  });
+
+  it("without the tick nothing sensitive is sent", async () => {
+    const api = createMockLoops("cards");
+    setLoopsApi(api);
+    const deliver = vi.spyOn(api, "deliver");
+    render(() => <RunView runId="r-docs-refresh" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Deliver…" }));
+    await screen.findByTestId("loops-confirm");
+    fireEvent.click(screen.getByRole("button", { name: "Deliver" }));
+    await waitFor(() => expect(deliver).toHaveBeenCalled());
+    expect(deliver.mock.calls[0][4]).toEqual([]);
+  });
+
+  it("a push that did not finish leaves the run in delivering and asks \"did it happen?\" (it is not reopened)", async () => {
+    const api = createMockLoops("demo", { pushFails: true });
+    setLoopsApi(api);
+    render(() => <RunView runId="r-docs-refresh" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Deliver…" }));
+    await screen.findByTestId("loops-confirm");
+    fireEvent.click(screen.getByRole("button", { name: "Deliver" }));
+    const box = await screen.findByTestId("loops-delivering");
+    expect(box.textContent).toContain("Delivery interrupted: did it happen?");
+    expect(screen.getByTestId("loops-push-error").textContent).toContain("connection timed out");
+    expect((await api.run("r-docs-refresh")).state.delivering).not.toBeNull();
+    // delivering again is off while it is undecided
+    const btn = screen.getByRole("button", { name: "Deliver…" }) as HTMLButtonElement;
+    expect(btn.getAttribute("aria-disabled") ?? String(btn.disabled)).toMatch(/true/);
+  });
+
+  it("the read-only check says what the remote has; 'it did not happen' reopens the delivery", async () => {
+    const api = createMockLoops("cards");
+    setLoopsApi(api);
+    const resolve = vi.spyOn(api, "resolveDelivery");
+    render(() => <RunView runId="r-docs-interrupted" />);
+    const box = await screen.findByTestId("loops-delivering");
+    fireEvent.click(within(box).getByRole("button", { name: "Check the remote" }));
+    await waitFor(() => expect(screen.getByTestId("loops-check").textContent).toMatch(/not this run's commit/));
+    fireEvent.click(within(box).getByRole("button", { name: "It did not happen" }));
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith("r-docs-interrupted", "notDelivered", undefined));
+    await waitFor(() => expect(screen.queryByTestId("loops-delivering")).toBeNull());
+    expect((await api.run("r-docs-interrupted")).state.pendingDeliver).not.toBeNull();
+  });
+
+  it("when the remote has this run's commit the answer says it happened", async () => {
+    const api = createMockLoops("cards", { remoteHas: "commit" });
+    setLoopsApi(api);
+    const resolve = vi.spyOn(api, "resolveDelivery");
+    render(() => <RunView runId="r-docs-interrupted" />);
+    const box = await screen.findByTestId("loops-delivering");
+    fireEvent.click(within(box).getByRole("button", { name: "Check the remote" }));
+    await waitFor(() => expect(screen.getByTestId("loops-check").textContent).toMatch(/this run's commit. It happened/));
+    fireEvent.click(within(box).getByRole("button", { name: "It did happen" }));
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith("r-docs-interrupted", "delivered", expect.stringContaining("loop/r-docs-interrupted")));
+  });
+});
+
+describe("the Loops screens never put data into the page as HTML", () => {
+  const SOURCES = import.meta.glob<string>(["./*.{ts,tsx}", "./canvas/*.{ts,tsx}", "!./**/*.test.{ts,tsx}"], { query: "?raw", import: "default", eager: true });
+  it("no innerHTML, outerHTML, insertAdjacentHTML or document.write in the Loops sources", () => {
+    expect(Object.keys(SOURCES).length).toBeGreaterThan(10);
+    const bad = Object.entries(SOURCES).flatMap(([file, text]) => (/\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(text) ? [file] : []));
+    expect(bad).toEqual([]);
   });
 });

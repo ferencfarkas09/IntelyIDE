@@ -436,7 +436,7 @@ export class ClaudeSession implements AgentSession {
     this.gate.bumpEpoch();
   }
 
-  answer(reqId: string, answer: PermissionAnswer): void { this.gate.answer(reqId, answer); }
+  answer(reqId: string, answer: PermissionAnswer): boolean { return this.gate.answer(reqId, answer); }
 
   async close(): Promise<void> {
     if (this.closed) return;

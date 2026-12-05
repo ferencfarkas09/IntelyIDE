@@ -68,7 +68,7 @@ fn permission_answers_resolve_exactly_once_and_forged_ones_are_refused() {
     assert_eq!(code(host.answer_permission(&id, "forged", PermissionDecision::AllowOnce)), "unknownRequest");
     assert_eq!(code(host.answer_permission("a-other", req_id, PermissionDecision::AllowOnce)), "unknownAgent");
     // "allow always in this session" only when the card offered it (this scripted card does not); role + repository rules stay unavailable
-    assert_eq!(code(host.answer_permission(&id, req_id, PermissionDecision::AllowRun)), "optionNotOffered");
+    assert_eq!(code(host.answer_permission_on_computer(&id, req_id, PermissionDecision::AllowRun, false)), "optionNotOffered");
     assert_eq!(code(host.answer_permission(&id, req_id, PermissionDecision::AllowAlways)), "optionNotOffered");
 
     host.answer_permission(&id, req_id, PermissionDecision::AllowOnce).expect("first answer");

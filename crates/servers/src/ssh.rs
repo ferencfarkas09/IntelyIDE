@@ -74,12 +74,45 @@ pub struct Ssh {
     /// The jail mode this `Ssh` obeys. `None` = the process-wide jail (`INTELY_READONLY`, `INTELY_E2E`); tests set one.
     pub jail_mode: Option<Mode>,
     /// Where the passwords of `auth: password` servers come from, and where "Needs sign-in" is kept. `None` = no password server can connect.
-    pub credentials: Option<Arc<dyn Credentials>>,
+    pub(crate) credentials: Option<Arc<dyn Credentials>>,
     /// A private folder of this user for the askpass sessions of password logins ([`crate::auth::private_root`]). `None` = no password login.
-    pub askpass_root: Option<PathBuf>,
+    pub(crate) askpass_root: Option<PathBuf>,
     /// Why the app's own known_hosts file could not be used (set by [`Ssh::with_known_hosts_or_note`]); shown on the server card, never silent.
     pub known_hosts_problem: Option<String>,
+    /// Which password servers have had a working login in this process, and the single-flight gate of the first one (see [`Ssh::first_login_guard`]).
+    pub(crate) logins: Arc<Logins>,
 }
+
+/// The first login of a password server is single-flight: concurrent callers (the health poll, a probe, a repo scan, a run start) wait for it
+/// instead of each trying the password before "Needs sign-in" can be set.
+#[derive(Debug, Default)]
+pub(crate) struct Logins {
+    verified: std::sync::Mutex<std::collections::HashSet<String>>,
+    gates: std::sync::Mutex<std::collections::HashMap<String, Arc<Gate>>>,
+    /// The password method a server offers (`id|destination|port` -> `password` or `keyboard-interactive`), asked once without any credential.
+    methods: std::sync::Mutex<std::collections::HashMap<String, &'static str>>,
+}
+
+#[derive(Debug, Default)]
+struct Gate {
+    busy: std::sync::Mutex<bool>,
+    open: std::sync::Condvar,
+}
+
+/// Held while the first login of a password server is under way; others wait for it. Dropping it opens the gate.
+#[derive(Debug)]
+pub struct LoginGuard(Arc<Gate>);
+
+impl Drop for LoginGuard {
+    fn drop(&mut self) {
+        *self.0.busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        self.0.open.notify_one();
+    }
+}
+
+/// How long a caller waits for another first login (a connect is 10 s and the sidecar greets within 45 s). After that it goes on without the gate:
+/// it still meets the "Needs sign-in" flag of the attempt it waited for, if that failed.
+const GATE_WAIT: Duration = Duration::from_secs(90);
 
 impl Ssh {
     /// `bin` = `$INTELY_SSH_BIN` when set and not empty, else `ssh`.
@@ -93,7 +126,7 @@ impl Ssh {
             Some(b) if !b.is_empty() => PathBuf::from(b),
             _ => PathBuf::from("ssh"),
         };
-        Self { bin, control_dir: control_dir.into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None }
+        Self { bin, control_dir: control_dir.into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Arc::default() }
     }
 
     /// The same, with the credentials of password servers and the private folder of their askpass sessions.
@@ -181,7 +214,7 @@ impl Ssh {
     }
 
     fn args(&self, cfg: &ServerCfg, login: Login) -> Vec<OsString> {
-        let password = login == Login::Bootstrap || cfg.auth == AuthMode::Password;
+        let password = login == Login::Bootstrap || (login == Login::Normal && cfg.auth == AuthMode::Password);
         // `-a` and `-x`, and the options after them, switch off what a `Host *` line of the user's `~/.ssh/config` may have switched on: the agent
         // that is forwarded to a server would let the agent running there sign in as the user to other machines, and a forwarded port or
         // a local command is not what this connection is for. The first value of an option wins, and the command line is read first.
@@ -216,10 +249,17 @@ impl Ssh {
             a.push("-o".into());
             a.push(o.into());
         }
-        if password {
+        if login == Login::Discover {
+            for o in ["PubkeyAuthentication=no", "PreferredAuthentications=none", "ConnectionAttempts=1"] {
+                a.push("-o".into());
+                a.push(o.into());
+            }
+        } else if password {
             // exactly one attempt with exactly one password: no key or agent first, one prompt, one connection attempt. (The FIFO of the askpass
-            // session is read once, so a second prompt gets nothing whatever ssh does.)
-            for o in ["PubkeyAuthentication=no", "PreferredAuthentications=password,keyboard-interactive", "NumberOfPasswordPrompts=1", "ConnectionAttempts=1"] {
+            // session is read once, so a second prompt gets nothing whatever ssh does.) One method when the server's offer is known: trying
+            // `password` and then `keyboard-interactive` costs the server two failed logins for one wrong password (the second is an empty answer).
+            let methods = self.logins.methods.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&methods_key(cfg)).copied().unwrap_or("password,keyboard-interactive");
+            for o in ["PubkeyAuthentication=no".to_string(), format!("PreferredAuthentications={methods}"), "NumberOfPasswordPrompts=1".into(), "ConnectionAttempts=1".into()] {
                 a.push("-o".into());
                 a.push(o.into());
             }
@@ -238,7 +278,7 @@ impl Ssh {
         }
         a.push("-o".into());
         a.push(self.known_hosts_option());
-        if self.control_dir.as_os_str().is_empty() || login == Login::Bootstrap {
+        if self.control_dir.as_os_str().is_empty() || login != Login::Normal {
             for o in ["ControlMaster=no", "ControlPath=none"] {
                 a.push("-o".into());
                 a.push(o.into());
@@ -262,6 +302,75 @@ impl Ssh {
         a
     }
 
+    /// The gate of the FIRST login of a password server (`None` for a key server, and once a login worked in this process). Every way to start `ssh`
+    /// for such a server holds it from the moment the password is read until the result is judged, so "exactly one attempt" holds across threads:
+    /// the second caller waits, finds "Needs sign-in" when the first one failed, and starts nothing. After a login worked, commands run side by side
+    /// (the shared connection carries them); a refusal after that still sets "Needs sign-in" and stops the next ones.
+    pub fn first_login_guard(&self, cfg: &ServerCfg) -> Option<LoginGuard> {
+        if cfg.auth != AuthMode::Password || self.credentials.is_none() {
+            return None;
+        }
+        let verified = || self.logins.verified.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&cfg.id);
+        if verified() {
+            return None;
+        }
+        let gate = Arc::clone(self.logins.gates.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(cfg.id.clone()).or_default());
+        let mut busy = gate.busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let deadline = Instant::now() + GATE_WAIT;
+        while *busy {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            busy = gate.open.wait_timeout(busy, left).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+            if verified() {
+                return None;
+            }
+        }
+        *busy = true;
+        drop(busy);
+        Some(LoginGuard(gate))
+    }
+
+    /// A login of this server worked (ssh got in; what the remote command did is another matter).
+    pub fn note_login_ok(&self, cfg: &ServerCfg) {
+        if cfg.auth == AuthMode::Password {
+            self.logins.verified.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(cfg.id.clone());
+        }
+    }
+
+    /// For a caller that started the `Command` of [`Ssh::command`] itself (the sidecar): what its stderr said when it did not come up. A refused
+    /// password sets "Needs sign-in" exactly like a one-shot command would, so the next start does not try it again.
+    pub fn note_start_failure(&self, cfg: &ServerCfg, stderr: &str) {
+        let e = SshError { kind: classify(stderr, 255), detail: tail(stderr), hint: None };
+        self.note_failure(cfg, &e);
+    }
+
+    /// Asks the server once which password method it offers, without sending any credential, and remembers it for this process. `password` is chosen
+    /// when offered (it also covers a PAM server that lists both), else `keyboard-interactive`; anything unclear keeps both. The jail was asked by the
+    /// caller. A failure to ask is not remembered and not an error: the login then tries both methods like before.
+    fn discover_methods(&self, cfg: &ServerCfg) {
+        let key = methods_key(cfg);
+        if self.logins.methods.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&key) {
+            return;
+        }
+        let mut c = Command::new(&self.bin);
+        c.args(self.args(cfg, Login::Discover)).arg("true").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let Ok(raw) = run(c, Input::Bytes(b""), Duration::from_secs(20), None) else { return };
+        let text = String::from_utf8_lossy(&raw.stderr);
+        let offered = text.rsplit_once("Permission denied (").and_then(|(_, r)| r.split_once(')')).map(|(m, _)| m.to_string());
+        let Some(offered) = offered else { return };
+        let has = |m: &str| offered.split(',').any(|x| x.trim() == m);
+        let pick = if has("password") {
+            "password"
+        } else if has("keyboard-interactive") {
+            "keyboard-interactive"
+        } else {
+            return;
+        };
+        self.logins.methods.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, pick);
+    }
+
     /// The password of a `password` server, ready for ONE ssh: the askpass session (helper, FIFO, one-shot writer) and the masker. `Ok(None)` for a key
     /// server. A server that needs a sign-in, a missing password and a missing vault all refuse here, before any process starts.
     fn prepare_password(&self, cfg: &ServerCfg) -> Result<Option<Prepared>, SshError> {
@@ -282,6 +391,7 @@ impl Ssh {
             .map_err(|_| SshError::other("the saved password could not be read from the vault".into()))?
             .ok_or_else(|| needs_sign_in_error("no password is saved for this server"))?;
         let (user, host) = login_parts(cfg).ok_or_else(|| SshError::invalid("a password server needs user@host".into()))?;
+        self.discover_methods(cfg);
         let prompt_host = Self::host_key_alias(cfg).unwrap_or_else(|| host.to_string());
         let session = AskpassSession::start(root, user, &prompt_host, &password, WRITER_DEADLINE)?;
         Ok(Some(Prepared { session, masker: Masker::new(&[password.expose()]) }))
@@ -306,6 +416,7 @@ impl Ssh {
     /// "Needs sign-in": a failed login of a `password` server stops every further ssh for it until the person signs in.
     fn note_failure(&self, cfg: &ServerCfg, e: &SshError) {
         if cfg.auth == AuthMode::Password && e.kind == SshErrorKind::Auth {
+            self.logins.verified.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&cfg.id);
             if let Some(c) = &self.credentials {
                 c.set_needs_sign_in(&cfg.id, true);
             }
@@ -316,12 +427,13 @@ impl Ssh {
     fn conclude(&self, cfg: &ServerCfg, prepared: Option<Prepared>, mut raw: Raw, timeout: Duration) -> Result<ExecOut, SshError> {
         if let Some(p) = prepared {
             p.session.finish();
-            raw.stdout = p.masker.mask_bytes(&raw.stdout);
-            raw.stderr = p.masker.mask_bytes(&raw.stderr);
+            p.masker.mask_in_place(&mut raw.stdout);
+            p.masker.mask_in_place(&mut raw.stderr);
         }
         let res = finish(raw, cfg, timeout);
-        if let Err(e) = &res {
-            self.note_failure(cfg, e);
+        match &res {
+            Ok(_) => self.note_login_ok(cfg),
+            Err(e) => self.note_failure(cfg, e),
         }
         res
     }
@@ -345,6 +457,7 @@ impl Ssh {
     /// The script reads stdin itself, so any command in it that might read stdin needs `</dev/null`.
     pub fn exec(&self, cfg: &ServerCfg, script: &str, timeout: Duration) -> Result<ExecOut, SshError> {
         cfg.validate().map_err(|e| SshError::invalid(e.to_string()))?;
+        let _first = self.first_login_guard(cfg);
         let (cmd, prepared) = self.command_prepared(cfg, "sh -s")?;
         let raw = run(cmd, Input::Bytes(script.as_bytes()), timeout, None).map_err(|e| SshError::spawn(&self.bin, &e))?;
         self.conclude(cfg, prepared, raw, timeout)
@@ -355,6 +468,7 @@ impl Ssh {
     /// returned in [`ExecOut`]; ssh's own failures, spawn errors and timeouts are errors.
     pub fn exec_with(&self, cfg: &ServerCfg, remote_command: &str, input: &[u8], timeout: Duration, cap: usize) -> Result<ExecOut, SshError> {
         cfg.validate().map_err(|e| SshError::invalid(e.to_string()))?;
+        let _first = self.first_login_guard(cfg);
         let (cmd, prepared) = self.command_prepared(cfg, remote_command)?;
         let raw = run_cap(cmd, Input::Bytes(input), timeout, None, cap).map_err(|e| SshError::spawn(&self.bin, &e))?;
         self.conclude(cfg, prepared, raw, timeout)
@@ -368,6 +482,7 @@ impl Ssh {
         self.check_jail()?;
         let root = self.askpass_root.as_deref().ok_or_else(|| SshError::other("password sign-in is not available here".into()))?;
         let (user, host) = login_parts(cfg).ok_or_else(|| SshError::invalid("a password login needs user@host".into()))?;
+        self.discover_methods(cfg);
         let prompt_host = Self::host_key_alias(cfg).unwrap_or_else(|| host.to_string());
         let session = AskpassSession::start(root, user, &prompt_host, password, WRITER_DEADLINE)?;
         let mut c = Command::new(&self.bin);
@@ -389,8 +504,8 @@ impl Ssh {
         // (a failed one-time login is the caller's result; it sets no "Needs sign-in", which is the state of a saved password)
         let mut raw = raw;
         b.prepared.session.finish();
-        raw.stdout = b.prepared.masker.mask_bytes(&raw.stdout);
-        raw.stderr = b.prepared.masker.mask_bytes(&raw.stderr);
+        b.prepared.masker.mask_in_place(&mut raw.stdout);
+        b.prepared.masker.mask_in_place(&mut raw.stderr);
         finish(raw, cfg, timeout)
     }
 
@@ -411,6 +526,7 @@ impl Ssh {
         }
         let q = sh_quote_path_for_remote(remote_dir);
         // (built, and the jail asked, before the local tar starts)
+        let _first = self.first_login_guard(cfg);
         let (ssh_cmd, prepared) = self.command_prepared(cfg, &format!("mkdir -p {q} && tar -C {q} -xf -"))?;
         let mut tar = Command::new("tar");
         tar.arg("-C")
@@ -436,8 +552,8 @@ impl Ssh {
         let mut raw = raw.map_err(|e| SshError::spawn(&self.bin, &e))?;
         if let Some(p) = prepared {
             p.session.finish();
-            raw.stdout = p.masker.mask_bytes(&raw.stdout);
-            raw.stderr = p.masker.mask_bytes(&raw.stderr);
+            p.masker.mask_in_place(&mut raw.stdout);
+            p.masker.mask_in_place(&mut raw.stderr);
         }
         if raw.timed_out {
             return Err(SshError::timeout(timeout));
@@ -454,6 +570,7 @@ impl Ssh {
             self.note_failure(cfg, &e);
             return Err(e);
         }
+        self.note_login_ok(cfg);
         Ok(())
     }
 }
@@ -463,6 +580,8 @@ impl Ssh {
 enum Login {
     Normal,
     Bootstrap,
+    /// Asks which methods the server offers (`none` is the only method tried: no credential is sent, nothing is counted as a failed login).
+    Discover,
 }
 
 /// What belongs to one `ssh` of a password login.
@@ -482,6 +601,10 @@ impl Bootstrap {
     pub fn command(&self) -> &Command {
         &self.command
     }
+}
+
+fn methods_key(cfg: &ServerCfg) -> String {
+    format!("{}|{}|{}", cfg.id, cfg.destination, cfg.port.map(|p| p.to_string()).unwrap_or_default())
 }
 
 /// `user` and `host` of a `user@host` destination.
@@ -951,7 +1074,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn base_args_shape() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Default::default() };
         let a = strs(ssh.base_args(&cfg(None)));
         assert_eq!(a[0], "-T");
         // no forwarding of any kind, whatever the user's ssh config says
@@ -1068,7 +1191,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn without_a_control_folder_connections_are_not_shared() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: PathBuf::new(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: PathBuf::new(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Default::default() };
         let a = strs(ssh.base_args(&cfg(None)));
         assert!(a.contains(&"ControlMaster=no".to_string()) && a.contains(&"ControlPath=none".to_string()), "{a:?}");
         assert!(!a.iter().any(|x| x.starts_with("ControlMaster=auto") || x.starts_with("ControlPersist")), "{a:?}");
@@ -1140,14 +1263,14 @@ mod tests {
         let dirs = default_control_dirs();
         assert!(!dirs.is_empty());
         for d in dirs {
-            assert!(Ssh { bin: "ssh".into(), control_dir: d.clone(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None }.control_path_fits(), "{}", d.display());
+            assert!(Ssh { bin: "ssh".into(), control_dir: d.clone(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Default::default() }.control_path_fits(), "{}", d.display());
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn port_comes_before_the_separator() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Default::default() };
         let a = strs(ssh.base_args(&cfg(Some(2222))));
         let p = a.iter().position(|x| x == "-p").unwrap();
         let d = a.iter().position(|x| x == "--").unwrap();
@@ -1158,7 +1281,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hostile_destination_stays_after_the_separator_as_one_argument() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Default::default() };
         let c = ServerCfg { destination: "-oProxyCommand=touch /tmp/x".into(), ..test_cfg() };
         let a = strs(ssh.base_args(&c));
         let d = a.iter().position(|x| x == "--").unwrap();
@@ -1170,7 +1293,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn command_has_one_remote_argument_and_piped_stdio() {
-        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
+        let ssh = Ssh { bin: "ssh".into(), control_dir: "/tmp/cd".into(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Default::default() };
         let cmd = ssh.command(&cfg(Some(22)), "sh -c 'echo; ls'").unwrap();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args.last().unwrap(), "sh -c 'echo; ls'");
@@ -1312,7 +1435,7 @@ mod tests {
     #[test]
     fn exec_with_a_missing_ssh_binary_is_an_error_not_a_panic() {
         let f = Fake::new();
-        let ssh = Ssh { bin: "/nonexistent/ssh-binary".into(), control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
+        let ssh = Ssh { bin: "/nonexistent/ssh-binary".into(), control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Default::default() };
         let e = ssh.exec(&f.cfg, "true", Duration::from_secs(5)).unwrap_err();
         assert!(e.detail.contains("cannot start"));
     }
@@ -1389,7 +1512,7 @@ mod tests {
         let f = Fake::new();
         let slow = f.dir.path().join("slow-ssh");
         write_exec(&slow, "#!/bin/sh\nsleep 30\n");
-        let ssh = Ssh { bin: slow, control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
+        let ssh = Ssh { bin: slow, control_dir: f.ssh.control_dir.clone(), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Default::default() };
         let src = f.dir.path().join("s");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("a"), "x").unwrap();

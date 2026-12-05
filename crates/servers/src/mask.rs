@@ -5,11 +5,14 @@
 //! first), every length: a short password is masked too, even though that shreds a line that happens to contain it. The text is made canonical
 //! (escape sequences and invisible characters removed) before the search, so a secret split by a colour code is still found.
 
+use zeroize::{Zeroize, Zeroizing};
+
 const MASK: &str = "***";
 
+/// Every copy of a secret this type makes (the forms it searches for, the text it works on while masking) is zeroed when it is dropped.
 #[derive(Clone, Default)]
 pub struct Masker {
-    exact: Vec<Vec<u8>>,
+    exact: Vec<Zeroizing<Vec<u8>>>,
 }
 
 impl std::fmt::Debug for Masker {
@@ -18,8 +21,8 @@ impl std::fmt::Debug for Masker {
     }
 }
 
-fn percent_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 3);
+fn percent_encode(s: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(s.len() * 3));
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
             out.push(b as char);
@@ -32,15 +35,15 @@ fn percent_encode(s: &str) -> String {
 
 impl Masker {
     pub fn new(secrets: &[&str]) -> Self {
-        let mut exact: Vec<Vec<u8>> = Vec::new();
+        let mut exact: Vec<Zeroizing<Vec<u8>>> = Vec::new();
         for s in secrets.iter().filter(|s| !s.is_empty()) {
-            for form in [s.to_string(), s.to_uppercase(), s.to_lowercase()] {
-                exact.push(percent_encode(&form).into_bytes());
-                exact.push(form.into_bytes());
+            for form in [Zeroizing::new(s.to_string()), Zeroizing::new(s.to_uppercase()), Zeroizing::new(s.to_lowercase())] {
+                exact.push(Zeroizing::new(percent_encode(&form).as_bytes().to_vec()));
+                exact.push(Zeroizing::new(form.as_bytes().to_vec()));
             }
         }
         exact.sort_by_key(|v| std::cmp::Reverse(v.len()));
-        exact.dedup();
+        exact.dedup_by(|a, b| a.as_slice() == b.as_slice());
         Self { exact }
     }
 
@@ -54,11 +57,19 @@ impl Masker {
         if self.exact.is_empty() {
             return data.to_vec();
         }
-        let mut cur = strip_ansi(data);
+        // (the text in between still holds the secret: each step's buffer is zeroed when the next one replaces it)
+        let mut cur = Zeroizing::new(strip_ansi(data));
         for v in &self.exact {
-            cur = replace_all(&cur, v, MASK.as_bytes());
+            cur = Zeroizing::new(replace_all(&cur, v, MASK.as_bytes()));
         }
-        cur
+        std::mem::take(&mut *cur)
+    }
+
+    /// Masks `buf` in place; the unmasked bytes are zeroed, not just dropped.
+    pub fn mask_in_place(&self, buf: &mut Vec<u8>) {
+        let mut masked = self.mask_bytes(buf);
+        buf.zeroize();
+        std::mem::swap(buf, &mut masked);
     }
 
     pub fn mask(&self, text: &str) -> String {
@@ -136,5 +147,16 @@ mod tests {
         assert_eq!(m.mask(&once), once);
         assert_eq!(Masker::new(&["a"]).mask("banana"), "b***n***n***");
         assert_eq!(Masker::new(&[]).mask("x"), "x");
+    }
+
+    #[test]
+    fn masking_in_place_replaces_the_buffer_and_the_forms_are_zeroizing() {
+        let m = Masker::new(&["p4ss w0rd"]);
+        let mut buf = b"banner p4ss w0rd end".to_vec();
+        m.mask_in_place(&mut buf);
+        assert_eq!(buf, b"banner *** end");
+        // (compile-time: the stored forms are `Zeroizing`, so a copy of the secret does not outlive the masker)
+        fn is_zeroizing<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        is_zeroizing(&m.exact[0]);
     }
 }

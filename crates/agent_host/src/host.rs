@@ -850,9 +850,7 @@ impl AgentHost {
                 return Err(err("serverBusy", format!("{busy} run{} on this server {} still working or waiting for you; stop {} first", if busy == 1 { "" } else { "s" }, if busy == 1 { "is" } else { "are" }, if busy == 1 { "it" } else { "them" })));
             }
             for (agent_id, _) in &here {
-                if let Some(run) = st.agents.get_mut(agent_id) {
-                    run.end_session();
-                }
+                inner.end_session_of(&mut st, agent_id);
             }
             // (the link leaves the map under the same lock: a run that starts meanwhile connects anew instead of reusing it)
             let gone = lock(&inner.remote).remove(id);
@@ -1014,6 +1012,13 @@ impl AgentHost {
             run.rules_epoch += 1;
             // a mode switch ends "Allow everything": the person picked how the run asks again
             let was_all = std::mem::replace(&mut run.ctx.accept_all, false);
+            // a switch to a stricter mode also ends every "like this" of the session (an answer given where the run asked less): the safer
+            // reading of the design table, and what `docs/safety.md` says
+            if new.strictness() < old.strictness() {
+                run.ctx.stop_grants.clear();
+                run.ctx.saved.clear();
+                run.ctx.saved_by_role.clear();
+            }
             let meta = run.meta.clone();
             if was_all {
                 inner.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: false }]);
@@ -1139,13 +1144,33 @@ impl AgentHost {
         let step = {
             let mut st = lock(&inner.state);
             let sc = inner.live_sidecar(&st, agent_id)?;
-            let run = st.agents.get_mut(agent_id).ok_or_else(|| unknown_agent(agent_id))?;
-            let pending = run.state.perms.get(req_id).ok_or_else(|| err("unknownRequest", format!("no pending permission request {req_id}")))?;
+            let run = st
+                .agents
+                .get_mut(agent_id)
+                .ok_or_else(|| unknown_agent(agent_id))?;
+            // A Stop is under way: whatever was asked is withdrawn, and a click that raced it must not install a grant after the Stop that
+            // ended them (the sidecar would not know the request any more and the host would see "ok")
+            if run.cancel.is_some() {
+                return Err(err(
+                    "unknownRequest",
+                    format!("no pending permission request {req_id}"),
+                ));
+            }
+            let pending = run.state.perms.get(req_id).ok_or_else(|| {
+                err(
+                    "unknownRequest",
+                    format!("no pending permission request {req_id}"),
+                )
+            })?;
             let confirm_card = pending.confirm.clone();
             if confirm_card.is_some() && !extra.on_computer && allowing {
                 return Err(err("answerOnComputer", "this stop is allowed only by a click in the main window of the IDE on your computer: open the IDE there (a phone cannot answer it)"));
             }
             // "Allow everything for this session" is given on this computer only, and only after its second click
+            // "like this" is given on this computer too (a phone, even after a passkey check, never saves a rule for the session)
+            if decision == PermissionDecision::AllowRun && !extra.on_computer {
+                return Err(err("answerOnComputer", "allowing like this for the session is done in the main window of the IDE on your computer"));
+            }
             if decision == PermissionDecision::AllowEverything && !extra.on_computer {
                 return Err(err("answerOnComputer", "allowing everything for the session is done in the main window of the IDE on your computer"));
             }
@@ -1284,6 +1309,14 @@ impl AgentHost {
                 if let Some(p) = run.state.perms.get_mut(req_id) {
                     p.answering = true;
                 }
+                // the run log says how far every yes reaches, an ordinary card's too (the pattern of a "like this" is the card's `sessionAllow`)
+                if allowing && grant_scope.is_none() && !is_plan {
+                    grant_scope = Some(if decision == PermissionDecision::AllowRun {
+                        StopGrantScope::Like
+                    } else {
+                        StopGrantScope::Once
+                    });
+                }
                 let meta = undo.mode.map(|_| run.meta.clone());
                 Step::Send { sc, allow: allowing, mode: body_mode, grant: grant_scope, undo, lease, repo_id, meta }
             }
@@ -1314,7 +1347,10 @@ impl AgentHost {
                         body["message"] = json!(f);
                     }
                 }
-                let sent = sc.request("permission/answer", body, Duration::from_secs(5)).is_ok();
+                let reply = sc.request("permission/answer", body, Duration::from_secs(5));
+                // (a reply that says "no such request" is not a delivered answer: the card was withdrawn meanwhile)
+                let unknown = matches!(&reply, Ok(v) if v["error"] == "unknownRequest");
+                let sent = reply.is_ok() && !unknown;
                 let restored = {
                     let mut st = lock(&inner.state);
                     st.agents.get_mut(agent_id).map(|run| {
@@ -1357,11 +1393,30 @@ impl AgentHost {
                     if let (Some(m), true) = (restored, undo.mode.is_some()) {
                         inner.persist_meta(&m);
                     }
-                    return Err(err("sidecarUnavailable", "the agent process did not take the answer"));
+                    if unknown {
+                        if let Some(run) = lock(&inner.state).agents.get_mut(agent_id) {
+                            run.state.perms.remove(req_id);
+                        }
+                        return Err(err(
+                            "unknownRequest",
+                            format!("no pending permission request {req_id}"),
+                        ));
+                    }
+                    return Err(err(
+                        "sidecarUnavailable",
+                        "the agent process did not take the answer",
+                    ));
                 }
                 if undo.accept_all {
                     let mut st = lock(&inner.state);
-                    inner.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: true }]);
+                    // only while it still holds: a Stop, a mode switch or a revoke that came in meanwhile has told the window already
+                    if st.agents.get(agent_id).is_some_and(|r| r.ctx.accept_all) {
+                        inner.synthesize(
+                            &mut st,
+                            agent_id,
+                            vec![EventKind::PermissionGrants { accept_all: true }],
+                        );
+                    }
                 }
                 Ok(())
             }
@@ -1375,9 +1430,12 @@ impl AgentHost {
         let mut st = lock(&inner.state);
         let run = st.agents.get_mut(agent_id).ok_or_else(|| unknown_agent(agent_id))?;
         let was = std::mem::replace(&mut run.ctx.accept_all, false);
-        if was {
-            inner.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: false }]);
-        }
+        // (the event is written whether or not it was on: a window whose chip is stuck on is brought back to the truth by the revoke)
+        inner.synthesize(
+            &mut st,
+            agent_id,
+            vec![EventKind::PermissionGrants { accept_all: false }],
+        );
         Ok(was)
     }
 
@@ -1991,9 +2049,7 @@ impl Inner {
         if let Some(sc) = sc {
             let _ = sc.request("session/close", json!({"agentId": agent_id}), Duration::from_secs(5));
         }
-        if let Some(run) = lock(&self.state).agents.get_mut(agent_id) {
-            run.end_session();
-        }
+        self.end_session_of(&mut lock(&self.state), agent_id);
         true
     }
 
@@ -2129,6 +2185,9 @@ impl Inner {
     fn ensure_remote_sidecar(&self, loc: &str) -> Result<(Arc<Sidecar>, remote::RemoteEnv), EngineError> {
         let registry = self.cfg.servers.clone().ok_or_else(|| err("serversUnavailable", "servers are not available in this build"))?;
         let (scfg, _status, paths) = registry.ready(loc).map_err(|e| err(e.code(), e.message()))?;
+        // the first login of a password server is one attempt for the whole app: held until the sidecar has said hello (or not), so a poll, a probe or
+        // a second run start that comes in meanwhile waits and then finds "Needs sign-in" instead of trying the same password again
+        let _first_login = registry.ssh().first_login_guard(&scfg);
         // the machine this connection is for: a server whose address or port was edited meanwhile is another machine
         let target = format!("{}|{}", scfg.destination, scfg.port.map(|p| p.to_string()).unwrap_or_default());
         let mut stale: Option<Arc<Sidecar>> = None;
@@ -2149,8 +2208,14 @@ impl Inner {
                         if st.agents.values().any(|r| on_old(r) && !r.is_idle()) {
                             return Err(err("serverBusy", format!("{} was moved to another address while runs are working on the old one; stop them first", scfg.name)));
                         }
-                        for run in st.agents.values_mut().filter(|r| on_old(r)) {
-                            run.end_session();
+                        let ended: Vec<String> = st
+                            .agents
+                            .iter()
+                            .filter(|(_, r)| on_old(r))
+                            .map(|(id, _)| id.clone())
+                            .collect();
+                        for id in &ended {
+                            self.end_session_of(&mut st, id);
                         }
                         // it is out of the map now, and stopped below whether or not the new one comes up
                         lock(&self.remote).remove(loc);
@@ -2186,8 +2251,11 @@ impl Inner {
         if spawned.wait_hello(Duration::from_secs(45)).is_none() {
             spawned.signal(crate::sidecar::SIGKILL);
             let tail = spawned.stderr_tail();
+            // (a refused password sets "Needs sign-in" here, like for every other ssh of the server)
+            registry.ssh().note_start_failure(&scfg, &tail);
             return Err(err("sidecarStart", format!("the agent sidecar on {} did not start{}", scfg.name, if tail.is_empty() { String::new() } else { format!(": {tail}") })));
         }
+        registry.ssh().note_login_ok(&scfg);
         Ok((spawned, remote::RemoteEnv { cfg: scfg, paths, registry }))
     }
 
@@ -2554,9 +2622,7 @@ impl Inner {
             }
         }
         let fail = |code: &str, message: String| -> EngineError {
-            if let Some(run) = lock(&self.state).agents.get_mut(agent_id) {
-                run.end_session();
-            }
+            self.end_session_of(&mut lock(&self.state), agent_id);
             err(code, message)
         };
         match sc.request("session/start", body, self.cfg.start_timeout) {
@@ -2628,7 +2694,13 @@ impl Inner {
             run.state.perms.keys().for_each(|id| tracker.permission_asked(id));
             run.state.open_tools.iter().for_each(|id| tracker.tool_started(id));
             run.cancel = Some(tracker.clone());
-            (sc, run.live.as_ref().and_then(|l| l.lease_id.clone()), tracker)
+            // the cards that waited are withdrawn by the cancel; none of them can be answered from now on (the tracker has them)
+            run.state.perms.clear();
+            (
+                sc,
+                run.live.as_ref().and_then(|l| l.lease_id.clone()),
+                tracker,
+            )
         };
         let plan = self.cfg.cancel;
         let Some(lease) = lease else {
@@ -2648,12 +2720,17 @@ impl Inner {
             let report = handle.join();
             let Some(inner) = weak.upgrade() else { return };
             let escalated = report.as_ref().is_ok_and(|r| r.stage != "soft");
-            if let Some(run) = lock(&inner.state).agents.get_mut(&id) {
-                run.cancel = None;
+            {
+                let mut st = lock(&inner.state);
+                if let Some(run) = st.agents.get_mut(&id) {
+                    run.cancel = None;
+                }
                 if escalated {
                     // the CLI behind the session was killed: the session is gone until the next message resumes it
-                    run.end_session();
-                    run.muted = true;
+                    inner.end_session_of(&mut st, &id);
+                    if let Some(run) = st.agents.get_mut(&id) {
+                        run.muted = true;
+                    }
                 }
             }
             if escalated {
@@ -2674,6 +2751,19 @@ impl Inner {
             return;
         }
         self.sink.events(events);
+    }
+
+    /// [`Run::end_session`] for the run `agent_id`, and the window is told when "Allow everything" was on (idle reclaim, a sidecar that
+    /// exited, a closed session): the "Accepting everything this session" chip can never stay on after the state behind it is gone.
+    fn end_session_of(&self, st: &mut State, agent_id: &str) {
+        let was_all = st.agents.get_mut(agent_id).is_some_and(Run::end_session);
+        if was_all {
+            self.synthesize(
+                st,
+                agent_id,
+                vec![EventKind::PermissionGrants { accept_all: false }],
+            );
+        }
     }
 
     /// Host-made events (cancel, sidecar death): numbered after the last stored one.
@@ -3180,9 +3270,7 @@ impl Inner {
             ReclaimReason::Idle => {
                 let sc = {
                     let mut st = lock(&self.state);
-                    if let Some(run) = st.agents.get_mut(&r.agent_id) {
-                        run.end_session();
-                    }
+                    self.end_session_of(&mut st, &r.agent_id);
                     st.sidecar.clone()
                 };
                 if let Some(sc) = sc {
@@ -3310,8 +3398,8 @@ impl Handler for Inner {
             let message = if graceful { "the IDE was closed".to_string() } else { format!("the agent sidecar exited unexpectedly{}", tail_suffix(sc)) };
             let closure = st.agents.get(&id).map(|r| r.closure(Some(&message), StopReason::Error, DecidedBy::FailClosed)).unwrap_or_default();
             self.synthesize(&mut st, &id, closure);
+            self.end_session_of(&mut st, &id);
             if let Some(run) = st.agents.get_mut(&id) {
-                run.end_session();
                 run.cancel = None;
             }
         }

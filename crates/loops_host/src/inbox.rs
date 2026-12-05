@@ -32,8 +32,14 @@ pub enum InboxItem {
         node_id: String,
         argv: Vec<String>,
         stdin: Option<String>,
+        /// Every variable the process gets from the loop, name and value, in order (the engine's `LOOP_*` ones included).
         env: Vec<(String, String)>,
         timeout_secs: u32,
+        /// The approval mode this script runs under.
+        mode: intely_loops::ApprovalMode,
+        /// What the step declares it writes (a declaration; the IDE does not enforce it).
+        writes: Vec<String>,
+        attempt: u32,
     },
 }
 
@@ -192,6 +198,9 @@ impl Inbox {
             stdin: req.stdin.clone(),
             env: req.env.clone(),
             timeout_secs: req.timeout_secs,
+            mode: req.mode,
+            writes: req.writes.clone(),
+            attempt: req.attempt,
         });
         ScriptConfirm::Pending
     }
@@ -319,5 +328,36 @@ mod tests {
         assert_eq!(inbox.confirm_script(&req, "h2"), ScriptConfirm::Pending);
         assert!(inbox.answer_script("h2", false));
         assert_eq!(inbox.confirm_script(&req, "h2"), ScriptConfirm::Denied);
+    }
+
+    #[test]
+    fn the_question_carries_everything_the_hash_covers() {
+        let inbox = Inbox::new(|| {});
+        let req = ScriptRequest {
+            run_id: "r1".into(),
+            node_id: "t".into(),
+            attempt: 2,
+            argv: vec!["sh".into(), "-c".into(), "a b".into()],
+            stdin: Some("in".into()),
+            env: vec![("LOOP_VAR_X".into(), "value".into())],
+            timeout_secs: 30,
+            mode: intely_loops::ApprovalMode::Ask,
+            writes: vec!["out/".into()],
+            cancel: intely_loops::CancelToken::new(),
+        };
+        inbox.confirm_script(&req, "h1");
+        let json = serde_json::to_value(inbox.pending()).unwrap();
+        let item = &json[0];
+        assert_eq!(item["kind"], "script");
+        assert_eq!(item["argv"], serde_json::json!(["sh", "-c", "a b"]));
+        assert_eq!(item["stdin"], "in");
+        assert_eq!(item["env"], serde_json::json!([["LOOP_VAR_X", "value"]]));
+        assert_eq!(item["mode"], "ask");
+        assert_eq!(item["writes"], serde_json::json!(["out/"]));
+        assert_eq!(
+            (item["timeoutSecs"].clone(), item["attempt"].clone()),
+            (30.into(), 2.into())
+        );
+        assert_eq!(item["hash"], "h1");
     }
 }

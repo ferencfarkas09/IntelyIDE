@@ -461,3 +461,19 @@ fn everything_ends_with_stop_and_with_a_mode_switch() {
         r.host.shutdown();
     }
 }
+
+#[test]
+fn a_revoke_that_finds_nothing_on_still_tells_the_window_and_a_stricter_mode_ends_like_this() {
+    let r = Rig::new(true);
+    let id = r.start(Automatic).agent_id;
+    r.command_card(&id, "c1", "curl http://localhost:3000/health");
+    r.click(&id, "c1", PermissionDecision::AllowRun).expect("like this");
+    assert!(!r.host.context(&id).unwrap().stop_grants.is_empty());
+    // the revoke of "everything" that was never on: false, and the window is told anyway (a chip that stuck on is brought back to the truth)
+    assert!(!r.host.revoke_accept_all(&id).expect("revoke"));
+    wait_until(10, "the grants event", || r.grants_events(&id) == vec![false]);
+    // a switch to a stricter mode ends the like-grants of the session too
+    r.host.set_mode(&id, Ask, Default::default()).expect("switch");
+    assert!(r.host.context(&id).unwrap().stop_grants.is_empty());
+    r.host.shutdown();
+}

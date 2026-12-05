@@ -56,6 +56,16 @@ fn network_allowed() -> Res<()> {
     }
 }
 
+/// Loops commands answer the main window only (the Needs-You radar window loads the same page and could call them otherwise).
+/// This is NOT a defence against script in the main webview itself: see "Known boundary" in docs/safety.md.
+fn main_window_only(w: &tauri::WebviewWindow) -> Res<()> {
+    if w.label() == "main" {
+        Ok(())
+    } else {
+        Err(EngineError::new("notAllowed", "loops commands are only available from the main window"))
+    }
+}
+
 fn err(e: ServiceError) -> EngineError {
     let mut out = EngineError::new(e.code(), e.to_string());
     match &e {
@@ -204,55 +214,67 @@ pub fn shutdown(app: &AppHandle) {
 // ---------------------------------------------------------------------------------------------------------------- library
 
 #[tauri::command]
-pub async fn loops_templates(state: State<'_, LoopsState>) -> Res<Vec<LoopDef>> {
+pub async fn loops_templates(window: tauri::WebviewWindow, state: State<'_, LoopsState>) -> Res<Vec<LoopDef>> {
+    main_window_only(&window)?;
     Ok(state.0.templates())
 }
 
 #[tauri::command]
-pub async fn loops_list(state: State<'_, LoopsState>) -> Res<Library_> {
+pub async fn loops_list(window: tauri::WebviewWindow, state: State<'_, LoopsState>) -> Res<Library_> {
+    main_window_only(&window)?;
     let s = state.0.clone();
     blocking(move || Ok(s.list())).await
 }
 
 #[tauri::command]
-pub async fn loops_load(state: State<'_, LoopsState>, id: String) -> Res<LoopDef> {
+pub async fn loops_load(window: tauri::WebviewWindow, state: State<'_, LoopsState>, id: String) -> Res<LoopDef> {
+    main_window_only(&window)?;
     let s = state.0.clone();
     blocking(move || s.load(&id).map_err(err)).await
 }
 
 /// Validation as the designer shows it: every issue names its steps and edges. Pure.
 #[tauri::command]
-pub async fn loops_validate(state: State<'_, LoopsState>, def: LoopDef) -> Res<ReportView> {
+pub async fn loops_validate(window: tauri::WebviewWindow, state: State<'_, LoopsState>, def: LoopDef) -> Res<ReportView> {
+    main_window_only(&window)?;
     Ok(state.0.validate(&def))
 }
 
 #[tauri::command]
-pub async fn loops_save(state: State<'_, LoopsState>, def: LoopDef, overwrite: bool) -> Res<()> {
+pub async fn loops_save(window: tauri::WebviewWindow, state: State<'_, LoopsState>, def: LoopDef, overwrite: bool) -> Res<()> {
+    main_window_only(&window)?;
     let s = state.0.clone();
     blocking(move || s.save(&def, overwrite).map_err(err)).await
 }
 
 #[tauri::command]
-pub async fn loops_delete(state: State<'_, LoopsState>, id: String) -> Res<()> {
+pub async fn loops_delete(window: tauri::WebviewWindow, state: State<'_, LoopsState>, id: String) -> Res<()> {
+    main_window_only(&window)?;
     let s = state.0.clone();
     blocking(move || s.delete(&id).map_err(err)).await
 }
 
 /// Parses, validates and summarises a loop file for the review screen; saves nothing.
 #[tauri::command]
-pub async fn loops_import_review(state: State<'_, LoopsState>, text: String) -> Res<ReviewView> {
+pub async fn loops_import_review(window: tauri::WebviewWindow, state: State<'_, LoopsState>, text: String) -> Res<ReviewView> {
+    main_window_only(&window)?;
     Ok(state.0.review_import(&text))
 }
 
 /// The scripts of a loop the person has not trusted as they are now (shown before a run can start).
 #[tauri::command]
-pub async fn loops_needs_trust(state: State<'_, LoopsState>, def: LoopDef) -> Res<Vec<ScriptTrustItem>> {
-    Ok(state.0.needs_trust(&def))
+pub async fn loops_needs_trust(window: tauri::WebviewWindow, state: State<'_, LoopsState>, engine: State<'_, EngineSlot>, def: LoopDef, repo_id: String) -> Res<Vec<ScriptTrustItem>> {
+    main_window_only(&window)?;
+    // the identity covers the content of the files the command starts, so it is computed for one repository
+    let path = repo_path(&engine, &repo_id).await?;
+    let s = state.0.clone();
+    blocking(move || Ok(s.needs_trust(&def, &path))).await
 }
 
 /// The user's own approval setting now (what a loop can only narrow).
 #[tauri::command]
-pub async fn loops_user_mode(app: AppHandle) -> Res<ApprovalMode> {
+pub async fn loops_user_mode(window: tauri::WebviewWindow, app: AppHandle) -> Res<ApprovalMode> {
+    main_window_only(&window)?;
     Ok(TauriPort { app }.user_mode())
 }
 
@@ -265,7 +287,8 @@ async fn repo_path(engine: &EngineSlot, repo_id: &str) -> Res<PathBuf> {
 /// Starts a run in one repository. Refused with `needsTrust` (the list in the error's detail) until the person confirmed exactly what
 /// the loop's scripts run; `confirmed` are `(stepId, hash)` pairs of that list.
 #[tauri::command]
-pub async fn loops_start(app: AppHandle, state: State<'_, LoopsState>, engine: State<'_, EngineSlot>, def: LoopDef, inputs: BTreeMap<String, String>, repo_id: String, confirmed: Option<Vec<(String, String)>>) -> Res<String> {
+pub async fn loops_start(window: tauri::WebviewWindow, app: AppHandle, state: State<'_, LoopsState>, engine: State<'_, EngineSlot>, def: LoopDef, inputs: BTreeMap<String, String>, repo_id: String, confirmed: Option<Vec<(String, String)>>) -> Res<String> {
+    main_window_only(&window)?;
     network_allowed()?;
     switchhook::gate_check(&app)?;
     let path = repo_path(&engine, &repo_id).await?;
@@ -275,39 +298,45 @@ pub async fn loops_start(app: AppHandle, state: State<'_, LoopsState>, engine: S
 }
 
 #[tauri::command]
-pub async fn loops_runs(state: State<'_, LoopsState>) -> Res<Vec<RunRow>> {
+pub async fn loops_runs(window: tauri::WebviewWindow, state: State<'_, LoopsState>) -> Res<Vec<RunRow>> {
+    main_window_only(&window)?;
     let s = state.0.clone();
     blocking(move || Ok(s.runs())).await
 }
 
 #[tauri::command]
-pub async fn loops_run(state: State<'_, LoopsState>, run_id: String) -> Res<RunView> {
+pub async fn loops_run(window: tauri::WebviewWindow, state: State<'_, LoopsState>, run_id: String) -> Res<RunView> {
+    main_window_only(&window)?;
     let s = state.0.clone();
     blocking(move || s.run(&run_id).map_err(err)).await
 }
 
 /// One stored version of a step's result (immutable; checked against its recorded hash).
 #[tauri::command]
-pub async fn loops_deliverable(state: State<'_, LoopsState>, run_id: String, step: String, version: u32) -> Res<String> {
+pub async fn loops_deliverable(window: tauri::WebviewWindow, state: State<'_, LoopsState>, run_id: String, step: String, version: u32) -> Res<String> {
+    main_window_only(&window)?;
     let s = state.0.clone();
     blocking(move || s.deliverable(&run_id, &step, version).map_err(err)).await
 }
 
 /// What waits for the person: gates and script confirmations (the Needs-You list shows them next to the agent runs).
 #[tauri::command]
-pub async fn loops_inbox(state: State<'_, LoopsState>) -> Res<Vec<InboxItem>> {
+pub async fn loops_inbox(window: tauri::WebviewWindow, state: State<'_, LoopsState>) -> Res<Vec<InboxItem>> {
+    main_window_only(&window)?;
     Ok(state.0.inbox().pending())
 }
 
 #[tauri::command]
-pub async fn loops_pause(state: State<'_, LoopsState>, run_id: String) -> Res<()> {
+pub async fn loops_pause(window: tauri::WebviewWindow, state: State<'_, LoopsState>, run_id: String) -> Res<()> {
+    main_window_only(&window)?;
     let s = state.0.clone();
     blocking(move || s.pause(&run_id).map_err(err)).await
 }
 
 /// Continues a paused run, or one that was interrupted by a restart. The user's approval setting NOW applies.
 #[tauri::command]
-pub async fn loops_resume(app: AppHandle, state: State<'_, LoopsState>, run_id: String) -> Res<()> {
+pub async fn loops_resume(window: tauri::WebviewWindow, app: AppHandle, state: State<'_, LoopsState>, run_id: String) -> Res<()> {
+    main_window_only(&window)?;
     network_allowed()?;
     switchhook::gate_check(&app)?;
     let s = state.0.clone();
@@ -316,13 +345,15 @@ pub async fn loops_resume(app: AppHandle, state: State<'_, LoopsState>, run_id: 
 
 /// Cancels at once: the agent run that is running is interrupted and a script's process group is killed.
 #[tauri::command]
-pub async fn loops_cancel(state: State<'_, LoopsState>, run_id: String) -> Res<()> {
+pub async fn loops_cancel(window: tauri::WebviewWindow, state: State<'_, LoopsState>, run_id: String) -> Res<()> {
+    main_window_only(&window)?;
     let s = state.0.clone();
     blocking(move || s.cancel(&run_id).map_err(err)).await
 }
 
 #[tauri::command]
-pub async fn loops_rerun_from(app: AppHandle, state: State<'_, LoopsState>, run_id: String, node: String) -> Res<()> {
+pub async fn loops_rerun_from(window: tauri::WebviewWindow, app: AppHandle, state: State<'_, LoopsState>, run_id: String, node: String) -> Res<()> {
+    main_window_only(&window)?;
     network_allowed()?;
     switchhook::gate_check(&app)?;
     let s = state.0.clone();
@@ -330,12 +361,14 @@ pub async fn loops_rerun_from(app: AppHandle, state: State<'_, LoopsState>, run_
 }
 
 #[tauri::command]
-pub async fn loops_answer_gate(state: State<'_, LoopsState>, request_id: String, approve: bool, note: Option<String>) -> Res<()> {
+pub async fn loops_answer_gate(window: tauri::WebviewWindow, state: State<'_, LoopsState>, request_id: String, approve: bool, note: Option<String>) -> Res<()> {
+    main_window_only(&window)?;
     state.0.answer_gate(&request_id, approve, note.map(|n| n.chars().take(4000).collect())).map_err(err)
 }
 
 #[tauri::command]
-pub async fn loops_answer_script(state: State<'_, LoopsState>, hash: String, allow: bool) -> Res<()> {
+pub async fn loops_answer_script(window: tauri::WebviewWindow, state: State<'_, LoopsState>, hash: String, allow: bool) -> Res<()> {
+    main_window_only(&window)?;
     state.0.answer_script(&hash, allow).map_err(err)
 }
 
@@ -343,31 +376,45 @@ pub async fn loops_answer_script(state: State<'_, LoopsState>, hash: String, all
 
 /// What the confirmation dialog shows: the exact commit message, the branch, the remote URL, the files and the diffstat. Changes nothing.
 #[tauri::command]
-pub async fn loops_deliver_plan(state: State<'_, LoopsState>, run_id: String, target_branch: Option<String>) -> Res<DeliverPlan> {
+pub async fn loops_deliver_plan(window: tauri::WebviewWindow, state: State<'_, LoopsState>, run_id: String, target_branch: Option<String>, confirm_sensitive: Option<Vec<String>>) -> Res<DeliverPlan> {
+    main_window_only(&window)?;
     network_allowed()?;
     let s = state.0.clone();
-    blocking(move || s.deliver_plan(&run_id, target_branch.as_deref()).map_err(err)).await
+    blocking(move || s.deliver_plan(&run_id, target_branch.as_deref(), &confirm_sensitive.unwrap_or_default()).map_err(err)).await
 }
 
 /// The person pressed Deliver in the confirmation dialog. The gesture token is made HERE, from this command, and nowhere else.
 #[tauri::command]
 pub async fn loops_deliver(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, LoopsState>,
     run_id: String,
     plan_hash: String,
     target_branch: Option<String>,
     confirm_protected: Option<String>,
+    confirm_sensitive: Option<Vec<String>>,
 ) -> Res<DeliverResult> {
+    main_window_only(&window)?;
     network_allowed()?;
     switchhook::gate_check(&app)?;
     let s = state.0.clone();
     blocking(move || {
         let req: DeliverRequest = s.pending_deliver(&run_id).map_err(err)?.ok_or_else(|| EngineError::new("noDelivery", "no delivery is waiting"))?;
         let token = intely_loops::ui_gate::mint_gesture_token(&req, &SystemClock);
-        s.deliver(&run_id, token, target_branch.as_deref(), &plan_hash, confirm_protected.as_deref()).map_err(err)
+        s.deliver(&run_id, token, target_branch.as_deref(), &plan_hash, confirm_protected.as_deref(), &confirm_sensitive.unwrap_or_default()).map_err(err)
     })
     .await
+}
+
+/// Read only: what the remote has on the target branch of an interrupted delivery (`git ls-remote`), to help the person decide
+/// whether it happened. Changes nothing.
+#[tauri::command]
+pub async fn loops_delivery_check(window: tauri::WebviewWindow, state: State<'_, LoopsState>, run_id: String) -> Res<intely_loops_host::deliver::RemoteCheck> {
+    main_window_only(&window)?;
+    network_allowed()?;
+    let s = state.0.clone();
+    blocking(move || s.delivery_check(&run_id).map_err(err)).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -380,7 +427,8 @@ pub enum ResolveWire {
 
 /// After a restart with a delivery under way: the person says what happened (nothing is retried by itself).
 #[tauri::command]
-pub async fn loops_resolve_delivery(state: State<'_, LoopsState>, run_id: String, decision: ResolveWire) -> Res<()> {
+pub async fn loops_resolve_delivery(window: tauri::WebviewWindow, state: State<'_, LoopsState>, run_id: String, decision: ResolveWire) -> Res<()> {
+    main_window_only(&window)?;
     let d = match decision {
         ResolveWire::Delivered { reference } => InterruptedDelivery::Delivered { reference: reference.chars().take(200).collect() },
         ResolveWire::NotDelivered => InterruptedDelivery::NotDelivered,
@@ -502,14 +550,14 @@ mod tests {
     fn click(f: &Fixture, id: &str, plan_hash: &str, confirm: Option<&str>, target: Option<&str>) -> Result<DeliverResult, ServiceError> {
         let req = f.svc.pending_deliver(id).unwrap().expect("a delivery waits");
         let token = intely_loops::ui_gate::mint_gesture_token(&req, &SystemClock);
-        f.svc.deliver(id, token, target, plan_hash, confirm)
+        f.svc.deliver(id, token, target, plan_hash, confirm, &[])
     }
 
     #[test]
     fn the_whole_loop_ends_in_a_pushed_branch_after_the_persons_click() {
         let f = fixture();
         let id = to_delivery(&f);
-        let plan = f.svc.deliver_plan(&id, None).unwrap();
+        let plan = f.svc.deliver_plan(&id, None, &[]).unwrap();
         assert_eq!((plan.source_branch.as_str(), plan.target_branch.as_str()), (format!("loop/{id}").as_str(), format!("loop/{id}").as_str()));
         assert_eq!(plan.files.len(), 1);
         assert_eq!(plan.files[0].path, "feature.txt");
@@ -533,13 +581,13 @@ mod tests {
     fn a_dialog_that_went_stale_does_not_spend_the_click() {
         let f = fixture();
         let id = to_delivery(&f);
-        let plan = f.svc.deliver_plan(&id, None).unwrap();
+        let plan = f.svc.deliver_plan(&id, None, &[]).unwrap();
         std::fs::write(f.repo.join("feature.txt"), "changed after the dialog\n").unwrap();
         assert!(matches!(click(&f, &id, &plan.plan_hash, None, None), Err(ServiceError::Deliver(intely_loops_host::deliver::DeliverError::PlanChanged))));
         // still waiting, not "delivering": a fresh plan and click work
         let v = f.svc.run(&id).unwrap();
         assert!(v.state.pending_deliver.is_some() && v.state.delivering.is_none());
-        let fresh = f.svc.deliver_plan(&id, None).unwrap();
+        let fresh = f.svc.deliver_plan(&id, None, &[]).unwrap();
         click(&f, &id, &fresh.plan_hash, None, None).unwrap();
     }
 
@@ -547,7 +595,7 @@ mod tests {
     fn the_default_branch_needs_the_extra_confirmation() {
         let f = fixture();
         let id = to_delivery(&f);
-        let plan = f.svc.deliver_plan(&id, Some("main")).unwrap();
+        let plan = f.svc.deliver_plan(&id, Some("main"), &[]).unwrap();
         assert!(plan.needs_protected_confirm);
         let e = click(&f, &id, &plan.plan_hash, None, Some("main")).unwrap_err();
         assert!(matches!(e, ServiceError::Deliver(_)), "{e:?}");
@@ -558,16 +606,82 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_push_reopens_the_request_and_a_delivering_run_is_never_retried_by_itself() {
+    fn a_failed_push_leaves_the_run_delivering_and_the_person_decides() {
         let f = fixture();
         let id = to_delivery(&f);
-        let plan = f.svc.deliver_plan(&id, None).unwrap();
         git(&f.repo, &["remote", "set-url", "origin", "/nonexistent/remote.git"]);
-        let e = click(&f, &id, &plan.plan_hash, None, None);
-        assert!(e.is_err());
+        let plan = f.svc.deliver_plan(&id, None, &[]).unwrap();
+        let e = click(&f, &id, &plan.plan_hash, None, None).unwrap_err();
+        assert!(matches!(e, ServiceError::DeliveryInterrupted(_)), "{e:?}");
+        assert_eq!(e.code(), "deliverInterrupted");
+        // the remote may hold the commit: nothing was resolved and nothing removed
         let v = f.svc.run(&id).unwrap();
-        assert!(v.state.pending_deliver.is_some() && v.state.delivering.is_none(), "reopened: a new click is needed");
-        assert!(git(&f.repo, &["branch", "--list", &format!("loop/{id}")]).is_empty(), "no leftover branch");
+        assert!(v.state.pending_deliver.is_some() && v.state.delivering.is_some(), "the run stays in `delivering`");
+        assert!(!git(&f.repo, &["branch", "--list", &format!("loop/{id}")]).is_empty(), "the local branch stays until the person says it did not happen");
+        // another click is refused while it is undecided
+        let req = f.svc.pending_deliver(&id).unwrap().unwrap();
+        let token = intely_loops::ui_gate::mint_gesture_token(&req, &SystemClock);
+        assert!(f.svc.deliver(&id, token, None, &plan.plan_hash, None, &[]).is_err());
+        // cancel is refused and does not leave a flag behind
+        let c = f.svc.cancel(&id).unwrap_err();
+        assert!(c.to_string().to_lowercase().contains("deliver"), "{c}");
+        assert!(f.svc.run(&id).unwrap().state.status == RunStatus::Running);
+        // the read-only check says the remote has nothing (it is not reachable here, so it is an error, not "delivered")
+        assert!(f.svc.delivery_check(&id).map(|c| !c.delivered).unwrap_or(true));
+        // "it did not happen": the leftovers go, the request reopens, and a new click works once the remote is back
+        f.svc.resolve_delivery(&id, InterruptedDelivery::NotDelivered).unwrap();
+        assert!(git(&f.repo, &["branch", "--list", &format!("loop/{id}")]).is_empty(), "only this run's branch was removed");
+        let v = f.svc.run(&id).unwrap();
+        assert!(v.state.pending_deliver.is_some() && v.state.delivering.is_none());
+        git(&f.repo, &["remote", "set-url", "origin", f.bare.to_str().unwrap()]);
+        wait("still running after the refused cancel", || f.svc.run(&id).unwrap().state.status == RunStatus::Running);
+        let fresh = f.svc.deliver_plan(&id, None, &[]).unwrap();
+        click(&f, &id, &fresh.plan_hash, None, None).unwrap();
+        wait("done", || f.svc.run(&id).unwrap().state.status == RunStatus::Done);
+    }
+
+    #[test]
+    fn a_push_that_did_reach_the_remote_can_be_confirmed_by_the_read_only_check() {
+        let f = fixture();
+        let id = to_delivery(&f);
+        let plan = f.svc.deliver_plan(&id, None, &[]).unwrap();
+        // the remote refuses the push AFTER taking the objects, like a connection that dropped at the end
+        let hook = f.bare.join("hooks/post-receive");
+        std::fs::create_dir_all(f.bare.join("hooks")).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
+        let pre = f.bare.join("hooks/update");
+        std::fs::write(&pre, "#!/bin/sh\nexit 1\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pre, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = click(&f, &id, &plan.plan_hash, None, None).unwrap_err();
+        assert!(matches!(e, ServiceError::DeliveryInterrupted(_)), "{e:?}");
+        let c = f.svc.delivery_check(&id).unwrap();
+        assert!(!c.delivered && c.remote_commit.is_none(), "the remote refused: it did not happen");
+        // now the remote does take it, out of band (as if the first push had gone through)
+        std::fs::remove_file(&pre).unwrap();
+        git(&f.repo, &["push", "origin", &format!("refs/heads/loop/{id}:refs/heads/loop/{id}")]);
+        let c = f.svc.delivery_check(&id).unwrap();
+        assert!(c.delivered, "{c:?}");
+        f.svc.resolve_delivery(&id, InterruptedDelivery::Delivered { reference: "loop".into() }).unwrap();
+        wait("done", || f.svc.run(&id).unwrap().state.status == RunStatus::Done);
+    }
+
+    #[test]
+    fn a_tracked_secret_file_stays_out_of_the_pushed_branch_unless_ticked() {
+        let f = fixture();
+        std::fs::write(f.repo.join(".npmrc"), "registry=a\n").unwrap();
+        git(&f.repo, &["add", "-f", ".npmrc"]);
+        git(&f.repo, &["commit", "-m", "tracked"]);
+        git(&f.repo, &["push", "origin", "main"]);
+        std::fs::write(f.repo.join(".npmrc"), "//registry/:_authToken=hunter2\n").unwrap();
+        let id = to_delivery(&f);
+        let plan = f.svc.deliver_plan(&id, None, &[]).unwrap();
+        assert_eq!(plan.sensitive, [".npmrc"]);
+        assert!(plan.blocked.contains(&".npmrc".to_string()));
+        let res = click(&f, &id, &plan.plan_hash, None, None).unwrap();
+        assert_eq!(git(&f.bare, &["ls-tree", "-r", "--name-only", &res.branch]).lines().collect::<Vec<_>>(), [".npmrc", "a.txt", "feature.txt"]);
+        let blob = git(&f.bare, &["show", &format!("{}:.npmrc", res.branch)]);
+        assert!(!blob.contains("hunter2"), "the secret version never went into the commit");
     }
 
     #[test]
@@ -609,6 +723,17 @@ mod tests {
             assert!(body.contains("switchhook::gate_check(&app)?"), "{name} must check the workspace switch gate");
         }
         assert!(cmds.iter().find(|(n, _)| n == "loops_deliver_plan").unwrap().1.contains("network_allowed()?"));
+    }
+
+    #[test]
+    fn every_loops_command_answers_the_main_window_only() {
+        let src = source();
+        let cmds = commands(&src);
+        for (name, body) in &cmds {
+            assert!(name.starts_with("loops_"), "{name}");
+            assert!(body.contains("window: tauri::WebviewWindow"), "{name} takes the calling window");
+            assert!(body.contains("main_window_only(&window)?"), "{name} must check it");
+        }
     }
 
     #[test]

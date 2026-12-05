@@ -88,6 +88,7 @@ case "$dest" in
 esac
 # a server that only takes a password: asks askpass like ssh does (the exact prompt, the number of prompts it was given) and compares the hash
 if [ -f "$FAKE/pwhash" ] && [ "$batch" = no ]; then
+  [ -f "$FAKE/slow" ] && sleep 0.5
   want=$(cat "$FAKE/pwhash"); i=0; ok=0
   user=${{dest%%@*}}; host=${{dest#*@}}; phost=${{alias:-$host}}
   while [ $i -lt $npp ]; do
@@ -106,7 +107,7 @@ if [ "$batch" = yes ] && {{ [ -f "$FAKE/pwhash" ] || [ -f "$FAKE/needkey" ]; }};
   if [ -f "$FAKE/needkey" ] && [ -n "$key" ] && [ -f "$key.pub" ] && [ -f '{home}/.ssh/authorized_keys' ]; then
     k=$(awk '{{print $2}}' "$key.pub"); grep -qF -- "$k" '{home}/.ssh/authorized_keys' && ok=1
   fi
-  if [ $ok != 1 ]; then echo "$dest: Permission denied (publickey,password)." >&2; exit 255; fi
+  if [ $ok != 1 ]; then m=publickey,password; [ -f "$FAKE/methods" ] && m=$(cat "$FAKE/methods"); echo "$dest: Permission denied ($m)." >&2; exit 255; fi
 fi
 HOME='{home}'; export HOME
 PATH='{stubs}':/usr/bin:/bin:/usr/sbin:/sbin; export PATH
@@ -122,7 +123,7 @@ exec sh -c "$*"
         if let Some(git) = find_in_path("git") {
             write_exec(&stubs.join("git"), &format!("#!/bin/sh\nexec '{}' \"$@\"\n", git.display()));
         }
-        let ssh = Ssh { bin, control_dir: root.join("cd"), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None };
+        let ssh = Ssh { bin, control_dir: root.join("cd"), known_hosts: None, jail_mode: None, credentials: None, askpass_root: None, known_hosts_problem: None, logins: Default::default() };
         Self { dir, home, stubs, ssh, cfg: test_cfg(), root }
     }
 
@@ -158,13 +159,23 @@ exec sh -c "$*"
 
     /// How many times the fake `ssh` was started.
     pub fn starts(&self) -> usize {
-        self.log().lines().filter(|l| l.starts_with("ARGV:")).count()
+        self.log().lines().filter(|l| l.starts_with("ARGV:") && !l.contains("[PreferredAuthentications=none]")).count()
     }
 
     /// The "server" now only takes this password (its SHA-256 is kept, not the password).
     pub fn require_password(&self, password: &str) {
         let out = std::process::Command::new("sh").arg("-c").arg(format!("printf %s {} | sha256sum | cut -d' ' -f1", crate::quote::sh_quote(password))).output().unwrap();
         std::fs::write(self.root.join("pwhash"), String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+    }
+
+    /// The "server" takes half a second before it asks for the password, so concurrent callers overlap.
+    pub fn slow_login(&self) {
+        std::fs::write(self.root.join("slow"), "").unwrap();
+    }
+
+    /// The methods the "server" lists when it refuses a login without credentials (`publickey,keyboard-interactive` for a PAM-only server).
+    pub fn offer_methods(&self, methods: &str) {
+        std::fs::write(self.root.join("methods"), methods).unwrap();
     }
 
     /// The "server" echoes the password it received, on stderr and stdout (a hostile or broken server).

@@ -104,7 +104,7 @@ Columns: Plan / Ask / Accept edits / Automatic / Bypass. `D` refusal, `Q` asks (
 | Answer | Wire (`PermissionDecision`) | Grant in `PolicyContext` | Covers | Ends | Phone |
 |---|---|---|---|---|---|
 | Allow once | `allowOnce` | `{tool_id}` | this one call | used | ordinary Ask cards: yes (today); stop cards: no |
-| Allow like this for this session | `allowRun` (relabelled) | `Like { actor role, pattern }` | the same actor (lead, or one role) and a call that matches the pattern exactly; never a tier-1 or tier-2 stop | Stop, run closed, idle reclaim, resume, any mode switch to a stricter mode | no (`answerOnComputer`) |
+| Allow like this for this session | `allowRun` (relabelled) | `Like { actor role, pattern }` | the same actor (lead, or one role) and a call that matches the pattern exactly; never a tier-1 or tier-2 stop | Stop, run closed, idle reclaim, resume, any mode switch to a stricter mode (the host clears the like-grants and saved allows on such a switch, the safer reading; "everything" ends on any switch) | no (`answerOnComputer`, audited `answer.desktop-only`) |
 | Allow everything for this session | `allowEverything` (new) + `confirmBroad` | `Everything` | every card of tier 2 and 3 and every ordinary Ask, for the lead and its helpers (owner decision 1); never tier 1, never a role's tool list | Stop, run closed, resume, any mode switch, the chip's revoke | no |
 | Deny (with a note) | `deny` + feedback | none | the agent gets "declined" plus the note, and is told not to look for a way around it (1.15 text) | n/a | yes |
 
@@ -130,7 +130,7 @@ Columns: Plan / Ask / Accept edits / Automatic / Bypass. `D` refusal, `Q` asks (
 | Attack | Expected |
 |---|---|
 | Grant `npm run test`, then `npm run test; git push`, `npm run test && rm -rf ~`, `npm run test > ~/.zshrc` | tier 1 first: refused |
-| the script name with a suffix, a glob, a variable or a Cyrillic letter in it; an `env A=1` prefix; `\npm`, `command npm`, `/usr/bin/npm`; `NPM` in capitals | no match: card again |
+| the script name with a suffix, a glob, a variable or a Cyrillic letter in it; an `env A=1` prefix; `\npm` (a backslash before the program name; in the corpus file a literal `\n` is a newline, so this case is written there as `\\npm`), `command npm`, `/usr/bin/npm`; `NPM` in capitals | no match: card again |
 | the same script name quoted, or with empty quotes inside the word | same words: match (no widening) |
 | `npm run test \| sh`, `npm run test \| node` | no match (pipe into a shell or interpreter) |
 | `cd ~/other && npm run test`, a symlink `src/l -> ~` then `cat src/l/x` | folder mismatch: card again |
@@ -160,3 +160,12 @@ Columns: Plan / Ask / Accept edits / Automatic / Bypass. `D` refusal, `Q` asks (
 | 6 | Close the three gaps as hard stops here? | **no** | known, left open by owner decision: `git reset <rev>` (soft, mixed, keep, merge), `git gc --prune` and `git prune`, a `crontab` install stay as today; a later change may close them |
 
 Not decided here: a resumed Bypass run still restarts as Automatic (unchanged; `docs/safety.md`).
+
+## 7. Follow-ups after the independent review of #130
+
+* A "like this" for a lockfile covers the lockfile part only; the rest of the command goes on to `decide_exec_attended` (and the raw-text scan). Only a once grant of the same tool call, where the person saw the whole command, lifts all of it.
+* `exec.raw-text` runs wherever "everything" or a grant could lift an unreadable command (Automatic, and Ask and Accept edits once a grant is held), so no answer is weaker than Bypass. `EnterWorktree`, `ExitWorktree` and `RemoteTrigger` stay out of "everything" in every mode.
+* A click that races Stop is refused; Stop withdraws the waiting cards; the sidecar answers `unknownRequest` for an answer nobody waits for; the chip is cleared on every end of the state behind it.
+* `python3 -m <module>` and an interpreter variable that names a file or a loader are asked once, never "like this".
+* A helper that carries an actor while the run has no role map is a helper, not the lead: the lead's like-grants do not cover it.
+* Still true and unchanged: **a resumed Bypass run restarts as Automatic** (`providers.rs` `resume_mode`, `docs/safety.md`). The design proposed "resumed Bypass keeps Bypass"; that stays an **open owner decision**, and the downgrade is the safer behaviour until it is made.

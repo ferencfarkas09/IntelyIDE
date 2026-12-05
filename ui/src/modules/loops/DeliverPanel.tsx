@@ -2,11 +2,11 @@ import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { t } from "../../i18n";
 import { call } from "../../ipc/rpc";
 import { getTabType, openTab } from "../../platform/tabs";
-import { Button, Checkbox, Dialog, ExternalLink, GitBranch, Icon, Input, SendHorizontal, ShieldAlert, TriangleAlert } from "../../ui-kit";
+import { Button, Checkbox, Dialog, ExternalLink, GitBranch, Icon, Input, Search, SendHorizontal, ShieldAlert, TriangleAlert } from "../../ui-kit";
 import { inTauri } from "../l10n/api";
 import { loopsApi } from "./api";
 import { lastGate, nodeLabel } from "./logic";
-import type { DeliverPlan, DeliveryResult, LoopsError, RunView } from "./types";
+import type { DeliverPlan, DeliveryResult, LoopsError, RemoteCheck, RunView } from "./types";
 
 const STATUS_WORD = { A: "loops.deliver.added", M: "loops.deliver.changed", D: "loops.deliver.deleted" } as const;
 
@@ -21,16 +21,23 @@ export function DeliverPanel(props: { view: RunView; canDeliver: boolean; onDone
   const [ack, setAck] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | undefined>(undefined);
+  /** Tracked secret-named files the person ticked (left out otherwise). */
+  const [sens, setSens] = createSignal<string[]>([]);
+  /** What the last push said, kept for the "did it happen?" question. */
+  const [pushError, setPushError] = createSignal<string | undefined>(undefined);
+  const [check, setCheck] = createSignal<RemoteCheck | undefined>(undefined);
+  const [checkError, setCheckError] = createSignal<string | undefined>(undefined);
+  const [resolveError, setResolveError] = createSignal<string | undefined>(undefined);
   const req = () => props.view.state.pendingDeliver;
   const done = (): DeliveryResult | null => props.view.delivery;
   const gate = () => lastGate(props.view.def);
-  const why = () => (!req() ? "" : props.canDeliver ? "" : t("loops.deliver.needGate", { gate: gate() ? nodeLabel(gate()!) : "" }));
+  const why = () => (!req() || props.view.state.delivering !== null ? "" : props.canDeliver ? "" : t("loops.deliver.needGate", { gate: gate() ? nodeLabel(gate()!) : "" }));
 
-  const fetchPlan = async (branch?: string) => {
+  const fetchPlan = async (branch?: string, confirmSensitive: string[] = sens()) => {
     setError(undefined);
     setBusy(true);
     try {
-      const p = await loopsApi().deliverPlan(props.view.state.runId, branch?.trim() || undefined);
+      const p = await loopsApi().deliverPlan(props.view.state.runId, branch?.trim() || undefined, confirmSensitive);
       setPlan(p);
       setTarget(p.targetBranch);
       setAck(false);
@@ -42,6 +49,8 @@ export function DeliverPanel(props: { view: RunView; canDeliver: boolean; onDone
     }
   };
   const show = async () => {
+    setSens([]);
+    setPushError(undefined);
     setDialog(true);
     await fetchPlan();
   };
@@ -52,16 +61,51 @@ export function DeliverPanel(props: { view: RunView; canDeliver: boolean; onDone
     setBusy(true);
     setError(undefined);
     try {
-      await loopsApi().deliver(props.view.state.runId, p.planHash, target() === p.sourceBranch ? undefined : target(), p.needsProtectedConfirm && ack() ? p.targetBranch : undefined);
+      await loopsApi().deliver(props.view.state.runId, p.planHash, target() === p.sourceBranch ? undefined : target(), p.needsProtectedConfirm && ack() ? p.targetBranch : undefined, sens());
       setDialog(false);
       props.onDone();
     } catch (e) {
       const err = e as LoopsError;
+      // The push failed or timed out: the remote may hold the commit. The run stays in `delivering` and the person decides.
+      if (err.code === "deliverInterrupted") {
+        setPushError(err.message ?? String(e));
+        setCheck(undefined);
+        setDialog(false);
+        props.onDone();
+        return;
+      }
       setError(err.message ?? String(e));
       // the files changed since the dialog was drawn: show the new plan, a click is needed again
       if (err.code === "deliverPlanChanged") await fetchPlan(target() !== p.sourceBranch ? target() : undefined);
     } finally {
       setBusy(false);
+    }
+  };
+  const toggleSensitive = async (path: string, on: boolean) => {
+    const next = on ? [...sens(), path] : sens().filter((x) => x !== path);
+    setSens(next);
+    const p = plan();
+    await fetchPlan(p && target() !== p.sourceBranch ? target() : undefined, next);
+  };
+  const runCheck = async () => {
+    setCheckError(undefined);
+    setCheck(undefined);
+    try {
+      setCheck(await loopsApi().deliveryCheck(props.view.state.runId));
+    } catch (e) {
+      setCheckError(String((e as { message?: string }).message ?? e));
+    }
+  };
+  const resolve = async (decision: "delivered" | "notDelivered" | "declined") => {
+    setResolveError(undefined);
+    try {
+      const c = check();
+      await loopsApi().resolveDelivery(props.view.state.runId, decision, decision === "delivered" ? (c?.delivered ? `${c.targetBranch} (${c.localCommit.slice(0, 12)})` : "confirmed by hand") : undefined);
+      setCheck(undefined);
+      setPushError(undefined);
+      props.onDone();
+    } catch (e) {
+      setResolveError(String((e as { message?: string }).message ?? e));
     }
   };
   const openLink = (url: string) => (inTauri() ? void call("open_external", { url }) : window.open(url, "_blank", "noopener,noreferrer"));
@@ -89,15 +133,28 @@ export function DeliverPanel(props: { view: RunView; canDeliver: boolean; onDone
             <p class="loops-hint">{t("loops.deliver.from", { step: r().fromStep, v: r().version })}</p>
             <pre class="loops-pre ui-mono ui-selectable">{r().summary}</pre>
             <Show when={props.view.state.delivering !== null}>
-              <p class="loops-error" role="alert" data-testid="loops-delivering">{t("loops.deliver.underway")}</p>
-              <div class="loops-row">
-                <Button size="sm" variant="secondary" onClick={() => void loopsApi().resolveDelivery(props.view.state.runId, "delivered", "by hand").then(props.onDone)}>{t("loops.deliver.didHappen")}</Button>
-                <Button size="sm" variant="secondary" onClick={() => void loopsApi().resolveDelivery(props.view.state.runId, "notDelivered").then(props.onDone)}>{t("loops.deliver.didNot")}</Button>
-                <Button size="sm" variant="ghost" onClick={() => void loopsApi().resolveDelivery(props.view.state.runId, "declined").then(props.onDone)}>{t("loops.deliver.decline")}</Button>
+              <div class="loops-interrupted" role="alert" data-testid="loops-delivering">
+                <h4 class="loops-h2"><Icon icon={TriangleAlert} size={14} /> {t("loops.deliver.interrupted")}</h4>
+                <p>{t("loops.deliver.underway")}</p>
+                <Show when={pushError()}>{(m) => <p class="loops-hint" data-testid="loops-push-error">{t("loops.deliver.pushSaid", { text: m() })}</p>}</Show>
+                <div class="loops-row">
+                  <Button size="sm" variant="secondary" icon={Search} onClick={() => void runCheck()}>{t("loops.deliver.check")}</Button>
+                  <span class="loops-hint">{t("loops.deliver.checkHint")}</span>
+                </div>
+                <Show when={check()}>
+                  {(c) => <p class="loops-note" role="status" data-testid="loops-check">{c().delivered ? t("loops.deliver.checkYes", { branch: c().targetBranch, commit: c().localCommit.slice(0, 12) }) : c().remoteCommit ? t("loops.deliver.checkOther", { branch: c().targetBranch, commit: c().remoteCommit!.slice(0, 12) }) : t("loops.deliver.checkNo", { branch: c().targetBranch })}</p>}
+                </Show>
+                <Show when={checkError()}>{(m) => <p class="loops-error" role="alert">{t("loops.deliver.checkFailed", { text: m() })}</p>}</Show>
+                <div class="loops-row">
+                  <Button size="sm" variant="secondary" data-autofocus onClick={() => void resolve("notDelivered")} title={t("loops.deliver.didNotTip")}>{t("loops.deliver.didNot")}</Button>
+                  <Button size="sm" variant="secondary" onClick={() => void resolve("delivered")}>{t("loops.deliver.didHappen")}</Button>
+                  <Button size="sm" variant="ghost" onClick={() => void resolve("declined")}>{t("loops.deliver.decline")}</Button>
+                </div>
+                <Show when={resolveError()}>{(m) => <p class="loops-error" role="alert">{m()}</p>}</Show>
               </div>
             </Show>
             <div class="loops-row">
-              <Button variant="primary" icon={SendHorizontal} disabled={!props.canDeliver} title={why() || undefined} aria-describedby={why() ? "loops-deliver-why" : undefined} onClick={() => void show()}>{t("loops.deliver.button")}</Button>
+              <Button variant="primary" icon={SendHorizontal} disabled={!props.canDeliver || props.view.state.delivering !== null} title={why() || undefined} aria-describedby={why() ? "loops-deliver-why" : undefined} onClick={() => void show()}>{t("loops.deliver.button")}</Button>
               <Show when={why()}><span class="loops-hint" id="loops-deliver-why">{why()}</span></Show>
             </div>
           </>
@@ -121,7 +178,14 @@ export function DeliverPanel(props: { view: RunView; canDeliver: boolean; onDone
                   <Input size="sm" class="loops-mono" aria-label={t("loops.confirm.branch")} value={target()} onInput={(e) => setTarget(e.currentTarget.value)} onChange={() => target() !== p().targetBranch && void fetchPlan(target())} />
                   <span class="loops-hint">{t("loops.confirm.branchHint", { source: p().sourceBranch })}</span>
                 </dd>
-                <dt>{t("loops.confirm.remote")}</dt><dd><code class="loops-mono" data-testid="loops-confirm-remote">{p().remote}: {p().remoteUrl}</code></dd>
+                <dt>{t("loops.confirm.remote")}</dt>
+                <dd data-testid="loops-confirm-remote">
+                  <ul class="loops-env" role="list">
+                    <For each={p().remoteUrls}>{(u) => <li><code class="loops-mono">{p().remote}: {u}</code></li>}</For>
+                  </ul>
+                  <Show when={p().remoteUrls.length > 1}><span class="loops-hint" data-testid="loops-confirm-multi">{t("loops.confirm.manyUrls", { n: p().remoteUrls.length })}</span></Show>
+                </dd>
+                <dt>{t("loops.confirm.signoff")}</dt><dd data-testid="loops-confirm-signoff">{p().signedOffBy}</dd>
                 <dt>{t("loops.confirm.stat")}</dt><dd data-testid="loops-confirm-stat">{t("loops.confirm.statValue", { files: p().diffstat.files, plus: p().diffstat.insertions, minus: p().diffstat.deletions })}</dd>
               </dl>
               <h4 class="loops-h2">{t("loops.confirm.files")}</h4>
@@ -130,7 +194,17 @@ export function DeliverPanel(props: { view: RunView; canDeliver: boolean; onDone
               </ul>
               <Show when={p().files.length === 0}><p class="loops-error" role="alert">{t("loops.confirm.noFiles")}</p></Show>
               <Show when={p().blocked.length}>
-                <p class="loops-note" role="note"><Icon icon={TriangleAlert} size={14} /> {t("loops.confirm.blocked", { files: p().blocked.join(", ") })}</p>
+                <p class="loops-note" role="note" data-testid="loops-confirm-blocked"><Icon icon={TriangleAlert} size={14} /> {t("loops.confirm.blocked", { files: p().blocked.join(", ") })}</p>
+              </Show>
+              <Show when={p().sensitive.length}>
+                <fieldset class="loops-trust" data-testid="loops-confirm-sensitive">
+                  <legend><Icon icon={ShieldAlert} size={14} /> {t("loops.confirm.sensitiveTitle")}</legend>
+                  <p class="loops-hint">{t("loops.confirm.sensitiveDesc")}</p>
+                  <For each={p().sensitive}>{(f) => <Checkbox checked={sens().includes(f)} disabled={busy()} onChange={(c) => void toggleSensitive(f, c)} label={t("loops.confirm.sensitiveInclude", { file: f })} />}</For>
+                </fieldset>
+              </Show>
+              <Show when={p().unsigned || p().hooksSkipped}>
+                <p class="loops-note" role="note" data-testid="loops-confirm-unsigned">{t("loops.confirm.unsigned")}</p>
               </Show>
               <p class="loops-note" role="note">{t("loops.confirm.noForce")}</p>
               <Show when={p().needsProtectedConfirm}>

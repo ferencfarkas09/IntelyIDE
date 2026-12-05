@@ -199,6 +199,8 @@ pub struct FakeScripts {
     /// Answers to `confirm` (empty: allowed) and what was asked.
     pub confirm_answers: VecDeque<ScriptConfirm>,
     pub confirms: Vec<(String, String)>,
+    /// What the host says the user's setting is NOW (`None`: the host cannot tell).
+    pub user_mode: Option<ApprovalMode>,
 }
 
 impl FakeScripts {
@@ -217,6 +219,10 @@ impl FakeScripts {
 }
 
 impl ScriptRunner for FakeScripts {
+    fn current_user_mode(&self) -> Option<ApprovalMode> {
+        self.user_mode
+    }
+
     fn confirm(&mut self, req: &ScriptRequest, request_hash: &str) -> ScriptConfirm {
         self.confirms
             .push((req.node_id.clone(), request_hash.to_string()));

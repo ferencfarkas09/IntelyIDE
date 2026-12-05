@@ -103,6 +103,10 @@ fn first_line(s: &str, max: usize) -> String {
 }
 
 impl AgentRunner for PortRunner {
+    fn current_user_mode(&self) -> Option<ApprovalMode> {
+        Some(self.port.user_mode())
+    }
+
     fn run(&mut self, req: &AgentRequest) -> Result<AgentOutcome, RunnerError> {
         match &req.place {
             Place::Local => {}

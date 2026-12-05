@@ -372,6 +372,7 @@ pub fn run() {
             modules::loops::loops_deliver_plan,
             modules::loops::loops_deliver,
             modules::loops::loops_resolve_delivery,
+            modules::loops::loops_delivery_check,
             modules::vibe::vibe_mask_text,
             modules::vibe::vibe_setup_checks,
             modules::vibe::vibe_project_notes,

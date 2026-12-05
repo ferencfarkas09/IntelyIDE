@@ -480,11 +480,11 @@ fn h4_allow_run_needs_the_offered_option_and_a_derivation_the_host_makes_itself(
     let r = Rig::new();
     let id = r.start("mock-plain-reply", Some(Ask)).agent_id;
     r.card(&id, "once", exec("git status"), &["allow_once", "deny"]);
-    assert_eq!(code(r.host.answer_permission(&id, "once", PermissionDecision::AllowRun)), "optionNotOffered", "the card did not offer it");
+    assert_eq!(code(r.host.answer_permission_on_computer(&id, "once", PermissionDecision::AllowRun, false)), "optionNotOffered", "the card did not offer it");
     assert_eq!(code(r.host.answer_permission(&id, "once", PermissionDecision::AllowAlways)), "optionNotOffered", "role + repository rules stay unavailable");
     // the host never trusts the event's own offer: a script is something nothing derives an allow for
     r.card(&id, "forged", exec("node script.js"), &["allow_once", "allow_run", "deny"]);
-    assert_eq!(code(r.host.answer_permission(&id, "forged", PermissionDecision::AllowRun)), "optionNotOffered");
+    assert_eq!(code(r.host.answer_permission_on_computer(&id, "forged", PermissionDecision::AllowRun, false)), "optionNotOffered");
     let ctx = r.host.context(&id).unwrap();
     assert!(ctx.saved.is_empty() && ctx.saved_by_role.is_empty(), "nothing was pushed");
     assert!(r.answers("forged").is_empty(), "and nothing reached the sidecar: the card is still answerable");
@@ -501,7 +501,7 @@ fn h4_allow_run_derives_the_allow_pushes_it_into_the_lead_list_and_never_persist
         return;
     }
     r.card(&id, "s1", status.clone(), &["allow_once", "allow_run", "deny"]);
-    r.host.answer_permission(&id, "s1", PermissionDecision::AllowRun).expect("allow for the session");
+    r.host.answer_permission_on_computer(&id, "s1", PermissionDecision::AllowRun, false).expect("allow for the session");
     r.resolved(&id, "s1");
     let answer = &r.answers("s1")[0];
     assert_eq!((answer["outcome"].as_str(), answer["mode"].is_null()), (Some("allow"), true), "allow_run reaches the sidecar as a plain allow");
@@ -509,7 +509,7 @@ fn h4_allow_run_derives_the_allow_pushes_it_into_the_lead_list_and_never_persist
     assert!(ctx.saved.iter().any(|a| matches!(a, SavedAllow::ExecPrefix { argv } if argv == &["git", "status"])), "{:?}", ctx.saved);
     // a second card of the same kind that was already waiting when the first was answered "always": its click is an allow, nothing is stored twice
     r.card(&id, "s2", exec("git status"), &["allow_once", "allow_run", "deny"]);
-    r.host.answer_permission(&id, "s2", PermissionDecision::AllowRun).expect("already allowed by the saved rule");
+    r.host.answer_permission_on_computer(&id, "s2", PermissionDecision::AllowRun, false).expect("already allowed by the saved rule");
     assert_eq!(r.host.context(&id).unwrap().saved.len(), ctx.saved.len());
     assert_eq!(r.answers("s2")[0]["outcome"], "allow");
     // it is in memory only: neither meta.json nor the summary carries it
@@ -526,7 +526,7 @@ fn h4_allow_run_derives_the_allow_pushes_it_into_the_lead_list_and_never_persist
     assert!(r.host.context(&id).unwrap().saved.is_empty(), "a resumed session starts without its allows");
     // and a dead sidecar ends it too
     r.card(&id, "s3", exec("git status"), &["allow_once", "allow_run", "deny"]);
-    r.host.answer_permission(&id, "s3", PermissionDecision::AllowRun).expect("a fresh session asks again");
+    r.host.answer_permission_on_computer(&id, "s3", PermissionDecision::AllowRun, false).expect("a fresh session asks again");
     assert!(!r.host.context(&id).unwrap().saved.is_empty());
     r.kill_sidecar();
     assert!(r.host.context(&id).unwrap().saved.is_empty());
@@ -544,7 +544,7 @@ fn h4_a_delegates_allow_never_applies_to_another_role_or_to_the_lead() {
         return;
     }
     r.card(&id, "d1", intent.clone(), &["allow_once", "allow_run", "deny"]);
-    r.host.answer_permission(&id, "d1", PermissionDecision::AllowRun).unwrap();
+    r.host.answer_permission_on_computer(&id, "d1", PermissionDecision::AllowRun, false).unwrap();
     let ctx = r.host.context(&id).unwrap();
     assert!(ctx.saved.is_empty(), "the lead got nothing");
     assert_eq!(ctx.saved_by_role.keys().collect::<Vec<_>>(), ["dev"], "{:?}", ctx.saved_by_role);
@@ -569,7 +569,7 @@ fn h4_a_write_allow_takes_the_writer_lease_or_fails_and_a_sidecar_that_loses_the
     // another run writes to this repository: the allow cannot be given, and the card stays pending, nothing pushed
     let other = r.start("mock-tool-permission", Some(Edit)).agent_id;
     r.card(&id, "w1", edit.clone(), &["allow_once", "allow_run", "deny"]);
-    let e = r.host.answer_permission(&id, "w1", PermissionDecision::AllowRun).expect_err("the repository is being written");
+    let e = r.host.answer_permission_on_computer(&id, "w1", PermissionDecision::AllowRun, false).expect_err("the repository is being written");
     assert_eq!(e.code, "writeLease", "{}", e.message);
     assert!(r.host.context(&id).unwrap().saved.is_empty() && r.answers("w1").is_empty());
     // the writer finished its turn... and left: the lease is free
@@ -579,12 +579,12 @@ fn h4_a_write_allow_takes_the_writer_lease_or_fails_and_a_sidecar_that_loses_the
     // the sidecar never takes the answer: the host puts everything back
     r.card(&id, "w2", edit.clone(), &["allow_once", "allow_run", "deny"]);
     r.control(json!({"answerReply": "drop"}));
-    let e = r.host.answer_permission(&id, "w2", PermissionDecision::AllowRun).expect_err("lost");
+    let e = r.host.answer_permission_on_computer(&id, "w2", PermissionDecision::AllowRun, false).expect_err("lost");
     assert_eq!(e.code, "sidecarUnavailable");
     assert!(r.host.context(&id).unwrap().saved.is_empty(), "the pushed allow was removed again");
     assert_eq!(r.lease_writer(&id), Some(false), "and the lease flag restored");
     r.control(json!({}));
-    r.host.answer_permission(&id, "w2", PermissionDecision::AllowRun).expect("the card is answerable again");
+    r.host.answer_permission_on_computer(&id, "w2", PermissionDecision::AllowRun, false).expect("the card is answerable again");
     assert!(r.host.context(&id).unwrap().saved.contains(&SavedAllow::WriteInside));
     assert_eq!(r.lease_writer(&id), Some(true), "a write allow needs the writer lease");
     r.host.shutdown();
@@ -721,7 +721,7 @@ fn h5_an_allow_run_click_is_judged_again_before_anything_is_pushed() {
     r.control(json!({"answerReply": "drop"}));
     r.switch(&id, ReadOnly).unwrap(); // Plan does not run touch; the withdrawal is lost
     r.control(json!({}));
-    let e = r.host.answer_permission(&id, "t1", PermissionDecision::AllowRun).expect_err("refused");
+    let e = r.host.answer_permission_on_computer(&id, "t1", PermissionDecision::AllowRun, false).expect_err("refused");
     assert_eq!(e.code, "modeChanged");
     assert!(r.host.context(&id).unwrap().saved.is_empty(), "a refused click pushes nothing");
     r.host.shutdown();

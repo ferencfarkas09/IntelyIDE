@@ -395,12 +395,70 @@ fn append_line(path: &Path, line: &str) -> Result<()> {
         .map_err(|_| fail("the host key could not be saved"))
 }
 
+/// Windows: the same promises without `O_NOFOLLOW`/append. The file is never written in place: the new content (the old one plus the
+/// line) goes to a fresh file next to it (`create_new`, so nothing is followed or overwritten) and replaces the old one with one rename.
+/// A link or reparse point, a file that is not a regular file and a file over the size cap are refused.
 #[cfg(not(unix))]
-fn append_line(_path: &Path, _line: &str) -> Result<()> {
-    Err(tunnel_error(
-        diag::NO_SSH,
-        "SSH tunnels are not available on this system",
-    ))
+fn append_line(path: &Path, line: &str) -> Result<()> {
+    append_line_atomic(path, line)
+}
+
+/// The portable, atomic form of [`append_line`] (compiled everywhere so the Windows path is tested on every platform).
+#[cfg_attr(unix, allow(dead_code))]
+fn append_line_atomic(path: &Path, line: &str) -> Result<()> {
+    use std::io::Write;
+    let fail = |m: &str| host_key_error(diag::CONFIG, m);
+    let mut content = match std::fs::symlink_metadata(path) {
+        Ok(m) => {
+            if m.file_type().is_symlink() || is_reparse_point(&m) {
+                return Err(fail("the saved host key file is a link"));
+            }
+            if !m.is_file() {
+                return Err(fail("the saved host key file is not a regular file"));
+            }
+            if m.len() > MAX_FILE_BYTES {
+                return Err(fail("the saved host key file is too large"));
+            }
+            std::fs::read(path).map_err(|_| fail("the saved host key file could not be read"))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return Err(fail("the saved host key file could not be read")),
+    };
+    // a file that does not end in a newline would glue our line onto its last one
+    if !content.is_empty() && content.last() != Some(&b'\n') {
+        content.push(b'\n');
+    }
+    content.extend_from_slice(line.as_bytes());
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(fail("the saved host key file is too large"));
+    }
+    let mut tmp_name = path.as_os_str().to_os_string();
+    tmp_name.push(format!(".new{}", std::process::id()));
+    let tmp = PathBuf::from(tmp_name);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(&content).and_then(|()| f.sync_all()));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(fail("the host key could not be saved"));
+    }
+    std::fs::rename(&tmp, path).map_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+        fail("the host key could not be saved")
+    })
+}
+
+#[cfg(windows)]
+fn is_reparse_point(m: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    m.file_attributes() & 0x400 != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Re-scans, requires a key with exactly `fingerprint`, refuses when the status is `Changed`, builds the line itself and appends it to
@@ -573,4 +631,47 @@ pub fn keygen_args(file: &Path, comment: &str) -> Result<Vec<String>> {
         return Err(tunnel_error(diag::CONFIG, "the key request is not valid"));
     }
     Ok(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", f].iter().map(|s| s.to_string()).collect())
+}
+
+#[cfg(test)]
+mod append_tests {
+    use super::*;
+
+    const LINE: &str = "host.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n";
+
+    #[test]
+    fn the_portable_append_creates_keeps_and_separates_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("servers_known_hosts");
+        append_line_atomic(&f, LINE).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), LINE);
+        // a file whose last line has no newline: the new line must not be glued onto it
+        std::fs::write(&f, "old.example.com ssh-ed25519 AAAA").unwrap();
+        append_line_atomic(&f, LINE).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), format!("old.example.com ssh-ed25519 AAAA\n{LINE}"));
+        // nothing is left behind next to it
+        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+    }
+
+    #[test]
+    fn the_portable_append_refuses_a_directory_a_huge_file_and_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().join("a_dir");
+        std::fs::create_dir(&d).unwrap();
+        assert!(append_line_atomic(&d, LINE).is_err());
+        let big = dir.path().join("big");
+        std::fs::write(&big, vec![b'#'; (MAX_FILE_BYTES + 1) as usize]).unwrap();
+        assert!(append_line_atomic(&big, LINE).is_err());
+        assert_eq!(std::fs::metadata(&big).unwrap().len(), MAX_FILE_BYTES + 1, "left as it was");
+        #[cfg(unix)]
+        {
+            let target = dir.path().join("target");
+            std::fs::write(&target, "x\n").unwrap();
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(append_line_atomic(&link, LINE).is_err());
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "x\n", "the link's target is not touched");
+        }
+    }
 }

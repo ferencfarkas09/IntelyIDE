@@ -638,7 +638,18 @@ fn the_precommand_modifiers_of_zsh_do_not_hide_git() {
         assert_eq!((d, by), (Decision::Deny, DecidedBy::HardStop), "{cmd}: {rule}: {reason}");
     }
     // a brace group after a command is a zsh short form of `if` and `while`: its body is not judged, so the command is not
-    refused(&w, "exec.auto.unjudgeable", &["{ ls } always { git push origin main }", "if ls { git commit -m x }", "while true { git push }", "time { git commit -m x }", "function f { git commit -m x }; f"]);
+    // (a command that cannot be read and whose text names a git write is a hard stop of its own in every mode a card can be raised: no card, no answer lifts it)
+    refused(
+        &w,
+        "exec.raw-text",
+        &[
+            "{ ls } always { git push origin main }",
+            "if ls { git commit -m x }",
+            "while true { git push }",
+            "time { git commit -m x }",
+            "function f { git commit -m x }; f",
+        ],
+    );
     allowed(&w, &["noglob ls src", "repeat 2 echo hi"]);
 }
 
@@ -793,8 +804,16 @@ fn a_command_substitution_inside_a_parameter_expansion_is_walked() {
         assert_eq!((d, by), (Decision::Deny, DecidedBy::HardStop), "{cmd}: {rule}: {reason}");
     }
     // a harmless one is a substitution like the others (not judged), `${(e)x}` runs the text a variable holds
-    refused(&w, "exec.auto.unjudgeable", &["echo ${x:-$(git rev-parse HEAD)}", "x='$(git push)'; echo ${(e)x}", "echo ${(e)x}"]);
-    allowed(&w, &["echo ${HOME:-/tmp}", "echo \"${x:-y}\"", "echo ${#x}"]);
+    refused(
+        &w,
+        "exec.auto.unjudgeable",
+        &["echo ${x:-$(git rev-parse HEAD)}", "echo ${(e)x}"],
+    );
+    refused(&w, "exec.raw-text", &["x='$(git push)'; echo ${(e)x}"]);
+    allowed(
+        &w,
+        &["echo ${HOME:-/tmp}", "echo \"${x:-y}\"", "echo ${#x}"],
+    );
 }
 
 #[test]

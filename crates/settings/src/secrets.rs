@@ -43,6 +43,12 @@ pub trait SecretStore: Send + Sync {
     fn set(&self, key: &str, value: Secret) -> Result<()>;
     /// Removing a key that does not exist is not an error.
     fn remove(&self, key: &str) -> Result<()>;
+    /// Like [`Self::remove`], but an `Ok` means the key is gone from the preferred (persistent) store too. A store that
+    /// falls back to memory (see [`FallbackSecretStore`]) fails when it could not confirm that, so a caller never tells the
+    /// person "deleted" while the secret still sits in the real Keychain.
+    fn remove_confirmed(&self, key: &str) -> Result<()> {
+        self.remove(key)
+    }
     /// Rust-side only; never reachable from the webview.
     fn get(&self, key: &str) -> Result<Option<Secret>>;
     /// Where the secrets live right now and whether the preferred place failed (see [`FallbackSecretStore`]).
@@ -686,6 +692,10 @@ mod keychain {
                     let $s = self;
                     $inner.remove(key)
                 }
+                fn remove_confirmed(&self, key: &str) -> Result<()> {
+                    let $s = self;
+                    $inner.remove_confirmed(key)
+                }
                 fn get(&self, key: &str) -> Result<Option<Secret>> {
                     let $s = self;
                     $inner.get(key)
@@ -811,6 +821,23 @@ impl SecretStore for FallbackSecretStore {
         let k = key.to_owned();
         let _ = self.primary_call(move |p| p.remove(&k));
         Ok(())
+    }
+
+    fn remove_confirmed(&self, key: &str) -> Result<()> {
+        validate_key(key)?;
+        self.memory.remove(key)?;
+        let k = key.to_owned();
+        match self.primary_call(move |p| p.remove_confirmed(&k)) {
+            Some(()) => Ok(()),
+            None => {
+                let why = self.degraded.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let mut e = SettingsError::new(code::KEYCHAIN, "The saved secret could not be deleted from the system keychain: the keychain did not answer, so it may still be there.");
+                if let Some(why) = why {
+                    e = e.with_detail(why);
+                }
+                Err(e)
+            }
+        }
     }
 
     fn get(&self, key: &str) -> Result<Option<Secret>> {
@@ -1026,6 +1053,26 @@ mod tests {
         assert_eq!(store.set("bad key", Secret::new("v")).err().unwrap().code, code::INVALID_KEY);
         store.retry();
         assert!(!store.health().degraded);
+    }
+
+    #[test]
+    fn remove_confirmed_never_claims_a_deletion_the_keychain_did_not_do() {
+        // not yet latched: the failing primary call is the one that reports it
+        let store = FallbackSecretStore::with_timeout(Broken::new("denied"), Duration::from_secs(2));
+        let e = store.remove_confirmed("servers.s1.password").expect_err("the primary could not delete");
+        assert_eq!(e.code, code::KEYCHAIN);
+        assert!(store.health().degraded);
+        // already latched degraded: it must still fail, not return early with Ok
+        let e = store.remove_confirmed("servers.s1.password").expect_err("latched degraded is not a confirmed deletion");
+        assert_eq!(e.code, code::KEYCHAIN);
+        // the lenient remove keeps its documented behaviour (memory only)
+        store.remove("servers.s1.password").unwrap();
+        // a healthy primary confirms
+        let primary: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+        let ok = FallbackSecretStore::new(Arc::clone(&primary));
+        ok.set("servers.s1.password", Secret::new("pw")).unwrap();
+        ok.remove_confirmed("servers.s1.password").unwrap();
+        assert!(!primary.has("servers.s1.password").unwrap());
     }
 
     #[test]

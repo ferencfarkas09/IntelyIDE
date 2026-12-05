@@ -5,7 +5,9 @@
 //
 //   node scripts/shots/loops-browser.mjs [--url http://localhost:5173] [--out docs/loops-screenshots]
 //
-// Files: loops-<shot>-<light|dark>.png at 1440x900: design, run, gate, deliver, history.
+// Files: loops-<shot>-<light|dark>.png at 1440x900: design, run, gate, deliver, history, and (from the `cards` scenario)
+// script (the Ask-mode confirmation card), trust (the start dialog's list of what a script runs), deliver-secrets (secret-named
+// tracked file, every push URL, unsigned) and interrupted ("Delivery interrupted: did it happen?").
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 
@@ -57,6 +59,36 @@ for (const scheme of ["light", "dark"]) {
   await page.waitForSelector('[role="grid"]');
   await page.waitForTimeout(300);
   await shot("history");
+  // ---- the cards scenario: a script waiting in Ask mode, an interrupted delivery, a plan with a secret-named file ----
+  await page.goto(`${url}/?scenario=normal&loops=cards`);
+  await page.waitForSelector('[data-testid="loops-tab"]');
+  await page.getByRole("tab", { name: /Runs/ }).click();
+  await page.waitForSelector(".loops-runbtn");
+  await page.locator(".loops-runbtn", { hasText: "r-tests-confirm" }).click();
+  await page.waitForSelector('[data-testid="loops-script-card"]');
+  await page.waitForTimeout(900);
+  await shot("script");
+  await page.locator(".loops-runbtn", { hasText: "r-docs-interrupted" }).click();
+  await page.waitForSelector('[data-testid="loops-delivering"]');
+  await page.getByRole("button", { name: "Check the remote" }).click();
+  await page.waitForSelector('[data-testid="loops-check"]');
+  await page.waitForTimeout(300);
+  await shot("interrupted");
+  await page.locator(".loops-runbtn", { hasText: "r-docs-refresh" }).click();
+  await page.waitForSelector('[data-testid="loops-deliver"]');
+  await page.getByRole("button", { name: "Deliver…" }).click();
+  await page.waitForSelector('[data-testid="loops-confirm-sensitive"]');
+  await page.waitForTimeout(300);
+  await shot("deliver-secrets");
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: /Design/ }).click();
+  await page.locator(".loops-lib__open").first().click();
+  await page.waitForSelector('[data-testid="loops-editor"]');
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: /^Start/ }).first().click();
+  await page.waitForSelector('[data-testid="loops-trust"]');
+  await page.waitForTimeout(300);
+  await shot("trust");
   await ctx.close();
 }
 await browser.close();
