@@ -29,6 +29,10 @@ pub enum StoreError {
     Corrupt(String),
     #[error("storage error: {0}")]
     Io(String),
+    /// The stored state is not the one the caller's state was made from (another handle or process saved in between), or the
+    /// run's lock is held by another process. Nothing was written; reopen the run to see its current state.
+    #[error("the run was changed by someone else: {0}")]
+    Conflict(String),
 }
 
 impl From<std::io::Error> for StoreError {
@@ -59,6 +63,11 @@ pub trait Store {
     fn create_run(&mut self, state: &RunState, def: &LoopDef) -> Result<(), StoreError>;
     fn load_state(&self, run_id: &str) -> Result<RunState, StoreError>;
     /// Replaces the state atomically: a crash leaves the old or the new state, never half of one.
+    ///
+    /// Compare-and-swap on [`RunState::revision`]: the save succeeds only when the stored state's revision plus one is the
+    /// revision of `state` (the engine bumps it before every save), otherwise it fails with [`StoreError::Conflict`] and
+    /// writes nothing. A state that would be too large to be read back ([`MAX_READ_BYTES`]) is refused, so the stored state
+    /// always stays loadable.
     fn save_state(&mut self, state: &RunState) -> Result<(), StoreError>;
     fn load_def(&self, run_id: &str) -> Result<LoopDef, StoreError>;
     /// Writes `v<version>` of a step; `Exists` when that version is already there.
@@ -159,26 +168,92 @@ fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
+/// A tag that differs between processes, threads and moments: the clock, the thread, and where this process's statics and
+/// stack happen to be (they move with address-space randomisation).
+fn unique_tag() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+        .hash(&mut h);
+    std::thread::current().id().hash(&mut h);
+    let on_stack = 0u8;
+    (&on_stack as *const u8 as usize).hash(&mut h);
+    (&TMP_COUNTER as *const _ as usize).hash(&mut h);
+    h.finish()
+}
+
+/// A lock on one run's state, held only while a save compares and replaces it. A file made with `create_new` (so exactly one
+/// holder), removed when dropped. One left behind by a crash is broken after [`LOCK_STALE_SECS`].
+struct RunLock(PathBuf);
+
+const LOCK_STALE_SECS: u64 = 10;
+
+impl RunLock {
+    fn acquire(run_dir: &Path) -> Result<RunLock, StoreError> {
+        let path = run_dir.join("state.lock");
+        for _ in 0..400 {
+            match open_private(&path, 0o600) {
+                Ok(_) => return Ok(RunLock(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age.as_secs() >= LOCK_STALE_SECS);
+                    if stale {
+                        let _ = fs::remove_file(&path);
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(StoreError::Conflict(
+            "another process is saving this run".into(),
+        ))
+    }
+}
+
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// Writes a file (mode 0600) next to its final name, flushes it, renames it into place and flushes the folder.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let dir = path
         .parent()
         .ok_or_else(|| StoreError::Io("no parent folder".into()))?;
     create_private_dir(dir)?;
-    let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    let tmp = dir.join(format!(
-        ".{}.tmp{n}-{nanos}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("f")
-    ));
+    // The name is unique per process (a start time and an address that differs between processes), thread and call, and
+    // the file is created with `create_new`, so even a clash is an error that is retried with a new name, never two writers
+    // on one file. (The process id is not used: this crate names no process API, see tests/guards.rs.)
+    let (tmp, mut f) = {
+        let mut tries = 0;
+        loop {
+            let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let tmp = dir.join(format!(
+                ".{}.tmp{n}-{:x}",
+                path.file_name().and_then(|n| n.to_str()).unwrap_or("f"),
+                unique_tag()
+            ));
+            match open_private(&tmp, 0o600) {
+                Ok(f) => break (tmp, f),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 8 => tries += 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
+    };
     let written = (|| -> std::io::Result<()> {
-        let mut f = open_private(&tmp, 0o600)?;
         f.write_all(bytes)?;
         f.sync_all()
     })();
+    drop(f);
     if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
         return Err(e.into());
@@ -231,7 +306,11 @@ impl Store for FsStore {
         create_private_dir(&self.root.join("runs"))?;
         // `create_dir` fails when the folder exists, so two starts of one id cannot both win
         match fs::create_dir(&dir) {
-            Ok(()) => {}
+            Ok(()) => {
+                // the new folder's entry must survive a crash too: flush `runs/` (and the folder above it, which may be new)
+                sync_dir(&self.root.join("runs"));
+                sync_dir(&self.root);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 return Err(StoreError::Exists(state.run_id.clone()))
             }
@@ -258,10 +337,28 @@ impl Store for FsStore {
 
     fn save_state(&mut self, state: &RunState) -> Result<(), StoreError> {
         let dir = self.run_dir(&state.run_id)?;
-        if !dir.join("state.json").exists() {
+        let path = dir.join("state.json");
+        if !path.exists() {
             return Err(StoreError::NotFound(state.run_id.clone()));
         }
-        write_atomic(&dir.join("state.json"), &to_json(state)?)
+        let bytes = to_json(state)?;
+        if bytes.len() as u64 > MAX_READ_BYTES {
+            return Err(StoreError::Io(format!(
+                "the state would be larger than {} KiB and could not be read back",
+                MAX_READ_BYTES / 1024
+            )));
+        }
+        let _lock = RunLock::acquire(&dir)?;
+        let stored: RunState = serde_json::from_slice(&read_capped(&path)?)
+            .map_err(|e| StoreError::Corrupt(format!("state.json: {e}")))?;
+        if stored.revision.saturating_add(1) != state.revision {
+            return Err(StoreError::Conflict(format!(
+                "stored revision {}, saving on top of {}",
+                stored.revision,
+                state.revision.saturating_sub(1)
+            )));
+        }
+        write_atomic(&path, &bytes)
     }
 
     fn load_def(&self, run_id: &str) -> Result<LoopDef, StoreError> {
@@ -280,8 +377,14 @@ impl Store for FsStore {
         if version == 0 {
             return Err(StoreError::BadId("v0".into()));
         }
-        let dir = self.run_dir(run_id)?.join(step);
+        let run_dir = self.run_dir(run_id)?;
+        let dir = run_dir.join(step);
+        let new_dir = !dir.exists();
         create_private_dir(&dir)?;
+        if new_dir {
+            // the step folder's own entry in the run folder must survive a crash, or the version file in it is lost
+            sync_dir(&run_dir);
+        }
         let path = dir.join(format!("v{version}"));
         // mode 0400: readable by the user only, and read-only from the start
         let mut f = open_private(&path, 0o400)?;
@@ -343,6 +446,13 @@ impl Store for MemStore {
             .runs
             .get_mut(&state.run_id)
             .ok_or_else(|| StoreError::NotFound(state.run_id.clone()))?;
+        if r.0.revision.saturating_add(1) != state.revision {
+            return Err(StoreError::Conflict(format!(
+                "stored revision {}, saving on top of {}",
+                r.0.revision,
+                state.revision.saturating_sub(1)
+            )));
+        }
         r.0 = state.clone();
         self.saves += 1;
         Ok(())

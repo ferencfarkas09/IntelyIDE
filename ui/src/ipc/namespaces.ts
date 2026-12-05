@@ -16,6 +16,7 @@ import { createMockMcp } from "./mock/mcp";
 import { createMockUpdates } from "./mock/updates";
 import { createMockNotify } from "./mock/notify";
 import { createMockServers } from "./mock/servers";
+import { createMockServersConsole } from "./mock/serversConsole";
 import { createMockTeam } from "./mock/team";
 import { createMockTray } from "./mock/tray";
 import { createMockViewers } from "./mock/viewers";
@@ -42,6 +43,7 @@ import { createTauriSecrets, createTauriSettings, type SecretsIpc, type Settings
 import { createTauriTerm, type TermIpc } from "./term";
 import { createTauriNotify, type NotifyIpc } from "./notify";
 import { createTauriServers, type ServersIpc } from "./servers";
+import { createTauriServersConsole, type ServersConsoleIpc } from "./serversConsole";
 import { createTauriTeam, type TeamIpc } from "./team";
 import { createTauriTray, type TrayIpc } from "./tray";
 import { createTauriUpdates, type UpdatesIpc } from "./updates";
@@ -71,6 +73,7 @@ export interface IpcNamespaces {
   tray: TrayIpc;
   notify: NotifyIpc;
   servers: ServersIpc;
+  serversConsole: ServersConsoleIpc;
   team: TeamIpc;
   updates: UpdatesIpc;
   workspaces: WorkspacesIpc;
@@ -101,6 +104,7 @@ export function createTauriNamespaces(): IpcNamespaces {
     tray: createTauriTray(),
     notify: createTauriNotify(),
     servers: createTauriServers(),
+    serversConsole: createTauriServersConsole(),
     team: createTauriTeam(),
     updates: createTauriUpdates(),
     workspaces: createTauriWorkspaces(),
@@ -136,6 +140,7 @@ export function createMockNamespaces(host?: MockBranchHost, workspaces?: Workspa
     tray: createMockTray(),
     notify: createMockNotify(),
     servers: createMockServers(),
+    serversConsole: createMockServersConsole(),
     team: createMockTeam(),
     updates: createMockUpdates(),
     workspaces: workspaces ?? createMockWorkspaces(),

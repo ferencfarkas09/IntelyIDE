@@ -33,6 +33,7 @@ pub mod remote;
 pub mod roles;
 pub mod runner;
 pub mod servers;
+pub mod servers_console;
 pub mod sentry;
 pub mod settings;
 pub mod switchhook;

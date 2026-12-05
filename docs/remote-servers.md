@@ -40,12 +40,47 @@ Changing the SSH target or the port of a server makes it another machine: the fi
 | Node.js | Only when no Node 24 or newer is found: downloads the official tarball from nodejs.org, checks its SHA-256 against a hash pinned in the app, unpacks it to `~/.intely/node-<version>-<os>-<arch>` |
 | Agent files | Uploads the IDE's sidecar (the program that drives the agent) to `~/.intely/<app version>/resources` with `tar` over ssh |
 | Agent SDK | Runs the SDK installer that is part of the upload. It downloads the pinned SDK from `registry.npmjs.org`, verifies every file against the pinned manifest and installs it into `~/.local/share/IntelyIDE/sdk` (Linux) |
-| Claude Code | Only when `claude` is missing: `npm install` into `~/.intely/claude`, from the npm registry in its current version and without a hash check (Node.js and the Agent SDK are pinned and verified). Leave this step out and install Claude Code yourself if you want a version you chose |
+| Claude Code | Only when `claude` is missing: the version the IDE pins (`sidecar/claude-pin`, one exact version and a lock file with a sha512 for every tarball) is installed with `npm ci --ignore-scripts` (no install script of any package runs) into `~/.intely/claude-<version>`; `claude --version` has to name the pinned version before `~/.intely/claude` is switched to it. Linux servers only (x86_64 and arm64, glibc and musl). On any other server, or if you want a version you chose, leave this step out and install Claude Code yourself |
 | Verify | Looks at the server again and reports what is still missing |
 
 A step that is already done is skipped, so you can run it again. When everything you asked for is installed but Claude Code is missing or not signed in, the setup still finishes; the card says what is left.
 
-To remove everything the IDE put on a server: `rm -rf ~/.intely ~/.local/share/IntelyIDE` (and delete the repository folders if you want them gone).
+To remove what the IDE put on a server use **Uninstall** in the [Servers console](#the-servers-console), or by hand `rm -rf ~/.intely ~/.local/share/IntelyIDE` (and delete the repository folders if you want them gone).
+
+## The Servers console
+
+Settings > Servers console switches on a **Servers** tool window (side bar, and the command "Open the Servers console") and a **Servers** card for the Dashboard. It is off by default: while a card is on screen the IDE reads the machine over `ssh`. It shows, for every server you added:
+
+- a state pill in words: **Ready**, **Needs setup**, **Needs sign-in** (ssh could not log in), **Host key changed**, **Host key unknown**, **Unreachable**, **Not answering**, **Switched off**;
+- **CPU, memory and disk** with a sparkline of the last 60 readings (30 minutes), the load, uptime, the system, the version of the agent files (`~/.intely/current`), the Claude Code version and the runs on it;
+- a table with all servers in one place, arrow keys between the cards, light and dark, English and Hungarian.
+
+**How it reads.** One script over the shared `ssh` connection, 8 seconds at most: it only reads `/proc/stat` (twice, one second apart, for the CPU), `/proc/loadavg`, `/proc/meminfo`, `/proc/uptime`, `/proc/cpuinfo`, `df -Pk` of your home, `uname` and `/etc/os-release`, and lists `~/.intely`. No `sudo`, nothing is written. A Mac answers the disk only. The output is untrusted data: it is read line by line with a strict parser (ranges checked, control and bidi characters removed, lengths capped, anything unknown ignored), and the readings stay in memory only (60 per server; nothing is written to disk).
+
+**When it reads.** About every 30 seconds with a random +-20 % so many servers do not tick together, **only while a card of that server is on screen** and the window is visible. After a failure the pause doubles (up to 5 minutes). It **stops completely** and waits for your click on **Try again** when ssh refused the login ("Needs sign-in"), the host key is unknown or has changed, the server stayed unreachable for four attempts in a row, or the last Test connection said so: asking again would only repeat failed logins (and could lock you out of a server with fail2ban) or hide the real problem. The decision is made in Rust, not by a timer of the page.
+
+### Update the agent files
+
+**Update** on a card uploads this IDE's agent files next to the old ones and switches to them in one step.
+
+- **Idle only.** It is refused while a run of this IDE works or waits for you on the server, and while any `sidecar/index.js` process of `~/.intely` runs there (from another IDE too). The check is repeated right before the switch.
+- **Versioned and side by side**: `~/.intely/<version>/resources/{sidecar,sdk-pin,claude-pin}`; `~/.intely/current` points at the version in use and `~/.intely/previous` at the one before (the rollback copy). The switch is one `rename` of a symbolic link, so a reader sees the old or the new folder, never none. Folders older than the two newest are removed.
+- **No downgrade**: a version lower than `current`, or than the newest folder there, is refused. A server that has none of our files is a Set up, not an update.
+- **Hashes come from the IDE.** The IDE hashes its own bundled files into a manifest (`sha256  path`), the server checks every uploaded file against it and that nothing else is in the tree (no extra file, no link) before anything moves. The plan shows the file count, the size and a plan id; Update only runs with the id you saw, so a changed file or server needs a new look.
+- **Way back**: after the switch the new sidecar has to answer `--probe`; if not, `current` goes back at once. **Go back to <version>** in the dialog switches to the rollback copy later (idle only).
+- The Agent SDK installer runs when the new version needs another SDK tree, and a pinned Claude Code is installed beside the old one **only** when the IDE installed that one itself (`~/.intely/claude`); your own `claude` is never touched. A failed Claude step leaves the old one and says so; the update stands.
+- Progress is a step list (check, upload, verify, switch, SDK, Claude Code); a failure names the step and the server keeps the version it had. Every update and rollback is recorded in the audit chain below.
+
+### Uninstall
+
+**Uninstall** is plan, then confirm, then one destructive step.
+
+1. **The plan is read-only.** It lists what exists with sizes: `~/.intely` (agent files of every version, the managed Node.js, the pinned Claude Code, shims), the installed Agent SDK (`~/.local/share/IntelyIDE`, or `~/Library/Application Support/IntelyIDE` on a Mac), and what is inside `~/.intely`. It says what stays: **your repositories and everything else in your home folder**, and Claude Code's own folder (`~/.claude`, `~/.claude.json`: its sign-in and session history) **unless you tick it**.
+2. **Confirm** needs all of: the one-time **code** of that plan (valid for five minutes, one use; a new plan replaces it), **the server's name typed exactly**, a real click (the UI passes `event.isTrusted`; a script-made click is refused), no run of this IDE on the server and no agent process there, and the same folders existing as in the plan.
+3. **Only the IDE's own folders can be named.** They are a closed list in the code, fixed relative names under `$HOME`; nothing a caller or the server sends can add a path. The script on the server checks that `$HOME` is the one the plan saw, a folder of this user at least two levels deep (or `/root`) without `..`, and unlinks a link instead of following it.
+4. **Audit.** A `started` line is written to `servers-audit.jsonl` in the app's data folder (on your computer, never on the server) **before** anything is removed; if it cannot be written, nothing is removed. `ok` or `failed:<code>` follows. The file is a hash chain (each line holds the hash of the one before): an edit, a swapped or a removed line in the middle is detected (`intely_servers::manage::Audit::verify`), and a damaged log is not continued until it is set aside. It holds the time, the event, the server id, a short slug of what was removed and the outcome; no path of the server, no output, no name you typed.
+
+The management functions live in `intely_servers::manage` and are **a person's click only**: a static test (`crates/servers/tests/manage_guard.rs`, modelled on the transfer guard) fails when the agent host, the agent core, the permission gate, the MCP server or the sidecar name them.
 
 ## Where the repositories are
 
@@ -157,6 +192,6 @@ Connections are shared through a `ControlMaster` socket in `/tmp/intely-ssh-<use
 ## For contributors
 
 - `crates/ssh_trust` (`intely-ssh-trust`) holds the SSH trust helpers shared with the MongoDB tunnel: the askpass FIFO helper, the app-owned known_hosts file, the host key scan parsing and the changed-key refusal. It starts no process and opens no connection (the OpenSSH tools run through a runner the caller supplies), and `crates/servers` still uses only the system `ssh`. `intely-mongo` re-exports it, so the tunnel behaves as before.
-- The Rust crate `crates/servers` (`intely-servers`) does everything over `ssh`: validation, quoting, probe, setup, repositories, the git guard upload. `crates/agent_host/src/remote.rs` and the remote branches of `host.rs` start and judge the runs. `sidecar/src/fsquery.ts` is the server side of `fs/query`.
+- The Rust crate `crates/servers` (`intely-servers`) does everything over `ssh`: validation, quoting, probe, setup, repositories, the git guard upload, and the console: `stream.rs` (a bounded, line-framed ring buffer with `since(seq)` and cancel, shared by everything that streams lines), `health.rs` (the read-only script, the strict parser, the ring of 60 samples and the polling state machine), `update.rs`, `uninstall.rs`, `audit.rs`, `claudepin.rs` and the `manage` module that the Tauri commands call. `crates/agent_host/src/remote.rs` and the remote branches of `host.rs` start and judge the runs. `sidecar/src/fsquery.ts` is the server side of `fs/query`.
 - Tests run without a server: `cargo test -p intely-servers` and `cargo test -p intely-agent-host --test remote` use a fake `ssh` (set through `INTELY_SSH_BIN`, or the `Ssh` constructor) that runs the command on your machine under another `HOME`.
 - A test against a real `sshd` needs a throwaway container with an ssh server: set `INTELY_TEST_SSH` to a wrapper that logs into it and run `cargo test -p intely-agent-host --test remote_real -- --ignored --nocapture`. It exercises the probe, the setup including the SDK installer on Linux, and a scripted run.

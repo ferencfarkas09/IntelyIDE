@@ -2,9 +2,9 @@
   "schema": 1,
   "generator": {
     "tool": "scripts/licenses/gen.mjs",
-    "cargoLockSha256": "fc3329bf74fe838535ff53c242769736aa25665a63491cae2e2bde281918e2f3",
+    "cargoLockSha256": "5d66c6041989184c9cabb85eac76a80850a0e1b6ba4803b7c75e2fbfadad5630",
     "pnpmLockSha256": {
-      "root": "b85ac58b9dc579541afe0e0cde59c8350365f0b0fe502fec0401573b339d7fac",
+      "root": "b08e74f51398e5f02391055446f2824f8f6f317fb2f89341345a17cca71800b2",
       "remote-web": "628d20ebdaa78e7c2c5791a1bbb5f0f7b9e3fb3df95db00db2b97f814783eff5",
       "remote-relay": "98815c82702da15faa08ff6343d1ca6f3d4b999909134573db4db2767086a105"
     },
@@ -26,7 +26,7 @@
   "groups": [
     {
       "id": "MIT",
-      "count": 433
+      "count": 429
     },
     {
       "id": "Unicode-3.0",
@@ -42,7 +42,7 @@
     },
     {
       "id": "ISC",
-      "count": 6
+      "count": 7
     },
     {
       "id": "MPL-2.0",
@@ -118,10 +118,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@codemirror/commands@6.11.1",
+      "id": "npm:@codemirror/commands@6.11.2",
       "kind": "npm",
       "name": "@codemirror/commands",
-      "version": "6.11.1",
+      "version": "6.11.2",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -376,10 +376,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@codemirror/merge@6.12.3",
+      "id": "npm:@codemirror/merge@6.13.0",
       "kind": "npm",
       "name": "@codemirror/merge",
-      "version": "6.12.3",
+      "version": "6.13.0",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -397,10 +397,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@codemirror/search@6.7.2",
+      "id": "npm:@codemirror/search@6.7.3",
       "kind": "npm",
       "name": "@codemirror/search",
-      "version": "6.7.2",
+      "version": "6.7.3",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -460,10 +460,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@codemirror/view@6.43.15",
+      "id": "npm:@codemirror/view@6.44.2",
       "kind": "npm",
       "name": "@codemirror/view",
-      "version": "6.43.15",
+      "version": "6.44.2",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -531,6 +531,27 @@
       "kind": "npm",
       "name": "@lezer/common",
       "version": "1.5.3",
+      "expression": "MIT",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others"
+      ],
+      "textIds": [
+        "7a91b4754c06"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "verdict": "ok"
+    },
+    {
+      "id": "npm:@lezer/common@1.5.7",
+      "kind": "npm",
+      "name": "@lezer/common",
+      "version": "1.5.7",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -850,10 +871,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@tanstack/solid-virtual@3.13.48",
+      "id": "npm:@tanstack/solid-virtual@3.13.55",
       "kind": "npm",
       "name": "@tanstack/solid-virtual",
-      "version": "3.13.48",
+      "version": "3.13.55",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -872,10 +893,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@tanstack/virtual-core@3.19.6",
+      "id": "npm:@tanstack/virtual-core@3.19.13",
       "kind": "npm",
       "name": "@tanstack/virtual-core",
-      "version": "3.19.6",
+      "version": "3.19.13",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -894,10 +915,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@tauri-apps/api@2.12.4",
+      "id": "npm:@tauri-apps/api@2.12.5",
       "kind": "npm",
       "name": "@tauri-apps/api",
-      "version": "2.12.4",
+      "version": "2.12.5",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -907,8 +928,7 @@
       ],
       "textIds": [
         "a6cba85bc92e",
-        "508a77d2e7b5",
-        "5e834fe9788c"
+        "508a77d2e7b5"
       ],
       "shippedIn": [
         "app"
@@ -1736,30 +1756,6 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:block-buffer@0.10.4",
-      "kind": "cargo",
-      "name": "block-buffer",
-      "version": "0.10.4",
-      "expression": "MIT OR Apache-2.0",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2018-2019 The RustCrypto Project Developers"
-      ],
-      "textIds": [
-        "a9040321c371",
-        "23f18e03dc49"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/RustCrypto/utils",
-      "sourceUrl": "https://crates.io/crates/block-buffer/0.10.4",
-      "verdict": "ok"
-    },
-    {
       "id": "cargo:block-buffer@0.12.1",
       "kind": "cargo",
       "name": "block-buffer",
@@ -2469,29 +2465,6 @@
       "distributed": true,
       "homepage": "https://codeberg.org/cesarb/constant_time_eq",
       "sourceUrl": "https://crates.io/crates/constant_time_eq/0.6.2",
-      "verdict": "ok"
-    },
-    {
-      "id": "cargo:convert_case@0.10.0",
-      "kind": "cargo",
-      "name": "convert_case",
-      "version": "0.10.0",
-      "expression": "MIT",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2025 rutrum"
-      ],
-      "textIds": [
-        "508a77d2e7b5"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/rutrum/convert-case",
-      "sourceUrl": "https://crates.io/crates/convert_case/0.10.0",
       "verdict": "ok"
     },
     {
@@ -3463,30 +3436,6 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:digest@0.10.7",
-      "kind": "cargo",
-      "name": "digest",
-      "version": "0.10.7",
-      "expression": "MIT OR Apache-2.0",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2017 Artyom Pavlov"
-      ],
-      "textIds": [
-        "a9040321c371",
-        "23f18e03dc49"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/RustCrypto/traits",
-      "sourceUrl": "https://crates.io/crates/digest/0.10.7",
-      "verdict": "ok"
-    },
-    {
       "id": "cargo:digest@0.11.3",
       "kind": "cargo",
       "name": "digest",
@@ -3627,10 +3576,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:dompurify@3.4.17",
+      "id": "npm:dompurify@3.5.0",
       "kind": "npm",
       "name": "dompurify",
-      "version": "3.4.17",
+      "version": "3.5.0",
       "expression": "MPL-2.0 OR Apache-2.0",
       "chosen": [
         "Apache-2.0"
@@ -4086,10 +4035,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:flate2@1.1.10",
+      "id": "cargo:flate2@1.1.11",
       "kind": "cargo",
       "name": "flate2",
-      "version": "1.1.10",
+      "version": "1.1.11",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -4106,7 +4055,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/rust-lang/flate2-rs",
-      "sourceUrl": "https://crates.io/crates/flate2/1.1.10",
+      "sourceUrl": "https://crates.io/crates/flate2/1.1.11",
       "verdict": "ok"
     },
     {
@@ -4620,10 +4569,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:globset@0.4.20",
+      "id": "cargo:globset@0.4.22",
       "kind": "cargo",
       "name": "globset",
-      "version": "0.4.20",
+      "version": "0.4.22",
       "expression": "Unlicense OR MIT",
       "chosen": [
         "MIT"
@@ -4641,7 +4590,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/BurntSushi/ripgrep/tree/master/crates/globset",
-      "sourceUrl": "https://crates.io/crates/globset/0.4.20",
+      "sourceUrl": "https://crates.io/crates/globset/0.4.22",
       "verdict": "ok"
     },
     {
@@ -5387,10 +5336,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:ignore@0.4.33",
+      "id": "cargo:ignore@0.4.35",
       "kind": "cargo",
       "name": "ignore",
-      "version": "0.4.33",
+      "version": "0.4.35",
       "expression": "Unlicense OR MIT",
       "chosen": [
         "MIT"
@@ -5408,7 +5357,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore",
-      "sourceUrl": "https://crates.io/crates/ignore/0.4.33",
+      "sourceUrl": "https://crates.io/crates/ignore/0.4.35",
       "verdict": "ok"
     },
     {
@@ -5834,8 +5783,30 @@
         "eae5c02d01e1"
       ],
       "shippedIn": [
-        "app",
         "remote-web"
+      ],
+      "distributed": true,
+      "homepage": "https://lucide.dev",
+      "note": "V12: ISC with a Feather-derived MIT notice, print every license file.",
+      "verdict": "attention"
+    },
+    {
+      "id": "npm:lucide-solid@1.82.0",
+      "kind": "npm",
+      "name": "lucide-solid",
+      "version": "1.82.0",
+      "expression": "ISC",
+      "chosen": [
+        "ISC"
+      ],
+      "copyright": [
+        "Copyright (c) 2026 Lucide Icons and Contributors"
+      ],
+      "textIds": [
+        "eae5c02d01e1"
+      ],
+      "shippedIn": [
+        "app"
       ],
       "distributed": true,
       "homepage": "https://lucide.dev",
@@ -5935,10 +5906,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:marked@18.1.1",
+      "id": "npm:marked@18.3.0",
       "kind": "npm",
       "name": "marked",
-      "version": "18.1.1",
+      "version": "18.3.0",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -6232,10 +6203,10 @@
       "verdict": "attention"
     },
     {
-      "id": "cargo:mongodb@3.9.1",
+      "id": "cargo:mongodb@3.10.2",
       "kind": "cargo",
       "name": "mongodb",
-      "version": "3.9.1",
+      "version": "3.10.2",
       "expression": "Apache-2.0",
       "chosen": [
         "Apache-2.0"
@@ -6249,15 +6220,15 @@
       ],
       "distributed": true,
       "homepage": "https://www.mongodb.com/docs/drivers/rust",
-      "sourceUrl": "https://crates.io/crates/mongodb/3.9.1",
+      "sourceUrl": "https://crates.io/crates/mongodb/3.10.2",
       "generic": true,
       "verdict": "attention"
     },
     {
-      "id": "cargo:mongodb-internal-macros@3.9.1",
+      "id": "cargo:mongodb-internal-macros@3.10.2",
       "kind": "cargo",
       "name": "mongodb-internal-macros",
-      "version": "3.9.1",
+      "version": "3.10.2",
       "expression": "Apache-2.0",
       "chosen": [
         "Apache-2.0"
@@ -6271,7 +6242,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/mongodb/mongo-rust-driver",
-      "sourceUrl": "https://crates.io/crates/mongodb-internal-macros/3.9.1",
+      "sourceUrl": "https://crates.io/crates/mongodb-internal-macros/3.10.2",
       "generic": true,
       "verdict": "attention"
     },
@@ -7085,10 +7056,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:plist@1.10.3",
+      "id": "cargo:plist@1.10.4",
       "kind": "cargo",
       "name": "plist",
-      "version": "1.10.3",
+      "version": "1.10.4",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -7104,7 +7075,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/ebarnard/rust-plist",
-      "sourceUrl": "https://crates.io/crates/plist/1.10.3",
+      "sourceUrl": "https://crates.io/crates/plist/1.10.4",
       "verdict": "ok"
     },
     {
@@ -7734,10 +7705,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:regex@1.13.1",
+      "id": "cargo:regex@1.13.2",
       "kind": "cargo",
       "name": "regex",
-      "version": "1.13.1",
+      "version": "1.13.2",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -7754,14 +7725,14 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/rust-lang/regex",
-      "sourceUrl": "https://crates.io/crates/regex/1.13.1",
+      "sourceUrl": "https://crates.io/crates/regex/1.13.2",
       "verdict": "ok"
     },
     {
-      "id": "cargo:regex-automata@0.4.18",
+      "id": "cargo:regex-automata@0.4.19",
       "kind": "cargo",
       "name": "regex-automata",
-      "version": "0.4.18",
+      "version": "0.4.19",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -7778,14 +7749,14 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/rust-lang/regex/tree/master/regex-automata",
-      "sourceUrl": "https://crates.io/crates/regex-automata/0.4.18",
+      "sourceUrl": "https://crates.io/crates/regex-automata/0.4.19",
       "verdict": "ok"
     },
     {
-      "id": "cargo:regex-syntax@0.8.11",
+      "id": "cargo:regex-syntax@0.8.12",
       "kind": "cargo",
       "name": "regex-syntax",
-      "version": "0.8.11",
+      "version": "0.8.12",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -7802,7 +7773,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/rust-lang/regex/tree/master/regex-syntax",
-      "sourceUrl": "https://crates.io/crates/regex-syntax/0.8.11",
+      "sourceUrl": "https://crates.io/crates/regex-syntax/0.8.12",
       "verdict": "ok"
     },
     {
@@ -8839,32 +8810,6 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:sha2@0.10.9",
-      "kind": "cargo",
-      "name": "sha2",
-      "version": "0.10.9",
-      "expression": "MIT OR Apache-2.0",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2006-2009 Graydon Hoare",
-        "Copyright (c) 2009-2013 Mozilla Foundation",
-        "Copyright (c) 2016 Artyom Pavlov"
-      ],
-      "textIds": [
-        "a9040321c371",
-        "23f18e03dc49"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/RustCrypto/hashes",
-      "sourceUrl": "https://crates.io/crates/sha2/0.10.9",
-      "verdict": "ok"
-    },
-    {
       "id": "cargo:sha2@0.11.1",
       "kind": "cargo",
       "name": "sha2",
@@ -9408,6 +9353,28 @@
       "verdict": "ok"
     },
     {
+      "id": "npm:style-mod@4.1.5",
+      "kind": "npm",
+      "name": "style-mod",
+      "version": "4.1.5",
+      "expression": "MIT",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others"
+      ],
+      "textIds": [
+        "89807acf2309"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://code.haverbeke.berlin/marijn/style-mod",
+      "verdict": "ok"
+    },
+    {
       "id": "cargo:subtle@2.6.1",
       "kind": "cargo",
       "name": "subtle",
@@ -9709,9 +9676,105 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:tauri@2.12.5",
+      "id": "cargo:tauri@2.12.7",
       "kind": "cargo",
       "name": "tauri",
+      "version": "2.12.7",
+      "expression": "Apache-2.0 OR MIT",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (c) 2017 - Present Tauri Apps Contributors"
+      ],
+      "textIds": [
+        "a6cba85bc92e",
+        "508a77d2e7b5"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://tauri.app",
+      "sourceUrl": "https://crates.io/crates/tauri/2.12.7",
+      "verdict": "ok"
+    },
+    {
+      "id": "cargo:tauri-codegen@2.7.6",
+      "kind": "cargo",
+      "name": "tauri-codegen",
+      "version": "2.7.6",
+      "expression": "Apache-2.0 OR MIT",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (c) 2017 - Present Tauri Apps Contributors"
+      ],
+      "textIds": [
+        "a6cba85bc92e",
+        "508a77d2e7b5"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://tauri.app",
+      "sourceUrl": "https://crates.io/crates/tauri-codegen/2.7.6",
+      "verdict": "ok"
+    },
+    {
+      "id": "cargo:tauri-macros@2.7.6",
+      "kind": "cargo",
+      "name": "tauri-macros",
+      "version": "2.7.6",
+      "expression": "Apache-2.0 OR MIT",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (c) 2017 - Present Tauri Apps Contributors"
+      ],
+      "textIds": [
+        "a6cba85bc92e",
+        "508a77d2e7b5"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://tauri.app",
+      "sourceUrl": "https://crates.io/crates/tauri-macros/2.7.6",
+      "verdict": "ok"
+    },
+    {
+      "id": "cargo:tauri-runtime@2.12.4",
+      "kind": "cargo",
+      "name": "tauri-runtime",
+      "version": "2.12.4",
+      "expression": "Apache-2.0 OR MIT",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (c) 2017 - Present Tauri Apps Contributors"
+      ],
+      "textIds": [
+        "a6cba85bc92e",
+        "508a77d2e7b5"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://tauri.app",
+      "sourceUrl": "https://crates.io/crates/tauri-runtime/2.12.4",
+      "verdict": "ok"
+    },
+    {
+      "id": "cargo:tauri-runtime-wry@2.12.5",
+      "kind": "cargo",
+      "name": "tauri-runtime-wry",
       "version": "2.12.5",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
@@ -9729,110 +9792,14 @@
       ],
       "distributed": true,
       "homepage": "https://tauri.app",
-      "sourceUrl": "https://crates.io/crates/tauri/2.12.5",
+      "sourceUrl": "https://crates.io/crates/tauri-runtime-wry/2.12.5",
       "verdict": "ok"
     },
     {
-      "id": "cargo:tauri-codegen@2.7.4",
-      "kind": "cargo",
-      "name": "tauri-codegen",
-      "version": "2.7.4",
-      "expression": "Apache-2.0 OR MIT",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2017 - Present Tauri Apps Contributors"
-      ],
-      "textIds": [
-        "a6cba85bc92e",
-        "508a77d2e7b5"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://tauri.app",
-      "sourceUrl": "https://crates.io/crates/tauri-codegen/2.7.4",
-      "verdict": "ok"
-    },
-    {
-      "id": "cargo:tauri-macros@2.7.4",
-      "kind": "cargo",
-      "name": "tauri-macros",
-      "version": "2.7.4",
-      "expression": "Apache-2.0 OR MIT",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2017 - Present Tauri Apps Contributors"
-      ],
-      "textIds": [
-        "a6cba85bc92e",
-        "508a77d2e7b5"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://tauri.app",
-      "sourceUrl": "https://crates.io/crates/tauri-macros/2.7.4",
-      "verdict": "ok"
-    },
-    {
-      "id": "cargo:tauri-runtime@2.12.2",
-      "kind": "cargo",
-      "name": "tauri-runtime",
-      "version": "2.12.2",
-      "expression": "Apache-2.0 OR MIT",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2017 - Present Tauri Apps Contributors"
-      ],
-      "textIds": [
-        "a6cba85bc92e",
-        "508a77d2e7b5"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://tauri.app",
-      "sourceUrl": "https://crates.io/crates/tauri-runtime/2.12.2",
-      "verdict": "ok"
-    },
-    {
-      "id": "cargo:tauri-runtime-wry@2.12.3",
-      "kind": "cargo",
-      "name": "tauri-runtime-wry",
-      "version": "2.12.3",
-      "expression": "Apache-2.0 OR MIT",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2017 - Present Tauri Apps Contributors"
-      ],
-      "textIds": [
-        "a6cba85bc92e",
-        "508a77d2e7b5"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://tauri.app",
-      "sourceUrl": "https://crates.io/crates/tauri-runtime-wry/2.12.3",
-      "verdict": "ok"
-    },
-    {
-      "id": "cargo:tauri-utils@2.10.2",
+      "id": "cargo:tauri-utils@2.10.4",
       "kind": "cargo",
       "name": "tauri-utils",
-      "version": "2.10.2",
+      "version": "2.10.4",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -9849,7 +9816,7 @@
       ],
       "distributed": true,
       "homepage": "https://tauri.app",
-      "sourceUrl": "https://crates.io/crates/tauri-utils/2.10.2",
+      "sourceUrl": "https://crates.io/crates/tauri-utils/2.10.4",
       "verdict": "ok"
     },
     {
@@ -10131,10 +10098,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:tokio@1.53.3",
+      "id": "cargo:tokio@1.54.1",
       "kind": "cargo",
       "name": "tokio",
-      "version": "1.53.3",
+      "version": "1.54.1",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -10150,7 +10117,7 @@
       ],
       "distributed": true,
       "homepage": "https://tokio.rs",
-      "sourceUrl": "https://crates.io/crates/tokio/1.53.3",
+      "sourceUrl": "https://crates.io/crates/tokio/1.54.1",
       "verdict": "ok"
     },
     {
@@ -10823,56 +10790,6 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:unicode-segmentation@1.13.3",
-      "kind": "cargo",
-      "name": "unicode-segmentation",
-      "version": "1.13.3",
-      "expression": "MIT OR Apache-2.0",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2015 The Rust Project Developers"
-      ],
-      "textIds": [
-        "23860c2a7b5d",
-        "a60eea817514",
-        "23f18e03dc49"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/unicode-rs/unicode-segmentation",
-      "sourceUrl": "https://crates.io/crates/unicode-segmentation/1.13.3",
-      "verdict": "ok"
-    },
-    {
-      "id": "cargo:unicode-xid@0.2.6",
-      "kind": "cargo",
-      "name": "unicode-xid",
-      "version": "0.2.6",
-      "expression": "MIT OR Apache-2.0",
-      "chosen": [
-        "MIT"
-      ],
-      "copyright": [
-        "Copyright (c) 2015 The Rust Project Developers"
-      ],
-      "textIds": [
-        "23860c2a7b5d",
-        "a60eea817514",
-        "23f18e03dc49"
-      ],
-      "shippedIn": [
-        "app"
-      ],
-      "distributed": true,
-      "homepage": "https://github.com/unicode-rs/unicode-xid",
-      "sourceUrl": "https://crates.io/crates/unicode-xid/0.2.6",
-      "verdict": "ok"
-    },
-    {
       "id": "cargo:universal-hash@0.5.1",
       "kind": "cargo",
       "name": "universal-hash",
@@ -11014,10 +10931,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:uuid@1.28.0",
+      "id": "cargo:uuid@1.29.3",
       "kind": "cargo",
       "name": "uuid",
-      "version": "1.28.0",
+      "version": "1.29.3",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -11035,7 +10952,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/uuid-rs/uuid",
-      "sourceUrl": "https://crates.io/crates/uuid/1.28.0",
+      "sourceUrl": "https://crates.io/crates/uuid/1.29.3",
       "verdict": "ok"
     },
     {
@@ -11444,10 +11361,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:zeroize@1.9.1",
+      "id": "cargo:zeroize@1.9.2",
       "kind": "cargo",
       "name": "zeroize",
-      "version": "1.9.1",
+      "version": "1.9.2",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -11464,7 +11381,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/RustCrypto/utils",
-      "sourceUrl": "https://crates.io/crates/zeroize/1.9.1",
+      "sourceUrl": "https://crates.io/crates/zeroize/1.9.2",
       "verdict": "ok"
     },
     {

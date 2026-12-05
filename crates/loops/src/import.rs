@@ -118,6 +118,11 @@ pub fn review_import(json: &str) -> ImportReview {
     }
 }
 
+fn within_limits(def: &LoopDef) -> bool {
+    def.nodes.len() <= MAX_NODES && def.edges.len() <= MAX_EDGES && def.inputs.len() <= MAX_INPUTS
+}
+
+/// Summarises a loop. Safe on any parsed loop: a loop over the limits gets no stages (and costs no graph work).
 pub fn summarise(def: &LoopDef) -> LoopSummary {
     let mut agents = Vec::new();
     let mut scripts = Vec::new();
@@ -200,7 +205,12 @@ pub fn summarise(def: &LoopDef) -> LoopSummary {
             .filter(|e| e.kind == EdgeKind::Return)
             .map(|e| e.max_attempts.unwrap_or(0) as u32)
             .sum(),
-        stages: derive_stages(def).unwrap_or_default(),
+        // a loop over the limits is refused on that alone (see `validate`): no graph work for a file built to be slow
+        stages: if within_limits(def) {
+            derive_stages(def).unwrap_or_default()
+        } else {
+            Vec::new()
+        },
         flags,
     }
 }

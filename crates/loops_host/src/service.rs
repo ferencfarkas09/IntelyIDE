@@ -158,7 +158,8 @@ pub struct Library_ {
 
 enum Control {
     Pause,
-    Resume,
+    /// Carries the user's approval setting AT THE MOMENT of the command: a resume never uses an older one.
+    Resume(intely_loops::ApprovalMode),
     Cancel,
     Rerun(String),
     Authorize(GestureToken),
@@ -519,7 +520,7 @@ impl LoopsService {
         if paused {
             let (rtx, rrx) = mpsc::channel();
             tx.send(Msg {
-                ctl: Control::Resume,
+                ctl: Control::Resume(self.deps.port.user_mode()),
                 reply: Some(rtx),
             })
             .map_err(|_| ServiceError::Invalid("the run is not running".into()))?;
@@ -802,7 +803,7 @@ impl Driver {
     ) {
         let reply = match m.ctl {
             Control::Pause => done(engine.pause(store, clock)),
-            Control::Resume => done(engine.resume(store, clock)),
+            Control::Resume(mode) => done(engine.resume(store, clock, mode)),
             Control::Cancel => done(engine.cancel(store, clock)),
             Control::Rerun(node) => done(engine.rerun_from(store, clock, &node)),
             Control::Authorize(token) => match engine.authorize_deliver(store, clock, token) {
