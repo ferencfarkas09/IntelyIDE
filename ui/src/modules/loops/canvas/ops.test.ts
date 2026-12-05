@@ -3,7 +3,7 @@ import type { LoopDef } from "../../../bindings/loops";
 import { bigLoop, demoBuildReview, demoEmpty, demoInvalid, demoInvalidReport, demoParallel, demoRun, demoRunMixed } from "./demo";
 import { History } from "./history";
 import { buildIssueMap, issueTargets, worst } from "./issues";
-import { miniModel, miniToWorld } from "./minimap";
+import { miniModel, miniToWorld } from "./minimapModel";
 import { linkCycleKind, linkMove, neighbour, readingOrder, startLink } from "./nav";
 import { addEdge, addNode, arrange, clipFromText, clipToText, copyItems, duplicateItems, LIMITS, moveNodes, pasteClip, removeItems, setEdgeKind, setMaxAttempts, updateNode } from "./ops";
 import { buildOverlay, compactNumber, duration } from "./overlay";

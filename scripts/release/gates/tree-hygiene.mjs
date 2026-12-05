@@ -2,7 +2,7 @@
 // Read-only checks of the tracked files (gate G16, (design notes: release-ci-spec) 4.2). Only `git ls-files` and
 // `git cat-file` are used; file contents are never printed.
 //
-//   tree-hygiene.mjs large|env|dirs|allowbuilds [--root <dir>]
+//   tree-hygiene.mjs large|env|dirs|case|allowbuilds [--root <dir>]
 //
 // Exit 0 clean, 1 findings (each line `FAIL <check> <path> <detail>`), 3 not a git work tree.
 import { execFileSync } from "node:child_process";
@@ -80,6 +80,37 @@ export function checkDirs(files) {
   return findings;
 }
 
+const RESOLVABLE = /\.(tsx?|jsx?|mjs|json)$/;
+
+/** Paths that collide on a case-insensitive filesystem (macOS, Windows): equal ignoring case, or same-directory
+ *  module files whose stems are equal ignoring case but not equal (Minimap.tsx + minimap.ts). */
+export function checkCase(files) {
+  const findings = [];
+  const byLower = new Map();
+  const byStem = new Map();
+  for (const { path } of files) {
+    const l = path.toLowerCase();
+    byLower.set(l, [...(byLower.get(l) ?? []), path]);
+    if (RESOLVABLE.test(path)) {
+      const key = path.replace(/\.[^./]+$/, "").toLowerCase();
+      byStem.set(key, [...(byStem.get(key) ?? []), path]);
+    }
+  }
+  for (const ps of byLower.values()) if (ps.length > 1) findings.push(`FAIL case ${ps[0]} paths equal ignoring case: ${ps.join(" | ")}`);
+  for (const ps of byStem.values()) {
+    const stems = new Set(ps.map((p) => p.replace(/\.[^./]+$/, "")));
+    if (stems.size > 1) findings.push(`FAIL case ${ps[0]} same stem ignoring case in one directory: ${ps.join(" | ")}`);
+  }
+  // a file that is also a directory prefix with different casing
+  const dirs = new Set();
+  for (const { path } of files) {
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/").toLowerCase());
+  }
+  for (const [l, ps] of byLower) if (dirs.has(l)) findings.push(`FAIL case ${ps[0]} a file and a directory differ only in casing`);
+  return findings;
+}
+
 /** Keys of the `allowBuilds:` block of pnpm-workspace.yaml, with their values. */
 export function parseAllowBuilds(text) {
   const lines = text.split("\n");
@@ -122,9 +153,10 @@ function main(argv) {
     if (check === "large") findings = checkLarge(root);
     else if (check === "env") findings = checkEnv(trackedFiles(root));
     else if (check === "dirs") findings = checkDirs(trackedFiles(root));
+    else if (check === "case") findings = checkCase(trackedFiles(root));
     else if (check === "allowbuilds") findings = checkAllowBuilds(root);
     else {
-      console.error("usage: tree-hygiene.mjs large|env|dirs|allowbuilds [--root <dir>]");
+      console.error("usage: tree-hygiene.mjs large|env|dirs|case|allowbuilds [--root <dir>]");
       return 2;
     }
   } catch (e) {

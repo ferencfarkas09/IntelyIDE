@@ -17,7 +17,7 @@ import { addEdge, addNode, arrange, clipFromText, clipToText, copyItems, moveNod
 import { buildOverlay, type RunOverlay } from "./overlay";
 import { legalKinds } from "./rules";
 import { centerOn, fit, panBy, toWorld, visibleWorld, wheelView, zoomAt, ZOOM_STEP, type Size, type View } from "./viewport";
-import { miniModel } from "./minimap";
+import { miniModel } from "./minimapModel";
 
 export interface CanvasOptions {
   def: Accessor<LoopDef>;
