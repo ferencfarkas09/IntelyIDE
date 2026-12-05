@@ -232,15 +232,22 @@ export interface ScriptItem {
   nodeId: string;
   argv: string[];
   stdin: string | null;
+  /** Every variable the process gets from the loop: name and value, in order. */
   env: [string, string][];
   timeoutSecs: number;
+  mode: ApprovalMode;
+  /** What the step declares it writes: a declaration, not enforced by the IDE. */
+  writes: string[];
+  attempt: number;
 }
 export type InboxItem = GateItem | ScriptItem;
 
 export interface DeliveryResult {
   branch: string;
   commit: string;
+  /** Credentials removed. */
   remoteUrl: string;
+  remoteUrls?: string[];
   compareUrl: string | null;
 }
 export interface RunView {
@@ -257,8 +264,14 @@ export interface ScriptTrustItem {
   nodeId: string;
   argv: string[];
   stdin: string | null;
-  envNames: string[];
+  /** Name and value as written in the loop (a value with `{{...}}` is trusted as that template). */
+  env: { name: string; value: string }[];
   timeoutSecs: number;
+  mode: ApprovalMode;
+  /** A declaration the IDE does not enforce. */
+  writes: string[];
+  /** The files the command starts (inside the repository) with the hash of their content. */
+  files: { path: string; sha256: string }[];
   hash: string;
   firstTime: boolean;
 }
@@ -266,7 +279,10 @@ export interface ScriptTrustItem {
 export interface DeliverPlan {
   repoId: string;
   remote: string;
+  /** The first push URL, credentials removed. */
   remoteUrl: string;
+  /** EVERY push URL (`git push` goes to all of them), credentials removed. */
+  remoteUrls: string[];
   sourceBranch: string;
   targetBranch: string;
   currentBranch: string | null;
@@ -274,7 +290,15 @@ export interface DeliverPlan {
   needsProtectedConfirm: boolean;
   message: string;
   files: { path: string; status: "A" | "M" | "D" }[];
+  /** Left out: the commit guard's, and tracked secret-named files that were not ticked. */
   blocked: string[];
+  /** Changed tracked files with a secret-looking name: included only when ticked. */
+  sensitive: string[];
+  signedOffBy: string;
+  /** The commit is not signed (`commit.gpgsign` is not used). */
+  unsigned: boolean;
+  /** Only the `pre-push` hook runs. */
+  hooksSkipped: boolean;
   diffstat: { files: number; insertions: number; deletions: number };
   planHash: string;
 }
@@ -284,4 +308,13 @@ export interface LoopsError {
   code: string;
   message: string;
   detail?: string;
+}
+
+/** What `git ls-remote` shows about an interrupted delivery (read only). */
+export interface RemoteCheck {
+  remote: string;
+  targetBranch: string;
+  remoteCommit: string | null;
+  localCommit: string;
+  delivered: boolean;
 }

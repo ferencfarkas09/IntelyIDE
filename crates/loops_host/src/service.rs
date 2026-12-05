@@ -7,12 +7,17 @@
 //! * `pause` takes effect after the step that is running; `resume` reopens the run with the user's CURRENT approval setting
 //!   (`Engine::open` narrows, never widens); a run found "Running" after a restart is not continued by itself, a person presses
 //!   Continue.
+//! * One IDE process drives a run: the driver holds an advisory lock file (`runs/<id>/driver.lock`), so a second IDE process
+//!   cannot Continue a run whose driver is alive elsewhere, and the registry lock is held from the open to the registration.
 //! * A delivery is two phases: the app mints the gesture token from the person's click and hands it to [`LoopsService::deliver`],
 //!   which checks the confirmation (plan hash, protected-branch tick) BEFORE the engine spends the token, then
-//!   `authorize_deliver`, then the git effect ([`crate::deliver`]), then `complete_deliver`. A failed effect reopens the request
-//!   (a new click is needed); nothing is retried by itself.
+//!   `authorize_deliver`, then the git effect ([`crate::deliver`]), then `complete_deliver`. A failure BEFORE anything left the
+//!   repository reopens the request (a new click is needed). A push that failed or timed out may still have reached the remote,
+//!   so the run stays in `delivering`: the person says whether it happened ([`LoopsService::resolve_delivery`]), helped by
+//!   [`LoopsService::delivery_check`]. Nothing is retried by itself.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -88,6 +93,9 @@ pub enum ServiceError {
     Invalid(String),
     #[error("the run did not answer in time; the command is queued")]
     Queued,
+    /// The push failed or timed out and the remote may hold the commit: the run stays in `delivering`.
+    #[error("{0}")]
+    DeliveryInterrupted(String),
 }
 
 impl ServiceError {
@@ -98,6 +106,7 @@ impl ServiceError {
             ServiceError::Library(LibraryError::Exists) => "loopExists",
             ServiceError::Library(_) => "loopsStorage",
             ServiceError::Store(_) => "loopsStorage",
+            ServiceError::DeliveryInterrupted(_) => "deliverInterrupted",
             ServiceError::Deliver(DeliverError::PlanChanged) => "deliverPlanChanged",
             ServiceError::Deliver(DeliverError::Refused(_)) => "deliverRefused",
             ServiceError::Deliver(_) => "deliverFailed",
@@ -182,6 +191,8 @@ struct Handle {
     tx: Sender<Msg>,
     cancel: CancelToken,
 }
+
+type Handle2 = (Sender<Msg>, CancelToken);
 
 pub struct LoopsService {
     deps: Arc<Deps>,
@@ -296,14 +307,20 @@ impl LoopsService {
         serde_json::from_slice(&b).map_err(|e| ServiceError::Invalid(format!("host.json: {e}")))
     }
 
-    pub fn needs_trust(&self, def: &LoopDef) -> Vec<ScriptTrustItem> {
-        self.trust.needing_trust(def)
+    /// What the person must confirm before `def` can run in the repository at `repo`.
+    pub fn needs_trust(&self, def: &LoopDef, repo: &Path) -> Vec<ScriptTrustItem> {
+        self.trust.needing_trust(def, repo)
     }
 
     /// Records what the person confirmed in the trust dialog (only what still matches `def`).
-    pub fn trust_scripts(&self, def: &LoopDef, confirmed: &[(String, String)]) -> Res<usize> {
+    pub fn trust_scripts(
+        &self,
+        def: &LoopDef,
+        repo: &Path,
+        confirmed: &[(String, String)],
+    ) -> Res<usize> {
         self.trust
-            .trust(def, confirmed)
+            .trust(def, repo, confirmed)
             .map_err(|e| ServiceError::Invalid(e.to_string()))
     }
 
@@ -329,9 +346,9 @@ impl LoopsService {
         intely_loops::require_valid(&def)
             .map_err(|i| ServiceError::Engine(EngineError::InvalidDef(i)))?;
         if !confirmed.is_empty() {
-            self.trust_scripts(&def, confirmed)?;
+            self.trust_scripts(&def, repo_path, confirmed)?;
         }
-        let pending = self.trust.needing_trust(&def);
+        let pending = self.trust.needing_trust(&def, repo_path);
         if !pending.is_empty() {
             return Err(ServiceError::NeedsTrust(pending));
         }
@@ -341,6 +358,7 @@ impl LoopsService {
             "r{}",
             &sha256_hex(format!("{now}|{n}|{}|{}", def.id, std::process::id()).as_bytes())[..14]
         );
+        let mut runs = self.runs.lock().expect("runs");
         let mut store = self.store();
         let engine = Engine::start(
             &mut store,
@@ -364,7 +382,9 @@ impl LoopsService {
             &serde_json::to_vec_pretty(&meta).expect("serialises"),
         )
         .map_err(|e| ServiceError::Invalid(e.to_string()))?;
-        self.spawn_driver(run_id.clone(), engine, meta);
+        let lock = self.lock_run(&run_id)?;
+        self.spawn_driver(&mut runs, run_id.clone(), engine, meta, lock)?;
+        drop(runs);
         (self.deps.on_change)(&run_id);
         Ok(run_id)
     }
@@ -440,13 +460,37 @@ impl LoopsService {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn spawn_driver(&self, run_id: String, engine: Engine, meta: RunMeta) {
+    /// The advisory lock of a run: held by the one IDE process whose driver runs it (released when that process ends).
+    fn lock_run(&self, run_id: &str) -> Res<File> {
+        let path = self.deps.root.join("runs").join(run_id).join("driver.lock");
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| ServiceError::Invalid(format!("cannot lock the run: {e}")))?;
+        if try_lock_exclusive(&f) {
+            Ok(f)
+        } else {
+            Err(ServiceError::Invalid(
+                "this run is already being driven by another IntelyIDE window or process".into(),
+            ))
+        }
+    }
+
+    /// Registers the driver while the caller still holds the registry lock, so nothing can slip in between.
+    fn spawn_driver(
+        &self,
+        runs: &mut HashMap<String, Handle>,
+        run_id: String,
+        engine: Engine,
+        meta: RunMeta,
+        lock: File,
+    ) -> Res<Handle2> {
         let (tx, rx) = mpsc::channel::<Msg>();
         let cancel = engine.cancel_token();
-        self.runs
-            .lock()
-            .expect("runs")
-            .insert(run_id.clone(), Handle { tx, cancel });
+        let handle2 = (tx.clone(), cancel.clone());
+        runs.insert(run_id.clone(), Handle { tx, cancel });
         self.errors.lock().expect("errors").remove(&run_id);
         let ctx = Driver {
             deps: self.deps.clone(),
@@ -456,22 +500,27 @@ impl LoopsService {
             errors: self.errors.clone(),
             run_id: run_id.clone(),
             meta,
+            lock: Some(lock),
         };
         let spawned = std::thread::Builder::new()
             .name(format!("loop-{run_id}"))
             .spawn(move || ctx.run(engine, rx));
         if spawned.is_err() {
-            self.runs.lock().expect("runs").remove(&run_id);
+            runs.remove(&run_id);
+            return Err(ServiceError::Invalid("the run could not be started".into()));
         }
+        Ok(handle2)
     }
 
-    /// Makes sure a driver exists (opening the run with the user's CURRENT approval setting) and returns a sender to it.
+    /// Makes sure a driver exists (opening the run with the user's CURRENT approval setting) and returns a sender to it. The
+    /// registry lock is held from the lookup to the registration: two callers can never both open the run.
     fn driver(&self, run_id: &str) -> Res<(Sender<Msg>, CancelToken)> {
         let meta = self.meta(run_id)?;
-        let runs = self.runs.lock().expect("runs");
+        let mut runs = self.runs.lock().expect("runs");
         if let Some(h) = runs.get(run_id) {
             return Ok((h.tx.clone(), h.cancel.clone()));
         }
+        let lock = self.lock_run(run_id)?;
         let mut store = self.store();
         let engine = Engine::open(
             &mut store,
@@ -479,13 +528,7 @@ impl LoopsService {
             run_id,
             self.deps.port.user_mode(),
         )?;
-        drop(runs);
-        self.spawn_driver(run_id.to_string(), engine, meta);
-        let runs = self.runs.lock().expect("runs");
-        let h = runs
-            .get(run_id)
-            .ok_or_else(|| ServiceError::Invalid("the run could not be started".into()))?;
-        Ok((h.tx.clone(), h.cancel.clone()))
+        self.spawn_driver(&mut runs, run_id.to_string(), engine, meta, lock)
     }
 
     fn send(&self, run_id: &str, ctl: Control, wait: Duration) -> Res<Option<Reply>> {
@@ -510,8 +553,8 @@ impl LoopsService {
 
     /// Continues a paused run, or a run that was interrupted by a restart; the user's approval setting NOW applies.
     pub fn resume(&self, run_id: &str) -> Res<()> {
-        let def = self.run(run_id)?.def;
-        let need = self.trust.needing_trust(&def);
+        let view = self.run(run_id)?;
+        let need = self.trust.needing_trust(&view.def, &view.meta.repo_path);
         if !need.is_empty() {
             return Err(ServiceError::NeedsTrust(need));
         }
@@ -531,8 +574,12 @@ impl LoopsService {
         Ok(())
     }
 
-    /// Cancels the run now: the step that is running is interrupted.
+    /// Cancels the run now: the step that is running is interrupted. While a delivery is under way (`delivering`) it is refused
+    /// and nothing is set: the effect may already have happened, so the person first says what happened.
     pub fn cancel(&self, run_id: &str) -> Res<()> {
+        if self.run(run_id)?.state.delivering.is_some() {
+            return Err(ServiceError::Engine(EngineError::DeliveryInProgress));
+        }
         let (tx, cancel) = self.driver(run_id)?;
         cancel.cancel();
         let (rtx, rrx) = mpsc::channel();
@@ -541,14 +588,22 @@ impl LoopsService {
             reply: Some(rtx),
         })
         .map_err(|_| ServiceError::Invalid("the run is not running".into()))?;
-        let _ = rrx.recv_timeout(Duration::from_secs(5));
+        if let Ok(Reply::Failed(m)) = rrx.recv_timeout(Duration::from_secs(5)) {
+            // A refusal because the run already ended (the flag got there first) is fine. A refusal because a delivery began
+            // in between is not: the flag must not stay set, or a later reopen would cancel the run silently.
+            if self.run(run_id).is_ok_and(|v| v.state.delivering.is_some()) {
+                cancel.clear();
+                return Err(ServiceError::Engine(EngineError::DeliveryInProgress));
+            }
+            let _ = m;
+        }
         self.inbox.clear_run(run_id);
         Ok(())
     }
 
     pub fn rerun_from(&self, run_id: &str, node: &str) -> Res<()> {
-        let def = self.run(run_id)?.def;
-        let need = self.trust.needing_trust(&def);
+        let view = self.run(run_id)?;
+        let need = self.trust.needing_trust(&view.def, &view.meta.repo_path);
         if !need.is_empty() {
             return Err(ServiceError::NeedsTrust(need));
         }
@@ -585,6 +640,7 @@ impl LoopsService {
         req: &'a DeliverRequest,
         target: Option<&'a str>,
         patterns: &'a [String],
+        sensitive: &'a [String],
     ) -> DeliverInput<'a> {
         DeliverInput {
             repo_id: &view.meta.repo_id,
@@ -594,12 +650,18 @@ impl LoopsService {
             remote: "origin",
             target_branch: target,
             live_patterns: patterns,
+            confirm_sensitive: sensitive,
         }
     }
 
     /// What the confirmation dialog shows. Changes nothing. Refused until the engine waits for the delivery (which it does only
     /// after the last human gate was approved).
-    pub fn deliver_plan(&self, run_id: &str, target: Option<&str>) -> Res<DeliverPlan> {
+    pub fn deliver_plan(
+        &self,
+        run_id: &str,
+        target: Option<&str>,
+        confirm_sensitive: &[String],
+    ) -> Res<DeliverPlan> {
         let view = self.run(run_id)?;
         let req = view
             .state
@@ -609,7 +671,7 @@ impl LoopsService {
         let pats = (self.deps.live_patterns)(&view.meta.repo_id, &view.meta.repo_path);
         Ok(deliver::plan(
             &self.deps.jail,
-            &self.deliver_input(&view, &req, target, &pats),
+            &self.deliver_input(&view, &req, target, &pats, confirm_sensitive),
             &view.meta.loop_id,
         )?)
     }
@@ -623,6 +685,7 @@ impl LoopsService {
         target: Option<&str>,
         plan_hash: &str,
         confirm_protected: Option<&str>,
+        confirm_sensitive: &[String],
     ) -> Res<DeliverResult> {
         let view = self.run(run_id)?;
         let req = view
@@ -634,7 +697,7 @@ impl LoopsService {
             return Err(ServiceError::Engine(EngineError::DeliveryInProgress));
         }
         let pats = (self.deps.live_patterns)(&view.meta.repo_id, &view.meta.repo_path);
-        let input = self.deliver_input(&view, &req, target, &pats);
+        let input = self.deliver_input(&view, &req, target, &pats, confirm_sensitive);
         // everything that can be refused is refused BEFORE the gesture is spent
         let p = deliver::plan(&self.deps.jail, &input, &view.meta.loop_id)?;
         if p.plan_hash != plan_hash {
@@ -682,9 +745,16 @@ impl LoopsService {
                 )?;
                 Ok(res)
             }
-            Err(e) => {
-                // nothing left the repository (the effect removes what it made): reopen the request; a new click is needed
+            Err(DeliverError::PushFailed(why)) => {
+                // The push failed or timed out: the remote may hold the commit. Nothing is resolved and nothing is removed;
+                // the run stays in `delivering` and the person decides ("did it happen?").
                 drop(permit);
+                Err(ServiceError::DeliveryInterrupted(why))
+            }
+            Err(e) => {
+                // nothing left the repository: remove what this run made and reopen the request; a new click is needed
+                drop(permit);
+                let _ = deliver::discard_attempt(&self.deps.jail, &view.meta.repo_path, run_id);
                 let _ = self.send(
                     run_id,
                     Control::Resolve(InterruptedDelivery::NotDelivered),
@@ -695,10 +765,33 @@ impl LoopsService {
         }
     }
 
+    /// Read only: what the remote has on the target branch of an interrupted delivery (`git ls-remote`). Changes nothing.
+    pub fn delivery_check(&self, run_id: &str) -> Res<deliver::RemoteCheck> {
+        let meta = self.meta(run_id)?;
+        Ok(deliver::remote_check(
+            &self.deps.jail,
+            &meta.repo_path,
+            run_id,
+        )?)
+    }
+
     /// The person's word about a delivery that was under way when the IDE stopped.
     pub fn resolve_delivery(&self, run_id: &str, decision: InterruptedDelivery) -> Res<()> {
-        self.send(run_id, Control::Resolve(decision), Duration::from_secs(5))
-            .map(|_| ())
+        let not_delivered = decision == InterruptedDelivery::NotDelivered;
+        self.send(run_id, Control::Resolve(decision), Duration::from_secs(5))?;
+        if not_delivered {
+            // "it did not happen": remove what THIS run made (its temporary index and the local branch it recorded), so the
+            // next click is not refused with "already exists"
+            let meta = self.meta(run_id)?;
+            let _ = deliver::discard_attempt(&self.deps.jail, &meta.repo_path, run_id);
+        }
+        Ok(())
+    }
+
+    /// Lets every driver thread of this process go without touching any run (a run that was running stays "running" on disk and
+    /// is continued by a person's Continue, here or in another process). Their run locks are released.
+    pub fn release_all(&self) {
+        self.runs.lock().expect("runs").clear();
     }
 
     /// At shutdown: interrupts every step that is running.
@@ -707,6 +800,20 @@ impl LoopsService {
             h.cancel.cancel();
         }
     }
+}
+
+/// An exclusive advisory lock that lives as long as the open file (and ends with the process).
+#[cfg(unix)]
+fn try_lock_exclusive(f: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: flock on a file descriptor this function's caller owns for the call.
+    unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::incompatible_msrv)] // the toolchain CI builds with is far newer than the declared minimum
+fn try_lock_exclusive(f: &File) -> bool {
+    f.try_lock().is_ok()
 }
 
 // ---------------------------------------------------------------------------------------------------------------- driver
@@ -719,10 +826,13 @@ struct Driver {
     errors: Arc<Mutex<HashMap<String, String>>>,
     run_id: String,
     meta: RunMeta,
+    /// The run's advisory lock; released before the run leaves the registry.
+    lock: Option<File>,
 }
 
 impl Driver {
-    fn run(self, mut engine: Engine, rx: Receiver<Msg>) {
+    fn run(mut self, mut engine: Engine, rx: Receiver<Msg>) {
+        use intely_loops::Store as _;
         let mut store = FsStore::new(&self.deps.root);
         let mut agents: Box<dyn AgentRunner> = Box::new(PortRunner::new(
             self.deps.port.clone(),
@@ -732,12 +842,17 @@ impl Driver {
         let mut scripts: Box<dyn ScriptRunner> = Box::new(ProcessScripts {
             repo: self.meta.repo_path.clone(),
             loop_id: self.meta.loop_id.clone(),
+            def: store.load_def(&self.run_id).ok(),
             trust: self.trust.clone(),
             inbox: self.inbox.clone(),
             jail: self.deps.jail.clone(),
             login_env: (self.deps.login_env)(),
             shim_dir,
             require_git_guard: self.deps.require_git_guard,
+            user_mode: {
+                let port = self.deps.port.clone();
+                Some(Arc::new(move || port.user_mode()))
+            },
         });
         let mut gates: Box<dyn GateWaiter> = Box::new(self.inbox.gates());
         let clock = self.deps.clock.clone();
@@ -775,6 +890,7 @@ impl Driver {
                             continue;
                         }
                         Err(_) => {
+                            drop(self.lock.take());
                             runs.remove(&self.run_id);
                             (self.deps.on_change)(&self.run_id);
                             return;
@@ -790,6 +906,7 @@ impl Driver {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
+        drop(self.lock.take());
         self.runs.lock().expect("runs").remove(&self.run_id);
         (self.deps.on_change)(&self.run_id);
     }
@@ -805,7 +922,15 @@ impl Driver {
             Control::Pause => done(engine.pause(store, clock)),
             Control::Resume(mode) => done(engine.resume(store, clock, mode)),
             Control::Cancel => done(engine.cancel(store, clock)),
-            Control::Rerun(node) => done(engine.rerun_from(store, clock, &node)),
+            Control::Rerun(node) => {
+                // the user's setting NOW applies to the re-run (a stricter one narrows, a looser one changes nothing)
+                let now = self.deps.port.user_mode();
+                done(
+                    engine
+                        .narrow_user_mode(store, clock, now)
+                        .and_then(|()| engine.rerun_from(store, clock, &node)),
+                )
+            }
             Control::Authorize(token) => match engine.authorize_deliver(store, clock, token) {
                 Ok(p) => Reply::Permit(p),
                 Err(e) => Reply::Failed(e.to_string()),

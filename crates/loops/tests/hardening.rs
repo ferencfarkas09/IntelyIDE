@@ -876,3 +876,56 @@ fn writes_are_in_the_hash_the_engine_hands_to_confirm() {
     r2.drive(&mut e2);
     assert_ne!(h1, r2.scripts.confirms[0].1);
 }
+
+// ---- a setting tightened while the run is live reaches the next script step -----------------------------------------------------
+
+fn script_loop() -> LoopDef {
+    let mut d = simple();
+    d.nodes[0] = script_with("build", |s| s.argv = vec!["make".into()]);
+    d
+}
+
+#[test]
+fn a_tightened_user_setting_reaches_the_next_script_of_a_live_run_and_a_looser_one_changes_nothing()
+{
+    let mut r = Rig::default();
+    let mut e = r.start(script_loop(), ApprovalMode::Edit);
+    r.scripts.user_mode = Some(ApprovalMode::ReadOnly);
+    r.drive(&mut e);
+    assert!(
+        r.scripts.requests.is_empty(),
+        "no script ran: the setting is read-only now"
+    );
+    assert_eq!(e.state().user_mode, ApprovalMode::ReadOnly);
+    assert_eq!(e.state().run_mode, ApprovalMode::ReadOnly);
+    // the stored setting is on disk, so a reopen starts from it
+    let again = r.open(ApprovalMode::Automatic).unwrap();
+    assert_eq!(again.state().user_mode, ApprovalMode::ReadOnly);
+}
+
+#[test]
+fn a_looser_user_setting_never_widens_a_live_run() {
+    let mut r = Rig::default();
+    let mut e = r.start(script_loop(), ApprovalMode::Ask);
+    r.scripts.user_mode = Some(ApprovalMode::Automatic);
+    r.drive(&mut e);
+    assert_eq!(e.state().user_mode, ApprovalMode::Ask);
+    assert_eq!(
+        r.scripts.confirms.len(),
+        1,
+        "still asked: the mode did not widen"
+    );
+}
+
+#[test]
+fn a_rerun_narrows_to_the_current_setting_first() {
+    let mut r = Rig::default();
+    let mut e = r.start(script_loop(), ApprovalMode::Edit);
+    r.drive(&mut e);
+    e.narrow_user_mode(&mut r.store, &r.clock, ApprovalMode::ReadOnly)
+        .unwrap();
+    assert_eq!(e.state().user_mode, ApprovalMode::ReadOnly);
+    e.narrow_user_mode(&mut r.store, &r.clock, ApprovalMode::Automatic)
+        .unwrap();
+    assert_eq!(e.state().user_mode, ApprovalMode::ReadOnly, "never widened");
+}

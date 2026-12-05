@@ -101,6 +101,11 @@ impl CancelToken {
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
+    /// Takes the flag back. For the host only, and only after the engine REFUSED a cancel it had set the flag for (a
+    /// delivery began in between): a flag left set would cancel the run silently when it is reopened.
+    pub fn clear(&self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl PartialEq for CancelToken {
@@ -185,9 +190,18 @@ pub enum RunnerError {
 
 pub trait AgentRunner {
     fn run(&mut self, req: &AgentRequest) -> Result<AgentOutcome, RunnerError>;
+    /// The user's approval setting NOW, when the host can tell. The engine narrows its stored setting to it before every
+    /// agent step (never widens), so a setting tightened while a run is live reaches the next step.
+    fn current_user_mode(&self) -> Option<ApprovalMode> {
+        None
+    }
 }
 
 pub trait ScriptRunner {
+    /// Like [`AgentRunner::current_user_mode`], read before every script step.
+    fn current_user_mode(&self) -> Option<ApprovalMode> {
+        None
+    }
     /// Called in `ask` mode before every run, with the hash of exactly what would run ([`script_request_hash`]). Put the
     /// question in front of the person on the first call and answer `Pending` until they decide.
     fn confirm(&mut self, req: &ScriptRequest, request_hash: &str) -> ScriptConfirm;
@@ -963,7 +977,38 @@ impl Engine {
         }
     }
 
+    /// Narrows the stored user setting to `mode` (never widens). Returns whether it changed; the caller saves.
+    fn narrow_to(&mut self, mode: ApprovalMode, clock: &dyn Clock) -> bool {
+        let narrowed = self.state.user_mode.min(mode);
+        if narrowed == self.state.user_mode {
+            return false;
+        }
+        self.state.user_mode = narrowed;
+        self.state.run_mode = effective_mode(narrowed, self.def.approval, None);
+        self.event(clock, None, "mode-tightened");
+        true
+    }
+
+    /// The user's approval setting is `user_mode` NOW: a stricter one applies from the next step of a live run (and a
+    /// re-run), a looser one changes nothing.
+    pub fn narrow_user_mode(
+        &mut self,
+        store: &mut dyn Store,
+        clock: &dyn Clock,
+        user_mode: ApprovalMode,
+    ) -> Result<(), EngineError> {
+        if self.narrow_to(user_mode, clock) {
+            self.save(store, clock)?;
+        }
+        Ok(())
+    }
+
     fn run_agent(&mut self, id: &str, a: &AgentSpec, p: &mut Ports) -> Result<Tick, EngineError> {
+        if let Some(m) = p.agents.current_user_mode() {
+            if self.narrow_to(m, p.clock) {
+                self.save(p.store, p.clock)?;
+            }
+        }
         let mode = effective_mode(self.state.user_mode, self.def.approval, a.approval);
         if !mode.narrows(self.state.user_mode) {
             return Err(EngineError::ModeWidened);
@@ -1058,6 +1103,11 @@ impl Engine {
     }
 
     fn run_script(&mut self, id: &str, s: &ScriptSpec, p: &mut Ports) -> Result<Tick, EngineError> {
+        if let Some(m) = p.scripts.current_user_mode() {
+            if self.narrow_to(m, p.clock) {
+                self.save(p.store, p.clock)?;
+            }
+        }
         let mode = effective_mode(self.state.user_mode, self.def.approval, None);
         if !mode.narrows(self.state.user_mode) {
             return Err(EngineError::ModeWidened);
