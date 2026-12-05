@@ -4,7 +4,10 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
-## [1.16.0] - 2026-12-05
+### Fixed
+
+- Servers console, final fixes: the uninstall of a macOS server and the set-up tests no longer fail on BSD `rm`; an update whose idleness check fails after the switch goes back to the old version instead of leaving a server without its SDK; "Set aside the damaged log" works for a log that cannot be read; a repository root of `~` or `/` no longer blocks an uninstall (only a repository at or inside a removed folder does), and a saved repository folder that is now forbidden is named in the error; every folder removal stays on one file system where `rm` can; a finished run does not come back on a server while it is being updated or uninstalled, and a set-up waits for the runs on the server.
+- Servers console, after the independent review: **Uninstall** can now remove the read-only Agent SDK folder of a non-root user and says which path failed and why; it refuses to remove a folder that holds a repository of the server (and such folders are refused as repository folders: `~/.claude`, the IDE's folder in `~/Library`), and it looks at the server's processes once more right before removing. A server whose process list cannot be read is never treated as idle. No run can start on a server while it is being updated, rolled back, uninstalled or set up. One shared, file-locked record of changes (a damaged one can be set aside from the console, with a confirmation; the old file is kept). Pre-release versions compare as semver says (`beta.2` < `beta.10`), an update never goes below the newest folder either, the checksum list is checked line by line, older `claude-<version>` folders are removed (current and previous stay), a server that cannot have the pinned Claude Code (a Mac) skips that step instead of failing Set up, showing a card over and over no longer polls in a loop, the confirmation dialog shows "expired" by itself, text a server prints is stripped of control and bidi characters, and the guard that keeps these functions from agents now also catches aliases and re-exports.
 
 ### Added
 

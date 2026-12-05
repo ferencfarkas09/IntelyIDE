@@ -10,6 +10,7 @@
 use crate::cfg::{valid_version, ServerCfg};
 use crate::quote::{sh_quote, sh_quote_path_for_remote};
 use crate::ssh::{tail, Ssh};
+use crate::stream::clean_text;
 use std::path::Path;
 use std::time::Duration;
 
@@ -147,7 +148,7 @@ pub fn install(
     let prep = ssh
         .exec(
             cfg,
-            &format!("set -eu\nrm -rf {src}\nmkdir -p {src}\n"),
+            &format!("set -eu\n{RMRF}rmrf {src}\nmkdir -p {src}\n"),
             Duration::from_secs(60),
         )
         .map_err(|e| err(e.to_string(), &e.detail))?;
@@ -187,13 +188,10 @@ pub fn install(
             &both,
         ));
     }
-    Ok(out
-        .stdout_text()
-        .lines()
-        .last()
-        .unwrap_or_default()
-        .trim()
-        .to_string())
+    // what the server printed goes to the screen: no control or bidi characters
+    Ok(clean_text(
+        out.stdout_text().lines().last().unwrap_or_default().trim(),
+    ))
 }
 
 #[cfg(test)]
@@ -326,5 +324,20 @@ mod tests {
         f.stub("uname", "exec /usr/bin/uname \"$@\"");
         f.stub("npm", "exit 1");
         assert!(!install(&f.ssh, &f.cfg, pin_dir("2.1.332", "2.1.332").path(), "/srv/nonode/node").unwrap_err().unsupported);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_version_line_of_the_server_is_cleaned_for_the_screen() {
+        use crate::testkit::*;
+        let res = pin_dir("2.1.332", "2.1.332");
+        let f = Fake::new();
+        f.stub("npm", &npm_stub("2.1.332\\033[2J\\342\\200\\256"));
+        let said = install(&f.ssh, &f.cfg, res.path(), "/usr/bin/node").unwrap();
+        assert!(said.contains("2.1.332"), "{said:?}");
+        assert!(
+            !said.contains('\u{1b}') && !said.contains('\u{202e}'),
+            "{said:?}"
+        );
     }
 }

@@ -509,6 +509,11 @@ pub async fn servers_setup(app: AppHandle, state: State<'_, ServersState>, agent
     let registry = state.registry();
     let cfg = registry.cfg(&id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
     begin_op(&state, &id)?;
+    // The server is held now (no run starts there), so this look is the last word: a set-up writes into the folders a run uses.
+    if let Err(e) = refuse_while_busy(busy_counter(&agents, &id)(), "set up") {
+        end_op(&state, &id);
+        return Err(e);
+    }
     let data_dir = agents.data_dir().to_path_buf();
     let app2 = app.clone();
     let id2 = id.clone();
@@ -1038,6 +1043,14 @@ fn begin_op(state: &ServersState, id: &str) -> Res<()> {
     Ok(())
 }
 
+/// A set-up (like an update) only runs on a server that none of this IDE's runs use.
+fn refuse_while_busy(running: u32, what: &str) -> Res<()> {
+    if running > 0 {
+        return Err(err("busy", format!("{running} run(s) of this IDE use the server; the {what} waits until they are finished")));
+    }
+    Ok(())
+}
+
 fn end_op(state: &ServersState, id: &str) {
     lock(&state.setups).remove(id);
 }
@@ -1354,6 +1367,18 @@ pub async fn servers_audit_reset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_set_up_is_refused_while_a_run_uses_the_server() {
+        assert!(refuse_while_busy(0, "set up").is_ok());
+        let e = refuse_while_busy(2, "set up").unwrap_err();
+        assert_eq!(e.code, "busy");
+        assert!(
+            e.message.contains("2 run(s)") && e.message.contains("set up"),
+            "{}",
+            e.message
+        );
+    }
 
     #[test]
     fn the_control_path_fits_a_unix_socket() {
