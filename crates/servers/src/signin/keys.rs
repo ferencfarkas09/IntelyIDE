@@ -156,16 +156,64 @@ fn make_private_dir(dir: &Path, _existing_ok: bool) -> Result<()> {
     std::fs::create_dir_all(dir).map_err(|_| ManageError::new("keyFailed", "The key folder could not be made."))
 }
 
-/// What the person types in their own terminal to install the public key of the entry (Windows, or when the password route is not wanted). The
-/// key text is not in the command: the command reads the `.pub` file.
-pub fn install_command(cfg: &ServerCfg) -> Result<String> {
+/// The `authorized_keys` line of the entry's key: type and key of its `.pub` file and a fixed comment, so nothing else can travel in it.
+pub(super) fn public_key_line(cfg: &ServerCfg) -> Result<String> {
     let file = cfg.identity_file.as_deref().ok_or_else(|| ManageError::new("invalidRequest", "This server has no key yet."))?;
-    let target = &cfg.destination;
-    let port = cfg.port.map(|p| format!("-p {p} ")).unwrap_or_default();
-    let remote = "umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys";
-    Ok(if cfg!(windows) || file.as_bytes().get(1) == Some(&b':') {
-        format!("type \"{file}.pub\" | ssh {port}{target} \"{remote}\"")
+    let text = std::fs::read_to_string(format!("{file}.pub")).map_err(|_| ManageError::new("keyFailed", "The public key file could not be read."))?;
+    let key = text.lines().find_map(kh::public_key_fingerprint).ok_or_else(|| ManageError::new("keyFailed", "The public key file does not hold a usable key."))?;
+    Ok(format!("{} {} intelyide-{}", key.key_type, key.b64, cfg.id))
+}
+
+/// The one remote script that installs a key line, used by the in-app install (over the one-time password) and by the command for the person's own
+/// terminal, so both behave alike: the folder is 0700 and the file 0600, a line that is already there is not added again, and a last line without a
+/// newline does not get the new key glued on. It is ONE line without a quote or a line break (the line is limited to the characters of a key line), so
+/// it travels the same through `sh -s`, a POSIX shell's single quotes and PowerShell's.
+pub(super) fn install_script(line: &str) -> Result<String> {
+    if line.is_empty() || !line.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'+' | b'/' | b'=' | b'-' | b'_' | b'.' | b'@')) {
+        return Err(ManageError::new("keyFailed", "The public key line holds a character that cannot be installed."));
+    }
+    Ok(format!(
+        "umask 077; mkdir -p \"$HOME/.ssh\" || exit 11; chmod 700 \"$HOME/.ssh\" 2>/dev/null; f=\"$HOME/.ssh/authorized_keys\"; touch \"$f\" || exit 12; chmod 600 \"$f\" 2>/dev/null; line=\"{line}\"; if grep -qxF -- \"$line\" \"$f\"; then echo intely-already; exit 0; fi; [ -s \"$f\" ] && [ \"$(tail -c 1 \"$f\" | wc -l)\" -eq 0 ] && echo >> \"$f\"; printf \"%s\\n\" \"$line\" >> \"$f\" || exit 13; echo intely-added"
+    ))
+}
+
+/// What the person types in their own terminal to install the public key of the entry (Windows, or when the password route is not wanted): the
+/// script above is piped to `sh -s` on the server, so no remote login shell matters. The key line is in the command (a public key); no path of
+/// the person's machine is, so no character of it can be interpreted by the local shell. On Windows the command is for PowerShell.
+pub fn install_command(cfg: &ServerCfg) -> Result<String> {
+    let line = public_key_line(cfg)?;
+    let script = install_script(&line)?;
+    let file = cfg.identity_file.as_deref().unwrap_or_default();
+    Ok(terminal_command(&script, &cfg.destination, cfg.port, cfg!(windows) || file.as_bytes().get(1) == Some(&b':')))
+}
+
+/// The command of [`install_command`] for a POSIX shell, or (`powershell`) for PowerShell.
+fn terminal_command(script: &str, destination: &str, port: Option<u16>, powershell: bool) -> String {
+    let quote = |s: &str| if powershell { format!("'{}'", s.replace('\'', "''")) } else { crate::quote::sh_quote(s) };
+    let plain = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'@' | b'.' | b'-' | b'_' | b':'));
+    let target = if plain(destination) { destination.to_string() } else { quote(destination) };
+    let port = port.map(|p| format!("-p {p} ")).unwrap_or_default();
+    if powershell {
+        format!("{} | ssh {port}{target} 'sh -s'", quote(script))
     } else {
-        format!("cat {} | ssh {port}{target} '{remote}'", crate::quote::sh_quote(&format!("{file}.pub")))
-    })
+        format!("printf '%s\\n' {} | ssh {port}{target} 'sh -s'", quote(script))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_powershell_form_quotes_with_single_quotes_and_holds_no_local_path() {
+        let script = install_script("ssh-ed25519 AAAAC3Nz intelyide-big").unwrap();
+        let c = terminal_command(&script, "dev@big[1].example.com", Some(2222), true);
+        assert!(c.starts_with("'umask 077; ") && c.ends_with("' | ssh -p 2222 'dev@big[1].example.com' 'sh -s'"), "{c}");
+        assert!(!c.contains("type ") && !c.contains("C:"), "{c}");
+        assert_eq!(terminal_command(&script, "o'neil@h", None, true).matches("''").count(), 1, "a quote in the destination is doubled for PowerShell");
+        // nothing but a key line can become part of the script
+        for bad in ["a\"; rm -rf ~; \"", "a'b", "a\nb", "a$HOME", "a`id`", ""] {
+            assert!(install_script(bad).is_err(), "{bad:?}");
+        }
+    }
 }

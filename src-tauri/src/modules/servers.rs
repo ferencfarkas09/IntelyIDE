@@ -66,10 +66,14 @@ impl PasswordVault for SecretVault {
         self.0.set(key, Secret::new(value.expose())).map_err(|e| e.message)
     }
     fn remove(&self, key: &str) -> Result<(), String> {
-        self.0.remove(key).map_err(|e| e.message)
+        // (confirmed: `Ok` means the password is gone from the real keychain too, never just from memory)
+        self.0.remove_confirmed(key).map_err(|e| e.message)
     }
     fn has(&self, key: &str) -> Result<bool, String> {
         self.0.has(key).map_err(|e| e.message)
+    }
+    fn persistent(&self) -> bool {
+        !self.0.health().degraded
     }
 }
 
@@ -226,7 +230,17 @@ fn view_of(state: &ServersState, cfg: ServerCfg, status: Option<ServerStatus>, r
         state: signin::state_of(needs, status.as_ref()),
         password_stored: cfg.auth == AuthMode::Password,
         host_key: signin::saved_host_key(&m.paths.app_known_hosts, &cfg).map(|(key_type, fingerprint)| HostKeyView { key_type, fingerprint }),
-        warnings: if m.known_hosts_problem.is_some() { vec!["knownHostsFallback"] } else { Vec::new() },
+        warnings: {
+            let mut w = Vec::new();
+            if m.known_hosts_problem.is_some() {
+                w.push("knownHostsFallback");
+            }
+            // (the flags that stop ssh after a refused password could not be written: they hold until the app quits, not over a restart)
+            if m.creds.flags().persist_problem().is_some() {
+                w.push("signInFlagsNotSaved");
+            }
+            w
+        },
         cfg,
         status,
         running,
@@ -383,19 +397,25 @@ pub async fn servers_save(app: AppHandle, state: State<'_, ServersState>, agents
         (entry, dropped_password)
     };
     let (entry, dropped_password) = result;
+    let mut delete_failed = false;
     if dropped_password {
         let m = state.manage.clone();
         let id = entry.id.clone();
-        let _ = blocking(move || {
-            let _ = m.vault.remove(&password_key(&id));
-            m.creds.flags().set(&id, false);
-            Ok(())
+        delete_failed = blocking(move || {
+            Ok(intely_servers::auth::forget_password(&*m.vault, m.creds.flags(), &id).is_err())
         })
-        .await;
+        .await
+        .unwrap_or(true);
     }
     emit_changed(&app, &entry.id);
+    if delete_failed {
+        return Err(err("keychainDelete", KEYCHAIN_DELETE_FAILED));
+    }
     Ok(entry)
 }
+
+/// Shown when the saved password could not be deleted from the keychain (the keychain is locked, refused or did not answer).
+const KEYCHAIN_DELETE_FAILED: &str = "The server was changed, but the saved password could not be deleted from the system keychain. It may still be there: delete the item for this server in your keychain manually, or try again once the keychain is unlocked.";
 
 fn emit_changed(app: &AppHandle, id: &str) {
     let _ = app.emit("servers:changed", serde_json::json!({ "id": id }));
@@ -416,14 +436,15 @@ pub async fn servers_remove(app: AppHandle, state: State<'_, ServersState>, agen
     }
     // what the app kept for the server goes with it: the saved password, the sign-in flag and a key it generated in its own folder (a key in ~/.ssh stays)
     let (m, rid) = (state.manage.clone(), id.clone());
-    blocking(move || {
-        let _ = m.vault.remove(&password_key(&rid));
-        m.creds.flags().set(&rid, false);
+    let deleted = blocking(move || {
+        let deleted = intely_servers::auth::forget_password(&*m.vault, m.creds.flags(), &rid);
         signin::remove_generated_key(&m.paths.keys_dir, &rid);
-        Ok(())
+        Ok(deleted)
     })
     .await?;
     emit_changed(&app, &id);
+    // (the entry is gone either way; but a password that is still in the keychain is said so, never reported as deleted)
+    deleted.map_err(|_| err("keychainDelete", KEYCHAIN_DELETE_FAILED))?;
     Ok(())
 }
 
@@ -850,9 +871,10 @@ pub async fn servers_password_set(app: AppHandle, state: State<'_, ServersState>
     let report = blocking(move || {
         let report = signin::password_check(registry.ssh(), &attempt2, &pw);
         if report.ok {
-            m2.vault
-                .set(&password_key(&attempt2.id), &pw)
-                .map_err(|_| err("keychain", "The login worked, but the password could not be saved in the system keychain, so it was not remembered."))?;
+            // (the first failing keychain call makes the store fall back to memory and still answers Ok: `remember_password` looks again, and a
+            // password that would live only in memory is refused and taken out again, so the entry stays as it was)
+            intely_servers::auth::remember_password(&*m2.vault, &attempt2.id, &pw)
+                .map_err(|_| err("keychain", "The login worked, but the password could not be saved in the system keychain, so it was not remembered. Nothing was changed."))?;
         }
         Ok(report)
     })
@@ -884,14 +906,13 @@ pub async fn servers_switch_to_key(app: AppHandle, state: State<'_, ServersState
     blocking(move || host.release_server(&rid)).await?;
     update_cfg(&state, &id, |c| c.auth = AuthMode::Key)?;
     let (m, rid) = (state.manage.clone(), id.clone());
-    blocking(move || {
-        let _ = m.vault.remove(&password_key(&rid));
-        m.creds.flags().set(&rid, false);
-        Ok(())
+    let deleted = blocking(move || {
+        Ok(intely_servers::auth::forget_password(&*m.vault, m.creds.flags(), &rid))
     })
     .await?;
     state.registry.forget(&id);
     emit_changed(&app, &id);
+    deleted.map_err(|_| err("keychainDelete", KEYCHAIN_DELETE_FAILED))?;
     Ok(())
 }
 

@@ -545,17 +545,19 @@ fn password_auth_accepts_its_prompt_and_the_exact_keyboard_interactive_string_on
     let kind = AskpassKind::Password { user: "alice".into(), host: "passphrase.example.com".into() };
     let (_t, setup) = installed(&kind);
     assert_eq!(setup.prompt, "alice@passphrase.example.com's password: ");
-    assert_eq!(setup.alt_prompt.as_deref(), Some("Password: "));
-    // a host named like a passphrase prompt gives nothing to the wrong prompts
+    assert_eq!(setup.alt_prompt.as_deref(), Some("(alice@passphrase.example.com) Password: "));
+    // a host named like a passphrase prompt gives nothing to the wrong prompts; the bare `Password: ` is not what OpenSSH passes
     let w = writer(&setup, "pw1", 400);
     assert_eq!(run_askpass(&setup, "Enter passphrase for key '/keys/id': ").0, Some(1));
     assert_eq!(run_askpass(&setup, "Password:").0, Some(1));
-    assert_eq!(run_askpass(&setup, "Password: x").0, Some(1));
+    assert_eq!(run_askpass(&setup, "Password: ").0, Some(1));
+    assert_eq!(run_askpass(&setup, "(alice@other.example.com) Password: ").0, Some(1));
+    assert_eq!(run_askpass(&setup, "(alice@passphrase.example.com) Password: x").0, Some(1));
     assert_eq!(w.join().unwrap(), FifoOutcome::TimedOut);
     // the keyboard-interactive string is accepted (fresh FIFO: it is single-use)
     let (_t2, setup2) = installed(&kind);
     let w = writer(&setup2, "pw2", 10_000);
-    assert_eq!(run_askpass(&setup2, "Password: "), (Some(0), "pw2".to_string()));
+    assert_eq!(run_askpass(&setup2, "(alice@passphrase.example.com) Password: "), (Some(0), "pw2".to_string()));
     assert_eq!(w.join().unwrap(), FifoOutcome::Delivered);
     // the password prompt itself works too
     let (_t4, setup4) = installed(&kind);

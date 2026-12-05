@@ -56,7 +56,7 @@ export interface ServerStatus {
 }
 
 /** A problem with the IDE's own setup that the card must show (never silent). */
-export type ServerWarning = "knownHostsFallback";
+export type ServerWarning = "knownHostsFallback" | "signInFlagsNotSaved";
 
 export interface ServerView {
   cfg: ServerCfg;
