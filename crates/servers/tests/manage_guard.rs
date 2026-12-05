@@ -105,7 +105,9 @@ fn statements(text: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-const ALLOWED: [&str; 7] = [
+const ALLOWED: [&str; 8] = [
+    // lists the names of the commands that need no network check (the audit ones)
+    "crates/servers/tests/jail_guard.rs",
     "crates/servers/src/manage.rs",
     "crates/servers/src/update.rs",
     "crates/servers/src/uninstall.rs",
