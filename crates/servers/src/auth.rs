@@ -353,7 +353,36 @@ pub fn private_root(dir: &Path) -> Result<PathBuf, SshError> {
         let _ = std::fs::create_dir_all(parent);
     }
     crate::ssh::claim_dir(dir, uid).map_err(|e| SshError::other(format!("the folder for password sign-in is not private: {e}")))?;
+    sweep_stale(dir, STALE_AFTER);
     Ok(dir.to_path_buf())
+}
+
+/// A session folder older than this is left over from an app that crashed or was killed (a live one lasts at most [`WRITER_DEADLINE`]).
+pub const STALE_AFTER: Duration = Duration::from_secs(120);
+
+/// Removes the session folders (`a<hex>`: the helper, the FIFO, nothing else) that a crash left behind. The normal path removes a folder as soon as
+/// its writer has ended; only a process that died in between leaves one. It holds no password (the FIFO is empty or gone), but it should not pile up.
+/// Only plain folders of this shape and age are touched: a link or any other name is left alone.
+#[cfg(unix)]
+pub fn sweep_stale(root: &Path, older_than: Duration) -> usize {
+    let mut removed = 0;
+    let Ok(rd) = std::fs::read_dir(root) else { return 0 };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let looks_ours = name.len() == 17 && name.starts_with('a') && name[1..].bytes().all(|c| c.is_ascii_hexdigit());
+        let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
+        let old = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age >= older_than);
+        if !looks_ours || !meta.is_dir() || !old {
+            continue;
+        }
+        let dir = e.path();
+        let _ = std::fs::remove_file(intely_ssh_trust::askpass::fifo_path(&dir));
+        let _ = std::fs::remove_file(intely_ssh_trust::askpass::script_path(&dir));
+        if std::fs::remove_dir(&dir).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 #[cfg(not(unix))]

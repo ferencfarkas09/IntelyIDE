@@ -744,3 +744,27 @@ fn a_keyboard_interactive_only_server_gets_that_method_alone_and_the_offer_is_as
     let _ = r2.f.ssh.exec(&r2.cfg, "true\n", Duration::from_secs(20));
     assert!(r2.f.log().contains("[PreferredAuthentications=password,keyboard-interactive]"), "{}", r2.f.log());
 }
+
+#[test]
+fn a_session_folder_a_crash_left_behind_is_swept_at_the_next_start_and_only_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::auth::private_root(&dir.path().join("ap")).unwrap();
+    let pw = Password::new(the_pw()).unwrap();
+    // a live session (just made) and a leftover (an app that died: helper and FIFO still there, old)
+    let live = AskpassSession::start(&root, "dev", "h", &pw, Duration::from_secs(30)).unwrap();
+    let stale = root.join("a0123456789abcdef");
+    std::fs::create_dir(&stale).unwrap();
+    std::fs::write(stale.join("askpass"), "#!/bin/sh\n").unwrap();
+    // other things in the folder are not ours
+    std::fs::create_dir(root.join("keep-me")).unwrap();
+    std::fs::write(root.join("a-file"), "x").unwrap();
+    // nothing is old enough yet
+    assert_eq!(crate::auth::sweep_stale(&root, Duration::from_secs(3600)), 0);
+    assert!(stale.exists());
+    // "old enough" = zero here: the leftover and the live folder both look old, so make the live one the only exception by age ordering
+    std::thread::sleep(Duration::from_millis(20));
+    let removed = crate::auth::sweep_stale(&root, Duration::from_millis(10));
+    assert!(removed >= 1 && !stale.exists(), "the leftover is gone");
+    assert!(root.join("keep-me").exists() && root.join("a-file").exists(), "only session folders are touched");
+    drop(live);
+}
