@@ -3,10 +3,11 @@
 // double, not the engine: in the app the Rust side (`loops_*`) answers.
 import { TEMPLATES } from "./templates";
 import { stagesOfDef, validateDef } from "./validate";
-import type { ApprovalMode, DeliverPlan, DeliveryResult, DeliverableMeta, GateItem, InboxItem, LibraryList, LoopDef, NodeState, ReviewFlag, ReviewView, RunRow, RunState, RunView, ScriptTrustItem } from "./types";
+import type { ApprovalMode, DeliverPlan, DeliveryResult, DeliverableMeta, GateItem, InboxItem, LibraryList, LoopDef, NodeState, ReviewFlag, ReviewView, RunRow, RunState, RunView, ScriptItem, ScriptTrustItem } from "./types";
 import type { LoopsApi } from "./api";
 
-export type LoopsScenario = "empty" | "demo";
+/** `cards`: the demo plus a script that waits for its confirmation, a delivery that was interrupted, and a plan with a secret-named file and two push URLs. */
+export type LoopsScenario = "empty" | "demo" | "cards";
 
 const NOW = Date.UTC(2026, 11, 4, 9, 30, 0);
 const MIN = 60_000;
@@ -27,6 +28,24 @@ const TEXTS: Record<string, string> = {
   "tests/2": "ok  tests/retry.test.ts (4 tests)\nok  tests/client.test.ts (12 tests)\n",
   "review/1": "Looks correct. One nit: name the constant MAX_BACKOFF_MS.\n",
 };
+
+/** A stable 64-character hex string of `text` (the demo's stand-in for the backend's SHA-256). */
+function hex64(text: string): string {
+  let out = "";
+  for (let seed = 0; seed < 8; seed++) {
+    let h = (0x811c9dc5 ^ (seed * 0x9e3779b1)) >>> 0;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    out += h.toString(16).padStart(8, "0");
+  }
+  return out;
+}
+
+const ORDER: ApprovalMode[] = ["readOnly", "ask", "edit", "automatic", "bypass"];
+/** The strictest of two settings (a loop never reaches Bypass). */
+function narrowedTo(a: ApprovalMode, b: ApprovalMode): ApprovalMode {
+  const m = ORDER[Math.min(ORDER.indexOf(a), ORDER.indexOf(b))];
+  return m === "bypass" ? "automatic" : m;
+}
 
 function def(id: string): LoopDef {
   return clone(TEMPLATES.find((t) => t.id === id)!);
@@ -57,6 +76,8 @@ function baseState(d: LoopDef, runId: string, started: number, nodes: Record<str
 }
 
 interface Run {
+  /** The script step that waits for the person's confirmation (`ask` mode). */
+  askScript?: string;
   state: RunState;
   def: LoopDef;
   repoId: string;
@@ -69,14 +90,25 @@ export interface MockOptions {
   files?: DeliverPlan["files"];
   /** The default branch of the fake remote (a delivery to it needs the extra confirmation). */
   defaultBranch?: string;
+  /** The user's own approval setting (default `automatic`); `ask` makes script steps wait for a confirmation card. */
+  userMode?: ApprovalMode;
+  /** Tracked secret-named files the plan lists as `sensitive` (left out unless ticked). */
+  sensitive?: string[];
+  /** The push fails: `deliver` rejects with `deliverInterrupted` and the run stays in `delivering`. */
+  pushFails?: boolean;
+  /** What the read-only remote check finds after an interrupted delivery. */
+  remoteHas?: "commit" | "other" | "nothing";
+  /** The remote has more than one push URL. */
+  manyUrls?: boolean;
 }
 
-export function createMockLoops(scenario: LoopsScenario = "demo", opts: MockOptions = {}): LoopsApi & { _runs: Map<string, Run>; _tick(runId: string): void } {
+export function createMockLoops(scenario: LoopsScenario = "demo", options: MockOptions = {}): LoopsApi & { _runs: Map<string, Run>; _tick(runId: string): void } {
+  const opts: MockOptions = { ...(scenario === "cards" ? { sensitive: [".npmrc"], manyUrls: true, remoteHas: "other" as const, userMode: "ask" as const } : {}), ...options };
   const saved = new Map<string, LoopDef>();
   const runs = new Map<string, Run>();
   const listeners = new Set<(runId: string) => void>();
   const trusted = new Set<string>();
-  let userMode: ApprovalMode = "automatic";
+  let userMode: ApprovalMode = opts.userMode ?? "automatic";
   let counter = 0;
   const emit = (id: string) => listeners.forEach((l) => l(id));
 
@@ -133,7 +165,31 @@ export function createMockLoops(scenario: LoopsScenario = "demo", opts: MockOpti
     const s6 = baseState(d3, "r-readme-pass", t0 - 4000 * MIN, {}, { state: "cancelled" });
     runs.set(s6.runId, { state: s6, def: d3, repoId: "admin", delivery: null, error: null });
   }
-  if (scenario === "demo") seed();
+  function seedCards(): void {
+    const t0 = NOW - 2 * 60 * MIN;
+    // a script that waits for the person (Ask mode): the confirmation card shows exactly what would run
+    const d7 = def("build-and-review");
+    const tests = d7.nodes.find((n) => n.spec.type === "script")!;
+    if (tests.spec.type === "script") {
+      tests.spec.argv = ["cargo", "test", "--package", "intely-loops", "--", "--nocapture"];
+      tests.spec.env = [{ name: "LOOP_VAR_PACKAGE", value: "intely-loops" }];
+      tests.spec.writes = ["target/"];
+    }
+    const s7 = baseState(d7, "r-tests-confirm", t0, { build: node({ status: "succeeded", attempts: 1, lastOutcome: "success", tokens: 40_000, durationMs: 6 * MIN, versions: [version(1, "Added the retry helper.", t0 + 5 * MIN)] }), [tests.id]: node({ status: "running", attempts: 1 }) }, { state: "running" }, { userMode: "ask", runMode: "ask" });
+    runs.set(s7.runId, { state: s7, def: d7, repoId: "backend", delivery: null, error: null, askScript: tests.id });
+    // a delivery whose push did not finish: the person decides
+    const d8 = def("docs-update");
+    const gate8 = d8.nodes.find((n) => n.spec.type === "humanGate")!.id;
+    const deliver8 = d8.nodes.find((n) => n.spec.type === "deliver")!;
+    const nodes8: Record<string, NodeState> = {};
+    for (const n of d8.nodes) nodes8[n.id] = node({ status: "succeeded", attempts: 1, lastOutcome: n.id === gate8 ? "approved" : "success", tokens: n.spec.type === "agent" ? 30_000 : 0, durationMs: 5 * MIN, versions: n.spec.type === "agent" || n.spec.type === "script" ? [version(1, "Updated docs/loops.md.", t0 + 10 * MIN)] : [] });
+    nodes8[deliver8.id] = node({ status: "waitingDeliver" });
+    const from8 = deliver8.spec.type === "deliver" ? deliver8.spec.from : "";
+    const s8 = baseState(d8, "r-docs-interrupted", t0 - 10 * MIN, nodes8, { state: "running" }, { inputs: { topic: "The delivery notes" }, delivering: "dq2", pendingDeliver: { requestId: "dq2", runId: "r-docs-interrupted", nodeId: deliver8.id, title: "Update the delivery notes", fromStep: from8, version: 1, contentHash: "b".repeat(64), summary: "Updated docs/loops.md.", createdMs: t0 + 20 * MIN } });
+    runs.set(s8.runId, { state: s8, def: d8, repoId: "backend", delivery: null, error: null });
+  }
+  if (scenario === "demo" || scenario === "cards") seed();
+  if (scenario === "cards") seedCards();
 
   const gateItem = (r: Run, nodeId: string): GateItem => {
     const n = r.def.nodes.find((x) => x.id === nodeId)!;
@@ -143,11 +199,30 @@ export function createMockLoops(scenario: LoopsScenario = "demo", opts: MockOpti
     });
     return { kind: "gate", requestId: `g-${r.state.runId}-${nodeId}`, runId: r.state.runId, nodeId, message: n.spec.type === "humanGate" ? n.spec.message : "", steps };
   };
+  const scriptItem = (r: Run, nodeId: string): ScriptItem => {
+    const n = r.def.nodes.find((x) => x.id === nodeId)!;
+    const sp = n.spec.type === "script" ? n.spec : { argv: [], stdin: undefined, env: [], timeoutSecs: 0, writes: [] };
+    const attempt = r.state.nodes[nodeId].attempts;
+    return {
+      kind: "script",
+      hash: hex64(`${r.state.runId}/${nodeId}/${attempt}/${JSON.stringify(sp)}`),
+      runId: r.state.runId,
+      nodeId,
+      argv: sp.argv,
+      stdin: sp.stdin ?? null,
+      env: [...sp.env.map((e): [string, string] => [e.name, e.value]), ["LOOP_RUN_ID", r.state.runId], ["LOOP_NODE_ID", nodeId], ["LOOP_ATTEMPT", String(attempt)]],
+      timeoutSecs: sp.timeoutSecs,
+      mode: r.state.runMode,
+      writes: sp.writes,
+      attempt,
+    };
+  };
   const inbox = (): InboxItem[] => {
     const out: InboxItem[] = [];
     for (const r of runs.values()) {
       if (r.state.status.state !== "running" && r.state.status.state !== "paused") continue;
       for (const n of r.def.nodes) if (r.state.nodes[n.id]?.status === "waitingGate") out.push(gateItem(r, n.id));
+      if (r.askScript) out.push(scriptItem(r, r.askScript));
     }
     return out;
   };
@@ -162,7 +237,7 @@ export function createMockLoops(scenario: LoopsScenario = "demo", opts: MockOpti
   /** Lets the run take its next step (demo autoplay and tests): the running step ends, the next one starts or a gate opens. */
   function tick(runId: string): void {
     const r = get(runId);
-    if (r.state.status.state !== "running") return;
+    if (r.state.status.state !== "running" || r.askScript) return;
     const d = r.def;
     const cur = d.nodes.find((n) => r.state.nodes[n.id].status === "running" || r.state.nodes[n.id].status === "ready");
     if (!cur) return;
@@ -192,25 +267,35 @@ export function createMockLoops(scenario: LoopsScenario = "demo", opts: MockOpti
     } else {
       s.status = "running";
       s.attempts += 1;
+      r.askScript = n.spec.type === "script" && r.state.runMode === "ask" ? id : undefined;
     }
   }
 
-  function planOf(r: Run, target?: string): DeliverPlan {
+  function planOf(r: Run, target?: string, confirmSensitive: string[] = []): DeliverPlan {
     const t = target?.trim() || `loop/${r.state.runId}`;
+    const sensitive = opts.sensitive ?? [];
+    const ticked = sensitive.filter((x) => confirmSensitive.includes(x));
+    const all = [...files.map((f) => ({ ...f })), ...ticked.map((path) => ({ path, status: "M" as const }))];
+    const urls = ["https://***@github.com/ferencfarkas09/IntelyIDE.git", ...(opts.manyUrls ? ["https://***@mirror.example.invalid/ferencfarkas09/IntelyIDE.git"] : [])];
     return {
       repoId: r.repoId,
       remote: "origin",
-      remoteUrl: "https://github.com/ferencfarkas09/IntelyIDE.git",
+      remoteUrl: urls[0],
+      remoteUrls: urls,
       sourceBranch: `loop/${r.state.runId}`,
       targetBranch: t,
       currentBranch: "feature/orders",
       defaultBranch,
       needsProtectedConfirm: t === defaultBranch || t === "master" || t.startsWith("release/"),
-      message: `${r.state.pendingDeliver?.title ?? "Loop result"}\n\nDelivered from a loop run (${r.def.id}, run ${r.state.runId}).`,
-      files: files.map((f) => ({ ...f })),
-      blocked: [".env.local"],
-      diffstat: { files: files.length, insertions: 142, deletions: 7 },
-      planHash: `plan-${r.state.runId}-${t}-${files.length}`,
+      message: `${r.state.pendingDeliver?.title ?? "Loop result"}\n\nDelivered from a loop run (${r.def.id}, run ${r.state.runId}).\n\nSigned-off-by: Demo User <demo@example.invalid>`,
+      files: all,
+      blocked: [".env.local", ...sensitive.filter((x) => !ticked.includes(x))],
+      sensitive,
+      signedOffBy: "Demo User <demo@example.invalid>",
+      unsigned: true,
+      hooksSkipped: true,
+      diffstat: { files: all.length, insertions: 142, deletions: 7 },
+      planHash: `plan-${r.state.runId}-${t}-${all.length}-${ticked.join("+")}`,
     };
   }
 
@@ -255,22 +340,22 @@ export function createMockLoops(scenario: LoopsScenario = "demo", opts: MockOpti
         summary: { id: parsed.id, name: parsed.name, description: parsed.description, approval: parsed.approval, budget: parsed.budget, agents, scripts, gates: parsed.nodes.filter((n) => n.spec.type === "humanGate").length, joins: parsed.nodes.filter((n) => n.spec.type === "join").length, delivers: parsed.nodes.filter((n) => n.spec.type === "deliver").length, inputs: parsed.inputs.map((i) => i.id), maxReturns: parsed.edges.reduce((a, e) => a + (e.kind === "return" ? (e.maxAttempts ?? 0) : 0), 0), stages: stagesOfDef(parsed) ?? [], flags: flags },
       };
     },
-    needsTrust: async (d): Promise<ScriptTrustItem[]> =>
+    needsTrust: async (d, repoId): Promise<ScriptTrustItem[]> =>
       d.nodes.flatMap((n) => {
         if (n.spec.type !== "script") return [];
-        const hash = `${d.id}/${n.id}/${n.spec.argv.join(" ")}/${n.spec.timeoutSecs}`;
-        return trusted.has(hash) ? [] : [{ nodeId: n.id, argv: n.spec.argv, stdin: n.spec.stdin ?? null, envNames: n.spec.env.map((e) => e.name), timeoutSecs: n.spec.timeoutSecs, hash, firstTime: true }];
+        const hash = hex64(`${repoId}/${d.id}/${n.id}/${JSON.stringify([n.spec.argv, n.spec.stdin ?? null, n.spec.env, n.spec.timeoutSecs, d.approval, n.spec.writes])}`);
+        return trusted.has(hash) ? [] : [{ nodeId: n.id, argv: n.spec.argv, stdin: n.spec.stdin ?? null, env: n.spec.env.map((e) => ({ name: e.name, value: e.value })), timeoutSecs: n.spec.timeoutSecs, mode: d.approval, writes: n.spec.writes, files: [], hash, firstTime: true }];
       }),
     userMode: async () => userMode,
     start: async (d, inputs, repoId, confirmed) => {
-      const need = await api.needsTrust(d);
+      const need = await api.needsTrust(d, repoId);
       for (const [, h] of confirmed) trusted.add(h);
       const still = need.filter((x) => !confirmed.some(([, h]) => h === x.hash));
       if (still.length) throw { code: "needsTrust", message: "scripts need to be trusted first", detail: JSON.stringify(still) };
       const r = validateDef(d);
       if (!r.ok) throw { code: "loopsEngine", message: "the loop is not valid" };
       const id = `r-${(++counter).toString(36).padStart(4, "0")}`;
-      const state = baseState(d, id, NOW, {}, { state: "running" }, { inputs, userMode, runMode: userMode });
+      const state = baseState(d, id, NOW, {}, { state: "running" }, { inputs, userMode, runMode: narrowedTo(userMode, d.approval) });
       runs.set(id, { state, def: clone(d), repoId, delivery: null, error: null });
       openStep(runs.get(id)!, d.nodes[0].id);
       emit(id);
@@ -347,27 +432,64 @@ export function createMockLoops(scenario: LoopsScenario = "demo", opts: MockOpti
       }
       touch(r);
     },
-    answerScript: async () => undefined,
-    deliverPlan: async (id, target) => {
+    answerScript: async (hash, allow) => {
+      const item = inbox().find((i): i is ScriptItem => i.kind === "script" && i.hash === hash);
+      if (!item) throw { code: "notFound", message: "no such question is waiting" };
+      const r = get(item.runId);
+      r.askScript = undefined;
+      if (allow) tick(r.state.runId);
+      else {
+        const s = r.state.nodes[item.nodeId];
+        s.status = "failed";
+        s.lastOutcome = "failure";
+        s.error = "the person did not confirm this script";
+        r.state.status = { state: "failed", node: item.nodeId, reason: "unhandled" };
+      }
+      touch(r);
+    },
+    deliverPlan: async (id, target, confirmSensitive) => {
       const r = get(id);
       if (!r.state.pendingDeliver) throw { code: "invalid", message: "no delivery is waiting" };
-      return planOf(r, target);
+      return planOf(r, target, confirmSensitive);
     },
-    deliver: async (id, planHash, target, confirmProtected) => {
+    deliver: async (id, planHash, target, confirmProtected, confirmSensitive) => {
       const r = get(id);
-      const p = planOf(r, target);
+      const p = planOf(r, target, confirmSensitive);
       if (p.planHash !== planHash) throw { code: "deliverPlanChanged", message: "the files or the target changed since the confirmation was shown" };
       if (p.needsProtectedConfirm && confirmProtected !== p.targetBranch) throw { code: "deliverRefused", message: `'${p.targetBranch}' is a live branch: type its exact name to confirm the push` };
+      if (opts.pushFails) {
+        // the push failed: the remote may hold the commit, so the run stays in `delivering`
+        r.state.delivering = r.state.pendingDeliver?.requestId ?? "dq";
+        touch(r);
+        throw { code: "deliverInterrupted", message: "git push: connection timed out" };
+      }
       r.state.pendingDeliver = null;
       const nodeId = r.def.nodes.find((n) => r.state.nodes[n.id].status === "waitingDeliver")!.id;
       r.state.nodes[nodeId].status = "succeeded";
       r.state.nodes[nodeId].lastOutcome = "success";
       r.state.status = { state: "done" };
-      r.delivery = { branch: p.targetBranch, commit: "c0ffee1234ab", remoteUrl: p.remoteUrl, compareUrl: `https://github.com/ferencfarkas09/IntelyIDE/compare/${defaultBranch}...${p.targetBranch}?expand=1` };
+      r.delivery = { branch: p.targetBranch, commit: "c0ffee1234ab", remoteUrl: p.remoteUrl, remoteUrls: p.remoteUrls, compareUrl: `https://github.com/ferencfarkas09/IntelyIDE/compare/${defaultBranch}...${p.targetBranch}?expand=1` };
       touch(r);
       return r.delivery;
     },
-    resolveDelivery: async () => undefined,
+    deliveryCheck: async (id) => {
+      const r = get(id);
+      if (!r.state.delivering) throw { code: "deliverRefused", message: "this IDE has no record of a push for this run" };
+      const has = opts.remoteHas ?? "nothing";
+      return { remote: "origin", targetBranch: `loop/${r.state.runId}`, remoteCommit: has === "commit" ? "c0ffee1234ab5678" : has === "other" ? "badc0de99887766" : null, localCommit: "c0ffee1234ab5678", delivered: has === "commit" };
+    },
+    resolveDelivery: async (id, decision) => {
+      const r = get(id);
+      if (!r.state.delivering) throw { code: "noDelivery", message: "no delivery is waiting" };
+      r.state.delivering = null;
+      if (decision !== "notDelivered") {
+        r.state.pendingDeliver = null;
+        const nodeId = r.def.nodes.find((n) => r.state.nodes[n.id].status === "waitingDeliver")!.id;
+        r.state.nodes[nodeId].status = decision === "delivered" ? "succeeded" : "failed";
+        r.state.status = decision === "delivered" ? { state: "done" } : { state: "failed", node: nodeId, reason: "deliverDeclined" };
+      }
+      touch(r);
+    },
     onChanged: (cb) => {
       listeners.add(cb);
       return () => void listeners.delete(cb);

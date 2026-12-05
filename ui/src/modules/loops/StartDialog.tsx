@@ -4,6 +4,7 @@ import { repos } from "../../store/workspace";
 import { Button, Checkbox, Dialog, Select, TextArea, TriangleAlert, Icon } from "../../ui-kit";
 import { loopsApi } from "./api";
 import { MODE_CHOICES } from "./logic";
+import { ScriptFacts } from "./ScriptFacts";
 import type { ApprovalMode, LoopDef, LoopsError, ScriptTrustItem } from "./types";
 
 /** The strictest of the user's setting and the loop's, as the engine computes it (a loop never reaches Bypass). */
@@ -31,17 +32,27 @@ export function StartDialog(props: { open: boolean; def: LoopDef | undefined; on
   createEffect(
     on(
       () => [props.open, props.def] as const,
-      async ([open, def]) => {
+      ([open, def]) => {
         if (!open || !def) return;
         setRepoId(repos()[0]?.id);
         setValues(Object.fromEntries(def.inputs.map((i) => [i.id, i.default ?? ""])));
         setTicked({});
         setError(undefined);
+      },
+    ),
+  );
+  // what a script is trusted as depends on the repository (the files its command starts), so the list follows the choice
+  createEffect(
+    on(
+      () => [props.open, props.def, repoId()] as const,
+      async ([open, def, repo]) => {
+        if (!open || !def || !repo) return setTrust([]);
         try {
-          setTrust(await loopsApi().needsTrust(def));
+          setTrust(await loopsApi().needsTrust(def, repo));
         } catch {
           setTrust([]);
         }
+        setTicked({});
       },
     ),
   );
@@ -99,9 +110,8 @@ export function StartDialog(props: { open: boolean; def: LoopDef | undefined; on
               {(x) => (
                 <div class="loops-trust__item">
                   <p><code>{x.nodeId}</code> <Show when={!x.firstTime}><span class="loops-changed">{t("loops.trust.changed")}</span></Show></p>
-                  <pre class="perm__code ui-mono ui-selectable" aria-label={t("loops.trust.command")}>{x.argv.join(" ")}</pre>
-                  <Show when={x.stdin}><pre class="perm__code ui-mono ui-selectable" aria-label={t("loops.trust.stdin")}>{x.stdin}</pre></Show>
-                  <Show when={x.envNames.length}><p class="loops-hint">{t("loops.trust.env", { names: x.envNames.join(", ") })}</p></Show>
+                  <ScriptFacts argv={x.argv} stdin={x.stdin} env={x.env} mode={x.mode} writes={x.writes} timeoutSecs={x.timeoutSecs} files={x.files} />
+                  <p class="loops-hint">{t("loops.script.hash")} <code class="loops-mono ui-selectable">{x.hash}</code></p>
                   <Checkbox checked={!!ticked()[x.hash]} onChange={(c) => setTicked({ ...ticked(), [x.hash]: c })} label={t("loops.trust.confirm", { step: x.nodeId })} />
                 </div>
               )}

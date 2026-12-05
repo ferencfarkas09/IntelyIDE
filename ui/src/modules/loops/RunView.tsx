@@ -6,6 +6,7 @@ import { diffLines } from "../../components/chat/diffLines";
 import { loopsApi } from "./api";
 import { DeliverPanel } from "./DeliverPanel";
 import { GateCard } from "./GateCard";
+import { ScriptCard } from "./ScriptCard";
 import { canDeliver, duration, isTerminal, maxAttempts, nodeLabel, pillOf, progress, returnReason, stagesOf, stateOf, tokens, versionName, waitingStep, type Pill } from "./logic";
 import type { Node, NodeType, RunView as View } from "./types";
 
@@ -77,8 +78,8 @@ export function RunView(props: { runId: string; onChanged?: () => void }) {
     }
   };
   const jump = () => {
-    const w = view()?.needsYou.find((i) => i.kind === "gate") ?? undefined;
-    const el = w ? document.getElementById(`loops-gate-${w.requestId}`) : document.getElementById("loops-deliver");
+    const w = view()?.needsYou[0];
+    const el = w ? document.getElementById(w.kind === "gate" ? `loops-gate-${w.requestId}` : `loops-script-${w.hash}`) : document.getElementById("loops-deliver");
     el?.scrollIntoView?.({ block: "nearest" });
     (el?.querySelector<HTMLElement>("[data-primary], button") ?? el)?.focus?.({ preventScroll: true });
   };
@@ -119,13 +120,15 @@ export function RunView(props: { runId: string; onChanged?: () => void }) {
             <Show when={v().needsYou.length || waiting()}>
               <div class="loops-needs" role="status" data-testid="loops-needs">
                 <Icon icon={CircleAlert} size={16} />
-                <span>{t("loops.needs.waiting", { step: nodeLabel(byId(waiting() ?? def().nodes[0].id)) })}</span>
+                <span>{t("loops.needs.waiting", { step: nodeLabel(byId(v().needsYou[0]?.nodeId ?? waiting() ?? def().nodes[0].id)) })}</span>
                 <Button size="sm" variant="secondary" onClick={jump}>{t("loops.needs.jump")}</Button>
               </div>
             </Show>
 
-            <For each={v().needsYou.filter((i) => i.kind === "gate")}>
-              {(g) => g.kind === "gate" && (
+            <For each={v().needsYou}>
+              {(g) => g.kind === "script" ? (
+                <ScriptCard item={g} title={nodeLabel(byId(g.nodeId))} onAnswer={(allow) => act(() => loopsApi().answerScript(g.hash, allow))} />
+              ) : (
                 <GateCard item={g} title={nodeLabel(byId(g.nodeId))} onOpen={(s, ver) => void open(s, ver)} onAnswer={(approve, note) => act(() => loopsApi().answerGate(g.requestId, approve, note || undefined))} />
               )}
             </For>

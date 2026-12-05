@@ -118,7 +118,10 @@ pub fn script_identity(def: &LoopDef, spec: &ScriptSpec, repo: &Path) -> ScriptI
             })
             .collect(),
         timeout_secs: spec.timeout_secs,
-        mode: format!("{:?}", def.approval),
+        mode: serde_json::to_value(def.approval)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default(),
         writes: spec.writes.clone(),
         files,
     }
@@ -449,6 +452,23 @@ mod tests {
         let h = hash_of(&d, r.path());
         std::fs::write(outside.path().join("x.sh"), "2").unwrap();
         assert_eq!(hash_of(&d, r.path()), h);
+    }
+
+    #[test]
+    fn the_mode_is_shown_as_the_loop_file_spells_it() {
+        let r = repo();
+        let t = TrustStore::new(&r.path().join("x"));
+        let item = &t.needing_trust(&def_with_script(&["make"]), r.path())[0];
+        assert!(
+            ["readOnly", "ask", "edit", "automatic"].contains(&item.identity.mode.as_str()),
+            "{}",
+            item.identity.mode
+        );
+        let json = serde_json::to_value(item).unwrap();
+        assert_eq!(json["argv"], serde_json::json!(["make"]));
+        assert!(
+            json["env"].is_array() && json["files"].is_array() && json["timeoutSecs"].is_number()
+        );
     }
 
     #[test]
