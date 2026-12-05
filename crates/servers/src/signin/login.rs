@@ -2,14 +2,12 @@
 
 use std::time::Duration;
 
-use intely_ssh_trust::knownhosts as kh;
 use serde::Serialize;
 
 use super::{ManageError, Result};
 use crate::auth::Password;
 use crate::cfg::ServerCfg;
 use crate::probe::ServerStatus;
-use crate::quote::sh_quote;
 use crate::ssh::{Ssh, SshError, SshErrorKind};
 
 /// What a server card shows; every one except `Connected` has a recovery action.

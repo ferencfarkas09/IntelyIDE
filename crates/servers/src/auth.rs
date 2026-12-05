@@ -92,10 +92,23 @@ pub fn forget_password(vault: &dyn PasswordVault, flags: &SignInFlags, server_id
 }
 
 /// The servers that need a sign-in, kept in memory and (when a path is given) in a small file of ids, so a restart does not forget them.
+///
+/// The memory is the latch for the life of the process: a flag that could not be written to the file still holds until the app quits, and the failed
+/// write is not silent ([`SignInFlags::persist_problem`], also printed). A file that exists but cannot be read is not "no server needs a sign-in": until
+/// the person signs in to a server again, every password server counts as needing one (fail closed).
 #[derive(Debug, Default)]
 pub struct SignInFlags {
     path: Option<PathBuf>,
-    ids: Mutex<BTreeSet<String>>,
+    state: Mutex<FlagState>,
+    problem: Mutex<Option<String>>,
+}
+
+#[derive(Debug, Default)]
+struct FlagState {
+    ids: BTreeSet<String>,
+    /// The file could not be read: everything needs a sign-in except what the person signed in to since.
+    unknown: bool,
+    cleared: BTreeSet<String>,
 }
 
 impl SignInFlags {
@@ -103,17 +116,30 @@ impl SignInFlags {
         Self::default()
     }
 
-    /// Reads `path` (a missing or unreadable file is "none"); every change is written back. Ids that are not valid server ids are dropped.
+    /// Reads `path` (a missing file is "none"; one that exists but cannot be read is "all", see above); every change is written back. Ids that are not
+    /// valid server ids are dropped.
     pub fn persisted(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let ids = std::fs::read_to_string(&path)
-            .map(|t| t.lines().map(str::trim).filter(|l| crate::cfg::validate_id(l).is_ok()).map(str::to_string).collect())
-            .unwrap_or_default();
-        Self { path: Some(path), ids: Mutex::new(ids) }
+        let mut state = FlagState::default();
+        match std::fs::read_to_string(&path) {
+            Ok(t) => state.ids = t.lines().map(str::trim).filter(|l| crate::cfg::validate_id(l).is_ok()).map(str::to_string).collect(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                state.unknown = true;
+                eprintln!("servers: the sign-in flags could not be read ({e}); every password server needs a sign-in until you sign in to it again");
+            }
+        }
+        Self { path: Some(path), state: Mutex::new(state), problem: Mutex::new(None) }
     }
 
     pub fn is_set(&self, id: &str) -> bool {
-        self.ids.lock().unwrap_or_else(PoisonError::into_inner).contains(id)
+        let s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        s.ids.contains(id) || (s.unknown && !s.cleared.contains(id))
+    }
+
+    /// Why the last change could not be written to the file (the flag still holds in memory until the app quits), if it could not.
+    pub fn persist_problem(&self) -> Option<String> {
+        self.problem.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Returns true when the flag changed.
@@ -121,15 +147,30 @@ impl SignInFlags {
         if crate::cfg::validate_id(id).is_err() {
             return false;
         }
-        let mut ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
-        let changed = if needed { ids.insert(id.to_string()) } else { ids.remove(id) };
-        if changed {
+        let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let was = s.ids.contains(id) || (s.unknown && !s.cleared.contains(id));
+        if needed {
+            s.ids.insert(id.to_string());
+            s.cleared.remove(id);
+        } else {
+            s.ids.remove(id);
+            s.cleared.insert(id.to_string());
+        }
+        let changed = was != needed;
+        if changed || (needed && s.unknown) {
             if let Some(p) = &self.path {
-                let text: String = ids.iter().map(|i| format!("{i}\n")).collect();
-                // best effort: the flag in memory is what counts for this run, the file only carries it over a restart
+                let text: String = s.ids.iter().map(|i| format!("{i}\n")).collect();
                 let tmp = p.with_extension("tmp");
-                if std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, p)).is_err() {
-                    let _ = std::fs::remove_file(&tmp);
+                let written = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, p));
+                let mut problem = self.problem.lock().unwrap_or_else(PoisonError::into_inner);
+                match written {
+                    Ok(()) => *problem = None,
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&tmp);
+                        let why = format!("the sign-in flags could not be saved ({e}); a restart would forget which servers need a sign-in");
+                        eprintln!("servers: {why}");
+                        *problem = Some(why);
+                    }
                 }
             }
         }

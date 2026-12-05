@@ -105,7 +105,9 @@ fn a_password_server_logs_in_with_one_attempt_and_the_password_is_in_no_argument
     assert_eq!(out.stdout_text().trim(), "hello");
     let log = r.f.log();
     assert!(log.contains("[BatchMode=no]") && log.contains("[NumberOfPasswordPrompts=1]") && log.contains("[PubkeyAuthentication=no]") && log.contains("[ConnectionAttempts=1]"), "{log}");
-    assert!(log.contains("[PreferredAuthentications=password,keyboard-interactive]"), "{log}");
+    // the server offers `password`: that is the one method tried, so one wrong password could cost it one failed login, not two
+    assert!(log.contains("[PreferredAuthentications=password]") && !log.contains("[PreferredAuthentications=password,keyboard-interactive]"), "{log}");
+    assert_eq!(log.matches("[PreferredAuthentications=none]").count(), 1, "the offer was asked once, without a credential: {log}");
     // the alias pinned for an entry with a port is what ssh prints in its prompt
     assert!(log.contains("[HostKeyAlias=big.example.com]"), "{log}");
     assert!(log.contains("ASKPASS try=1 rc=0") && !log.contains("try=2"), "{log}");
@@ -641,4 +643,104 @@ fn an_identity_file_cannot_carry_what_a_shell_expands_or_chains() {
     for ok in ["/home/me/.ssh/id_ed25519", "/Users/me/Library/Application Support/x/id", "C:\\Users\\me\\.ssh\\id", "/s/a b/%d/id"] {
         assert!(crate::cfg::validate_identity_file(ok).is_ok(), "{ok}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// One attempt, across threads and across every way to start ssh
+// ---------------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn concurrent_first_logins_with_a_wrong_password_make_exactly_one_attempt() {
+    let r = rig(Some("not the password of this server"));
+    r.f.slow_login();
+    let ssh = Arc::new(r.f.ssh.clone());
+    let handles: Vec<_> = (0..8)
+        .map(|i| {
+            let (ssh, cfg) = (ssh.clone(), r.cfg.clone());
+            std::thread::spawn(move || {
+                // a health poll, a probe, a repo scan, a run start ...: different ways in, one server
+                if i % 2 == 0 {
+                    ssh.exec(&cfg, "true\n", Duration::from_secs(20))
+                } else {
+                    ssh.exec_with(&cfg, "true", b"", Duration::from_secs(20), 1024)
+                }
+            })
+        })
+        .collect();
+    let errs: Vec<_> = handles.into_iter().map(|h| h.join().unwrap().unwrap_err().kind).collect();
+    assert_eq!(errs.iter().filter(|k| **k == SshErrorKind::Auth).count(), 1, "{errs:?}");
+    assert_eq!(errs.iter().filter(|k| **k == SshErrorKind::NeedsSignIn).count(), 7, "{errs:?}");
+    assert_eq!(r.f.starts(), 1, "ssh was started once");
+    assert_eq!(r.f.log().matches("ASKPASS try=").count(), 1, "the wrong password was offered once");
+    assert!(r.creds.needs_sign_in("big"));
+}
+
+#[test]
+fn after_a_working_login_commands_are_not_serialised_any_more() {
+    let r = rig(Some(the_pw()));
+    assert!(r.f.ssh.first_login_guard(&r.cfg).is_some(), "the first login holds the gate");
+    r.f.ssh.exec(&r.cfg, "true\n", Duration::from_secs(20)).unwrap();
+    assert!(r.f.ssh.first_login_guard(&r.cfg).is_none(), "once a login worked nobody waits");
+    // a key server never uses the gate
+    let key = ServerCfg { auth: AuthMode::Key, ..r.cfg.clone() };
+    assert!(r.f.ssh.first_login_guard(&key).is_none());
+}
+
+#[test]
+fn a_refused_login_of_the_sidecar_start_latches_needs_sign_in() {
+    let r = rig(Some("wrong"));
+    // `Ssh::command` only builds the command: the caller starts it, and tells ssh what its stderr said
+    let _guard = r.f.ssh.first_login_guard(&r.cfg);
+    let _cmd = r.f.ssh.command(&r.cfg, "node sidecar").unwrap();
+    r.f.ssh.note_start_failure(&r.cfg, "dev@big.example.com: Permission denied (publickey,password,keyboard-interactive).");
+    assert!(r.creds.needs_sign_in("big"));
+    assert_eq!(r.f.ssh.command(&r.cfg, "node sidecar").unwrap_err().kind, SshErrorKind::NeedsSignIn);
+    // another failure is not a refused password
+    let r2 = rig(Some("wrong"));
+    r2.f.ssh.note_start_failure(&r2.cfg, "ssh: connect to host big.example.com port 22: Connection refused");
+    assert!(!r2.creds.needs_sign_in("big"));
+}
+
+#[test]
+fn a_flag_that_cannot_be_written_still_holds_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let flags = SignInFlags::persisted(dir.path().join("no-such-folder").join("signin.txt"));
+    assert!(flags.persist_problem().is_none());
+    assert!(flags.set("big", true));
+    assert!(flags.is_set("big"), "the latch holds for the life of the process");
+    assert!(flags.persist_problem().is_some_and(|p| p.contains("could not be saved")), "{:?}", flags.persist_problem());
+    // a later successful write clears the warning
+    std::fs::create_dir(dir.path().join("no-such-folder")).unwrap();
+    flags.set("other", true);
+    assert!(flags.persist_problem().is_none());
+}
+
+#[test]
+fn an_unreadable_flag_file_means_every_server_needs_a_sign_in_until_signed_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("signin.txt");
+    std::fs::create_dir(&path).unwrap(); // exists, cannot be read as a file
+    let flags = SignInFlags::persisted(&path);
+    assert!(flags.is_set("big") && flags.is_set("other"), "fail closed");
+    flags.set("big", false);
+    assert!(!flags.is_set("big") && flags.is_set("other"));
+}
+
+#[test]
+fn a_keyboard_interactive_only_server_gets_that_method_alone_and_the_offer_is_asked_once() {
+    let r = rig(Some(the_pw()));
+    r.f.offer_methods("publickey,keyboard-interactive");
+    for _ in 0..3 {
+        // (the fake only takes a password at the `password` prompt text; what counts here is which method ssh is told to use)
+        let _ = r.f.ssh.exec(&r.cfg, "true\n", Duration::from_secs(20));
+        r.creds.set_needs_sign_in("big", false);
+    }
+    let log = r.f.log();
+    assert!(log.contains("[PreferredAuthentications=keyboard-interactive]") && !log.contains("[PreferredAuthentications=password"), "{log}");
+    assert_eq!(log.matches("[PreferredAuthentications=none]").count(), 1, "asked once per server and process: {log}");
+    // a server that says nothing useful keeps both methods
+    let r2 = rig(Some(the_pw()));
+    r2.f.offer_methods("something-odd");
+    let _ = r2.f.ssh.exec(&r2.cfg, "true\n", Duration::from_secs(20));
+    assert!(r2.f.log().contains("[PreferredAuthentications=password,keyboard-interactive]"), "{}", r2.f.log());
 }

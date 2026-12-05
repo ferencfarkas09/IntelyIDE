@@ -2121,6 +2121,9 @@ impl Inner {
     fn ensure_remote_sidecar(&self, loc: &str) -> Result<(Arc<Sidecar>, remote::RemoteEnv), EngineError> {
         let registry = self.cfg.servers.clone().ok_or_else(|| err("serversUnavailable", "servers are not available in this build"))?;
         let (scfg, _status, paths) = registry.ready(loc).map_err(|e| err("serverNotReady", e.message()))?;
+        // the first login of a password server is one attempt for the whole app: held until the sidecar has said hello (or not), so a poll, a probe or
+        // a second run start that comes in meanwhile waits and then finds "Needs sign-in" instead of trying the same password again
+        let _first_login = registry.ssh().first_login_guard(&scfg);
         // the machine this connection is for: a server whose address or port was edited meanwhile is another machine
         let target = format!("{}|{}", scfg.destination, scfg.port.map(|p| p.to_string()).unwrap_or_default());
         let mut stale: Option<Arc<Sidecar>> = None;
@@ -2178,8 +2181,11 @@ impl Inner {
         if spawned.wait_hello(Duration::from_secs(45)).is_none() {
             spawned.signal(crate::sidecar::SIGKILL);
             let tail = spawned.stderr_tail();
+            // (a refused password sets "Needs sign-in" here, like for every other ssh of the server)
+            registry.ssh().note_start_failure(&scfg, &tail);
             return Err(err("sidecarStart", format!("the agent sidecar on {} did not start{}", scfg.name, if tail.is_empty() { String::new() } else { format!(": {tail}") })));
         }
+        registry.ssh().note_login_ok(&scfg);
         Ok((spawned, remote::RemoteEnv { cfg: scfg, paths, registry }))
     }
 
