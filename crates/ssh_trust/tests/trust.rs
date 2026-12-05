@@ -344,3 +344,83 @@ fn a_path_is_given_to_ssh_quoted_and_with_tokens_escaped() {
         assert!(quoted_path(Path::new(bad)).is_err(), "{bad:?}");
     }
 }
+
+// ---- M1b additions ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn quoted_path_takes_unix_and_windows_drive_paths_and_nothing_else() {
+    use intely_ssh_trust::quoted_path;
+    let q = |s: &str| quoted_path(Path::new(s)).map_err(|e| e.message);
+    assert_eq!(q("/data/servers_known_hosts").unwrap(), "\"/data/servers_known_hosts\"");
+    assert_eq!(q("/d/%d x/kh").unwrap(), "\"/d/%%d x/kh\"");
+    // Windows: forward slashes, so no backslash is left for ssh_config to read as an escape
+    assert_eq!(q("C:\\Users\\me\\AppData\\Roaming\\IntelyIDE\\kh").unwrap(), "\"C:/Users/me/AppData/Roaming/IntelyIDE/kh\"");
+    assert_eq!(q("d:/x y/kh").unwrap(), "\"d:/x y/kh\"");
+    for bad in ["\\\\server\\share\\kh", "C:kh", "C:", "rel/kh", "~/kh", "/d/a\"b", "/d/a'b", "/d/a\\b", "/d/a\nb", "/d/a\0b", "C:\\a\"b", "C:\\a\tb", ""] {
+        assert!(q(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn the_app_file_is_read_without_a_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("kh");
+    let (t1, b1) = ed_key(1);
+    let (t2, b2) = ed_key(2);
+    let l1 = kh::known_hosts_line("build.example.test", 22, &t1, &b1).unwrap();
+    let l2 = kh::known_hosts_line("build.example.test", 2222, &t2, &b2).unwrap();
+    // a hostile or foreign line is ignored: wildcard, marker, hashed name, a key whose blob does not match its type
+    let junk = format!("* {t1} {b1}\n@cert-authority build.example.test {t1} {b1}\n|1|abc|def {t1} {b1}\nbuild.example.test ssh-rsa {b1}\n");
+    std::fs::write(&f, format!("{junk}{l1}{l2}")).unwrap();
+    let a = kh::read_app_entries(&f, "build.example.test", 22);
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0], kh::parse_key(&t1, &b1).unwrap());
+    let b = kh::read_app_entries(&f, "BUILD.example.test", 2222);
+    assert_eq!(b.len(), 1);
+    assert_eq!(b[0].fingerprint, kh::parse_key(&t2, &b2).unwrap().fingerprint);
+    assert!(kh::read_app_entries(&f, "other.example.test", 22).is_empty());
+    assert!(kh::read_app_entries(&dir.path().join("missing"), "build.example.test", 22).is_empty());
+    assert!(kh::read_app_entries(&f, "-oProxyCommand=x", 22).is_empty());
+}
+
+fn box_of(row: &str) -> Vec<String> {
+    // the shape OpenSSH prints: 17 columns in a frame, 9 rows
+    let mut v = vec![format!("+{:-<17}+", "---[ED25519 256]")];
+    for _ in 0..9 {
+        v.push(format!("|{row:<17}|"));
+    }
+    v.push(format!("+{:-<17}+", "----[SHA256]"));
+    v
+}
+
+#[test]
+fn randomart_is_taken_only_when_it_is_a_clean_box() {
+    let v = box_of("   .o+ *");
+    let text = format!("256 SHA256:x host (ED25519)\n{}\n\n", v.join("\n"));
+    let got = kh::parse_randomart(&text).unwrap();
+    assert_eq!(got.lines().count(), 11);
+    assert_eq!(got.lines().next().unwrap(), v[0]);
+    // hostile or malformed: no picture, a control character, a longer row, too few rows
+    assert!(kh::parse_randomart("no picture").is_none());
+    assert!(kh::parse_randomart(&format!("{}\n", box_of("\u{1b}[31mred").join("\n"))).is_none());
+    let mut long = box_of("a");
+    long[3].push('x');
+    assert!(kh::parse_randomart(&long.join("\n")).is_none());
+    assert!(kh::parse_randomart(&box_of("a")[..9].join("\n")).is_none());
+}
+
+#[test]
+fn a_public_key_line_has_a_fingerprint_and_keygen_args_are_checked() {
+    let (t, b) = ed_key(7);
+    let line = format!("{t} {b} intelyide-big");
+    let k = kh::public_key_fingerprint(&line).unwrap();
+    assert!(k.fingerprint.starts_with("SHA256:") && k.fingerprint.len() == 7 + 43);
+    assert!(kh::public_key_fingerprint("junk").is_none());
+    assert!(kh::public_key_fingerprint(&format!("{t} !!!!")).is_none());
+    let a = kh::keygen_args(Path::new("/s/keys/big/id_ed25519"), "intelyide-big").unwrap();
+    assert_eq!(a, ["-q", "-t", "ed25519", "-N", "", "-C", "intelyide-big", "-f", "/s/keys/big/id_ed25519"]);
+    assert!(kh::keygen_args(Path::new("/s/k"), "-oX").is_err());
+    assert!(kh::keygen_args(Path::new("/s/k"), "a b").is_err());
+    assert!(kh::keygen_args(Path::new("-f"), "ok").is_err());
+    assert!(kh::keygen_args(Path::new("/s/k\n"), "ok").is_err());
+}

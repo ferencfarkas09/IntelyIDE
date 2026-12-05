@@ -71,7 +71,7 @@ describe("the list", () => {
 
   it("explains that the IDE uses the person's ssh keys and never accepts an unknown host key", async () => {
     await open();
-    expect(screen.getByText(/never asks for a password and never accepts an unknown host key/)).toBeTruthy();
+    expect(screen.getByText(/never accepts an unknown host key by itself/)).toBeTruthy();
   });
 
   it("shows an empty state when there is no server", async () => {
@@ -157,7 +157,7 @@ describe("add, edit and delete", () => {
   it("adds a server from the form with its defaults", async () => {
     await open();
     const save = vi.spyOn(ipc.servers, "save");
-    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add from ssh config" }));
     const dialog = within(await screen.findByRole("dialog"));
     expect((dialog.getByLabelText("Repository folder on the server") as HTMLInputElement).value).toBe("~/work");
     expect((dialog.getByLabelText("Max agents") as HTMLInputElement).value).toBe("4");
@@ -174,7 +174,7 @@ describe("add, edit and delete", () => {
   it("checks the form before saving and shows one message under each field", async () => {
     await open();
     const save = vi.spyOn(ipc.servers, "save");
-    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add from ssh config" }));
     const dialog = within(await screen.findByRole("dialog"));
     fill("Max agents", "99");
     fill("Port", "70000");
@@ -190,7 +190,7 @@ describe("add, edit and delete", () => {
   it("shows the backend's own message under the field it names, and a general one at the bottom", async () => {
     await open();
     const save = vi.spyOn(ipc.servers, "save").mockRejectedValueOnce({ code: "invalidDestination", message: "Backend: unknown host format." }).mockRejectedValueOnce({ code: "io", message: "Could not write the settings file." });
-    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add from ssh config" }));
     const dialog = within(await screen.findByRole("dialog"));
     fill("Name", "Another");
     fill("SSH destination", "x1");
@@ -203,7 +203,7 @@ describe("add, edit and delete", () => {
 
   it("rejects a name another server has", async () => {
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add from ssh config" }));
     const dialog = within(await screen.findByRole("dialog"));
     fill("Name", "gpu BOX");
     fill("SSH destination", "x1");

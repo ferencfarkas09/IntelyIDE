@@ -4,12 +4,14 @@ import type { ServerCfg } from "../../ipc/servers";
 import { Button, Dialog, Plus, toast } from "../../ui-kit";
 import { ServerCard } from "./ServerCard";
 import { ServerForm } from "./ServerForm";
+import { ServerWizard } from "./ServerWizard";
 import { loaded, loadError, loadServers, messageOf, removeServer, servers } from "./store";
 import "./servers.css";
 
 /** Settings > Servers: the machines agents can run on over SSH, with their checks, setup and repositories. */
 export default function ServersSection() {
   const [form, setForm] = createSignal<{ cfg?: ServerCfg } | undefined>(undefined);
+  const [wizard, setWizard] = createSignal(false);
   const [removing, setRemoving] = createSignal<ServerCfg | undefined>(undefined);
   const [removeError, setRemoveError] = createSignal<string | undefined>(undefined);
   const [removeBusy, setRemoveBusy] = createSignal(false);
@@ -55,12 +57,18 @@ export default function ServersSection() {
           </ul>
         </Show>
         <div class="srv-actions">
-          <Button size="sm" variant="secondary" icon={Plus} onClick={() => setForm({})}>
+          <Button size="sm" variant="secondary" icon={Plus} onClick={() => setWizard(true)}>
             {t("servers.add")}
+          </Button>
+          <Button size="sm" variant="ghost" title={t("srvWiz.addAliasHint")} onClick={() => setForm({})}>
+            {t("srvWiz.addAlias")}
           </Button>
         </div>
       </div>
       <Show when={form()}>{(f) => <ServerForm cfg={f().cfg} onClose={() => setForm(undefined)} />}</Show>
+      <Show when={wizard()}>
+        <ServerWizard onClose={() => (setWizard(false), void loadServers())} />
+      </Show>
       <Dialog
         open={!!removing()}
         onClose={() => setRemoving(undefined)}

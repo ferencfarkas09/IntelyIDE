@@ -832,7 +832,7 @@
   "servers.section.name": "Servers",
   "servers.title": "Servers",
   "servers.desc": "Run agents on your own machines over SSH. The agent works in the repositories on the server, with the server's CPU and its own Claude login.",
-  "servers.security": "The IDE uses your SSH keys and ssh config. It never asks for a password and never accepts an unknown host key by itself: connect once from a terminal to trust a new host.",
+  "servers.security": "The IDE uses your SSH keys and ssh config by default. It never accepts an unknown host key by itself: you check the fingerprint and press Trust in the Add server wizard. A password is only used if you choose to remember one (less safe): it is kept in your system vault, tried once, and never retried.",
   "servers.empty": "No servers yet. Add one to run agents on another machine.",
   "servers.add": "Add server",
   "servers.disabled": "Disabled",

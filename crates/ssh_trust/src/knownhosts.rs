@@ -503,3 +503,74 @@ pub fn forget_host_key(
         .unwrap_or_default();
     Ok(Forgotten { old, current })
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reading the app-owned file without a process, randomart, public keys
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The keys saved for `host:port` in a known_hosts file **this app wrote** (plain `host` / `[host]:port` patterns; it never writes hashed names,
+/// wildcards or markers, and a line of another shape is ignored here). Read-only and starts no process, so a list of servers can show the saved
+/// fingerprint without `ssh-keygen`. A missing, unreadable or oversized file is no entry. The file `ssh` itself uses is the authority at
+/// connect time; this is for display.
+pub fn read_app_entries(app_file: &Path, host: &str, port: u16) -> Vec<ScannedKey> {
+    if check_target(host, port).is_err() {
+        return Vec::new();
+    }
+    let Ok(meta) = std::fs::metadata(app_file) else { return Vec::new() };
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return Vec::new();
+    }
+    let Ok(text) = std::fs::read_to_string(app_file) else { return Vec::new() };
+    let pattern = host_pattern(host, port);
+    let mine: String = text
+        .lines()
+        .filter(|l| l.split_whitespace().next() == Some(pattern.as_str()))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    parse_known_entries(&mine)
+}
+
+/// The randomart picture in `ssh-keygen -l -v` output: from the `+---[` line to the closing `+----[` line, trimmed of trailing blanks. `None` when
+/// the text has no such picture or one that is not a 9-row box (a hostile tool must not make the UI show arbitrary text).
+pub fn parse_randomart(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.iter().position(|l| l.starts_with("+---["))?;
+    let end = start + lines[start..].iter().skip(1).position(|l| l.starts_with("+----["))? + 1;
+    let art = &lines[start..=end];
+    let width = art[0].chars().count();
+    let ok = art.len() == 11
+        && width == 19
+        && art.iter().all(|l| l.chars().count() == width && l.chars().all(|c| c.is_ascii() && !c.is_ascii_control()))
+        && art[1..art.len() - 1].iter().all(|l| l.starts_with('|') && l.ends_with('|'));
+    ok.then(|| art.join("\n"))
+}
+
+/// The fingerprint of an OpenSSH public key line (`ssh-ed25519 AAAA... comment`).
+pub fn public_key_fingerprint(line: &str) -> Option<ScannedKey> {
+    let f: Vec<&str> = line.split_whitespace().collect();
+    parse_key(f.first()?, f.get(1)?)
+}
+
+/// The arguments of `ssh-keygen -l -v -f <file>` (fingerprint and randomart of every key in a file of the known_hosts or public key shape).
+pub fn fingerprint_art_args(file: &Path) -> Result<Vec<String>> {
+    let f = file
+        .to_str()
+        .ok_or_else(|| tunnel_error(diag::CONFIG, "a key file path is not valid text"))?;
+    Ok(vec!["-l".into(), "-v".into(), "-f".into(), f.to_string()])
+}
+
+/// The arguments that make a new ed25519 key without a passphrase: `ssh-keygen -q -t ed25519 -N "" -C <comment> -f <file>`. `comment` is limited to
+/// `[A-Za-z0-9._@-]` and `file` must not exist yet (`ssh-keygen` would ask before overwriting; the caller checks).
+pub fn keygen_args(file: &Path, comment: &str) -> Result<Vec<String>> {
+    let f = file
+        .to_str()
+        .ok_or_else(|| tunnel_error(diag::CONFIG, "a key file path is not valid text"))?;
+    let ok = !comment.is_empty()
+        && comment.len() <= 64
+        && !comment.starts_with('-')
+        && comment.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c));
+    if !ok || f.starts_with('-') || f.chars().any(char::is_control) {
+        return Err(tunnel_error(diag::CONFIG, "the key request is not valid"));
+    }
+    Ok(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", f].iter().map(|s| s.to_string()).collect())
+}

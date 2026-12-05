@@ -8,13 +8,16 @@
 //! config value is checked by [`ServerCfg::validate`] first.
 
 pub mod audit;
+pub mod auth;
 pub mod cfg;
 pub mod claudepin;
 pub mod health;
 pub mod list;
 pub mod manage;
+pub mod mask;
 pub mod paths;
 pub mod probe;
+pub mod signin;
 pub mod quote;
 pub mod repolock;
 pub mod repos;
@@ -26,6 +29,8 @@ pub mod transfer;
 pub mod uninstall;
 pub mod update;
 pub mod view;
+#[cfg(all(test, unix))]
+mod auth_tests;
 #[cfg(all(test, unix))]
 mod testkit;
 
@@ -42,3 +47,6 @@ pub use setup::{
 pub use shim::{remote_paths, remove_shim, sidecar_command, upload_shim, RemotePaths};
 pub use view::{server_changes, server_file, ServerChanges, ViewState};
 pub use ssh::{classify, default_control_dirs, private_control_dir, ExecOut, Ssh, SshError, SshErrorKind};
+pub use auth::{password_key, Credentials, Password, PasswordVault, SignInFlags, VaultCredentials};
+pub use cfg::{validate_identity_file, AuthMode};
+pub use mask::Masker;

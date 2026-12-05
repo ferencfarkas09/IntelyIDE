@@ -184,7 +184,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn cfg(root: &str) -> ServerCfg {
-        ServerCfg { id: "build".into(), name: "Build server".into(), destination: "dev@build1".into(), port: None, root: root.into(), max_agents: 4, enabled: true, repo_paths: Default::default() }
+        ServerCfg { id: "build".into(), name: "Build server".into(), destination: "dev@build1".into(), port: None, root: root.into(), max_agents: 4, enabled: true, repo_paths: Default::default(), ..Default::default() }
     }
 
     #[test]

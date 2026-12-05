@@ -56,6 +56,21 @@ pub fn split(raw: &[Value]) -> Split {
     out
 }
 
+/// Every id a new entry must not take: the id of each usable entry, and also of each **unusable** one (its own spelling and the one the UI shows).
+/// An unusable entry is kept in the settings, so a new server that took its id would be written next to it, and the day the old one is repaired
+/// two entries would share an id.
+pub fn taken_ids(raw: &[Value]) -> HashSet<String> {
+    let s = split(raw);
+    let mut out: HashSet<String> = s.valid.iter().map(|c| c.id.clone()).collect();
+    for u in &s.unusable {
+        out.insert(u.view_id.clone());
+        if let Some(id) = &u.raw_id {
+            out.insert(id.clone());
+        }
+    }
+    out
+}
+
 /// The entries to write: `valid` (the new list), then the unusable ones that were not replaced (their id is now in `valid`) and were
 /// not removed on purpose (`removed` holds the ids the UI used).
 pub fn merge(valid: &[ServerCfg], unusable: &[Unusable], removed: &[&str]) -> Vec<Value> {
@@ -90,6 +105,7 @@ impl Unusable {
             max_agents: 1,
             enabled: false,
             repo_paths: Default::default(),
+            ..Default::default()
         };
         let status = ServerStatus {
             reachable: false,
@@ -177,5 +193,20 @@ mod tests {
         assert_eq!(e.code, "invalid_config");
         assert!(e.message.contains("not usable") && e.hint.unwrap().contains("kept in settings.json"));
         assert!(!st.reachable);
+    }
+
+    #[test]
+    fn a_new_id_avoids_the_ids_of_unusable_entries_too() {
+        let raw = vec![
+            good("a"),
+            json!({"id":"big","name":"B","destination":"-oProxyCommand=x"}),
+            json!({"id":"Not Valid","name":"C","destination":"h"}),
+            json!("junk"),
+        ];
+        let taken = taken_ids(&raw);
+        for id in ["a", "big", "Not Valid", "invalid-2", "invalid-3"] {
+            assert!(taken.contains(id), "{id}");
+        }
+        assert!(!taken.contains("other"));
     }
 }

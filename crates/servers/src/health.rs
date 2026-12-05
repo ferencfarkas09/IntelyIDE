@@ -422,7 +422,7 @@ impl StopReason {
     /// The stop that a failed ssh call earns at once (`None` = one failure of a kind that may pass).
     pub fn immediate(kind: SshErrorKind) -> Option<Self> {
         match kind {
-            SshErrorKind::Auth => Some(Self::NeedsSignIn),
+            SshErrorKind::Auth | SshErrorKind::NeedsSignIn => Some(Self::NeedsSignIn),
             SshErrorKind::HostKeyUnknown => Some(Self::HostKeyUnknown),
             SshErrorKind::HostKeyChanged => Some(Self::HostKeyChanged),
             SshErrorKind::HostKey => Some(Self::HostKey),
@@ -438,7 +438,7 @@ impl StopReason {
         }
         let code = st.error.as_ref()?.code.as_str();
         Some(match code {
-            "auth" => Self::NeedsSignIn,
+            "auth" | "needs_sign_in" => Self::NeedsSignIn,
             "host_key_unknown" => Self::HostKeyUnknown,
             "host_key_changed" => Self::HostKeyChanged,
             "host_key" => Self::HostKey,

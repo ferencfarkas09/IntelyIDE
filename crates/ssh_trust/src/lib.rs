@@ -126,12 +126,33 @@ pub fn pct(p: &str) -> String {
     p.replace('%', "%%")
 }
 
-/// The path of an option value inside double quotes (`UserKnownHostsFile`): absolute, valid text, and no quote, backslash or control
+/// `C:\x` or `C:/x`: a Windows drive path (never `\\server\share`, never `C:x`, which is relative to a drive's current folder).
+fn is_drive_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 4 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+}
+
+/// The path of an option value inside double quotes (`UserKnownHostsFile`, `IdentityFile`): absolute, valid text, and no quote or control
 /// character (ssh_config has no way to say those safely). `%` is escaped. The result includes the quotes.
+///
+/// A Unix path (`/x`) may not contain a backslash either. A Windows drive path (`C:\Users\me\x`) is accepted and written with forward slashes
+/// (`C:/Users/me/x`, which OpenSSH for Windows reads the same; a backslash inside quotes would be an escape character of ssh_config). A UNC
+/// path (`\\server\share`) is refused. The check is on the text, so it behaves the same on every system.
 pub fn quoted_path(p: &Path) -> Result<String> {
     let s = p.to_str().ok_or_else(|| TrustError::tunnel(diag::CONFIG, "a state path is not valid text"))?;
-    if !s.starts_with('/') || s.chars().any(char::is_control) || s.contains(['"', '\'', '\\']) {
-        return Err(TrustError::tunnel(diag::CONFIG, "a state path contains characters ssh cannot be given safely"));
+    let bad = || TrustError::tunnel(diag::CONFIG, "a state path contains characters ssh cannot be given safely");
+    if s.chars().any(char::is_control) || s.contains(['"', '\'']) {
+        return Err(bad());
     }
-    Ok(format!("\"{}\"", pct(s)))
+    let text = if s.starts_with('/') {
+        if s.contains('\\') {
+            return Err(bad());
+        }
+        s.to_string()
+    } else if is_drive_path(s) {
+        s.replace('\\', "/")
+    } else {
+        return Err(bad());
+    };
+    Ok(format!("\"{}\"", pct(&text)))
 }

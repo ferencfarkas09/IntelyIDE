@@ -4,7 +4,7 @@ import type { ServerStatus, ServerView } from "../../ipc/servers";
 import { boundedDelay, canRollBack, canUpdate, cardState, filesState, formatKb, formatPct, latest, level, nameMatches, needsPerson, series, totalKb, uninstallGate, uptimeParts } from "./logic";
 
 const status = (over: Partial<ServerStatus> = {}): ServerStatus => ({ reachable: true, node: { ok: true }, claude: {}, git: {}, bundle: { ok: true, version: "1.1.1" }, sdk: { ok: true }, ready: true, checkedAt: "x", ...over });
-const view = (over: Partial<ServerView> = {}, enabled = true): ServerView => ({ cfg: { id: "a", name: "A", destination: "a", root: "~/work", maxAgents: 2, enabled }, status: status(), running: 0, ...over });
+const view = (over: Partial<ServerView> = {}, enabled = true): ServerView => ({ cfg: { id: "a", name: "A", destination: "a", root: "~/work", maxAgents: 2, enabled }, status: status(), running: 0, state: "connected", passwordStored: false, warnings: [], ...over });
 const health = (over: Partial<HealthView> = {}): HealthView => ({ id: "a", samples: [], info: null, stopped: null, error: null, visible: true, nextInMs: 30000, ...over });
 const sample = (over: Partial<HealthSample> = {}): HealthSample => ({ tsMs: 1, cpuPct: 10, load1: 1, load5: 2, load15: 3, memTotalKb: 1000, memUsedKb: 500, swapTotalKb: null, swapUsedKb: null, diskTotalKb: 100, diskUsedKb: 90, uptimeS: 90061, ...over });
 

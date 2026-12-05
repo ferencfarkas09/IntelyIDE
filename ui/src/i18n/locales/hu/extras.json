@@ -832,7 +832,7 @@
   "servers.section.name": "Szerverek",
   "servers.title": "Szerverek",
   "servers.desc": "Futtass ügynököket a saját gépeiden SSH-n keresztül. Az ügynök a szerveren lévő repókban dolgozik, a szerver erőforrásaival és a szerver saját Claude-bejelentkezésével.",
-  "servers.security": "Az IDE a te SSH-kulcsaidat és ssh-konfigurációdat használja. Soha nem kér jelszót, és ismeretlen gazdakulcsot sem fogad el magától: új gép megbízhatóvá tételéhez csatlakozz egyszer terminálból.",
+  "servers.security": "Az IDE alapból a te SSH-kulcsaidat és ssh-konfigurációdat használja. Ismeretlen gazdakulcsot sosem fogad el magától: az ujjlenyomatot te ellenőrzöd, és a Szerver hozzáadása varázslóban nyomod meg a Megbízom gombot. Jelszót csak akkor használ, ha te kéred a megjegyzését (kevésbé biztonságos): a rendszer kulcstárolójában marad, egyszer próbálja, és sosem próbálja újra.",
   "servers.empty": "Még nincs szerver. Adj hozzá egyet, hogy másik gépen is futtathass ügynököket.",
   "servers.add": "Szerver hozzáadása",
   "servers.disabled": "Letiltva",

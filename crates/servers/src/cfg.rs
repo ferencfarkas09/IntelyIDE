@@ -33,6 +33,64 @@ pub struct ServerCfg {
     /// (the normalized origin, or the folder name of a repository without one), the value an absolute or `~/` path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repo_paths: BTreeMap<String, String>,
+    /// How ssh signs in. `key` (the default) is the person's own key or agent, `password` a password saved in the OS vault (see [`AuthMode`]).
+    #[serde(default, skip_serializing_if = "AuthMode::is_key")]
+    pub auth: AuthMode,
+    /// Absolute path of the private key file given to ssh with `-i` (and `IdentitiesOnly=yes`). A generated key lives in the IDE's state folder.
+    /// `None` leaves the choice to `~/.ssh/config` and the agent. Only a path: never the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_file: Option<String>,
+    /// Reserved: the most background jobs on this server (1..=64). Not used yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_jobs: Option<u32>,
+    /// Reserved: seconds between background health checks (30..=3600); `None` = no polling. Never polled while the server needs a sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health_poll: Option<u32>,
+    /// Reserved: run the agent in a sandbox on the server. Not used yet.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sandbox: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// How ssh signs in to a server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthMode {
+    /// The person's own key or agent (`BatchMode=yes`: ssh never asks for anything).
+    #[default]
+    Key,
+    /// A password saved in the OS vault under `servers/<id>/password`, handed to ssh through askpass. Less safe; Unix only.
+    Password,
+}
+
+impl AuthMode {
+    pub fn is_key(&self) -> bool {
+        *self == Self::Key
+    }
+}
+
+impl Default for ServerCfg {
+    /// An entry that is not valid until `id`, `name` and `destination` are filled in; for struct updates (`..Default::default()`) and tests.
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            destination: String::new(),
+            port: None,
+            root: default_root(),
+            max_agents: default_max_agents(),
+            enabled: default_enabled(),
+            repo_paths: BTreeMap::new(),
+            auth: AuthMode::Key,
+            identity_file: None,
+            max_jobs: None,
+            health_poll: None,
+            sandbox: false,
+        }
+    }
 }
 
 fn default_root() -> String {
@@ -78,6 +136,26 @@ impl ServerCfg {
         for (k, v) in &self.repo_paths {
             validate_repo_key(k)?;
             validate_repo_path(v)?;
+        }
+        if let Some(f) = &self.identity_file {
+            validate_identity_file(f)?;
+        }
+        if self.auth == AuthMode::Password {
+            // the prompt ssh prints (`user@host's password: `) is what the askpass helper compares, so it must be known: a user, a plain host
+            // name and the port the key of the host was saved under
+            let plain = self.destination.split_once('@').is_some_and(|(u, h)| !u.is_empty() && intely_ssh_trust::host_ok(h));
+            if !plain {
+                return Err(err("destination", "a password login needs user@host with a plain host name"));
+            }
+            if self.port.is_none() {
+                return Err(err("port", "a password login needs the port written out"));
+            }
+        }
+        if self.max_jobs.is_some_and(|n| !(1..=64).contains(&n)) {
+            return Err(err("maxJobs", "must be 1..64"));
+        }
+        if self.health_poll.is_some_and(|n| !(30..=3600).contains(&n)) {
+            return Err(err("healthPoll", "must be 30..3600 seconds"));
         }
         Ok(())
     }
@@ -152,6 +230,32 @@ pub fn validate_remote_path(field: &'static str, p: &str) -> Result<(), CfgError
     }
     if p.split('/').any(|c| c == "..") {
         return Err(err(field, "must not contain '..'"));
+    }
+    Ok(())
+}
+
+/// The private key file of an entry: an absolute local path (`/x` or `C:\x`), at most 1024 characters, no control character, no `..` component, no
+/// leading `-` and no quote. It is only ever given to ssh as the value of `-i` (never through a shell).
+pub fn validate_identity_file(p: &str) -> Result<(), CfgError> {
+    if p.is_empty() || p.len() > 1024 {
+        return Err(err("identityFile", "must be 1..1024 characters"));
+    }
+    if p.starts_with('-') {
+        return Err(err("identityFile", "must not start with '-'"));
+    }
+    let b = p.as_bytes();
+    let abs = p.starts_with('/') || (b.len() >= 4 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'));
+    if !abs {
+        return Err(err("identityFile", "must be an absolute path"));
+    }
+    if p.chars().any(char::is_control) {
+        return Err(err("identityFile", "must not contain control characters"));
+    }
+    if p.contains(['"', '\'']) {
+        return Err(err("identityFile", "must not contain quotes"));
+    }
+    if p.split(['/', '\\']).any(|c| c == "..") {
+        return Err(err("identityFile", "must not contain '..'"));
     }
     Ok(())
 }
@@ -294,6 +398,7 @@ mod tests {
             max_agents: 5,
             enabled: true,
             repo_paths: BTreeMap::new(),
+            ..Default::default()
         }
     }
 
@@ -582,5 +687,76 @@ mod tests {
         for n in [".ssh", ".aws", ".gnupg", ".hidden", "..x", ".", ".."] {
             assert!(!valid_repo_dir_name(n), "{n:?}");
         }
+    }
+
+    #[test]
+    fn an_old_entry_loads_and_is_written_back_byte_for_byte_without_the_new_fields() {
+        let old = r#"{"id":"a","name":"A","destination":"dev@h","port":22,"root":"~/work","maxAgents":4,"enabled":true}"#;
+        let c: ServerCfg = serde_json::from_str(old).unwrap();
+        assert_eq!((c.auth, c.identity_file.as_deref(), c.max_jobs, c.health_poll, c.sandbox), (AuthMode::Key, None, None, None, false));
+        let v = serde_json::to_value(&c).unwrap();
+        for k in ["auth", "identityFile", "maxJobs", "healthPoll", "sandbox"] {
+            assert!(v.get(k).is_none(), "{k} must not appear for a default value");
+        }
+    }
+
+    #[test]
+    fn the_new_fields_round_trip_in_camel_case() {
+        let mut c = good();
+        c.auth = AuthMode::Password;
+        c.identity_file = Some("/state/servers_keys/big-1/id_ed25519".into());
+        c.max_jobs = Some(8);
+        c.health_poll = Some(60);
+        c.sandbox = true;
+        c.validate().unwrap();
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(v["auth"], "password");
+        assert_eq!(v["identityFile"], "/state/servers_keys/big-1/id_ed25519");
+        assert_eq!((v["maxJobs"].as_u64(), v["healthPoll"].as_u64(), v["sandbox"].as_bool()), (Some(8), Some(60), Some(true)));
+        assert_eq!(serde_json::from_value::<ServerCfg>(v).unwrap(), c);
+        // a password can never be a field: an unknown key is ignored on read and never written
+        let with_pw: ServerCfg = serde_json::from_str(r#"{"id":"a","name":"A","destination":"h","password":"hunter2"}"#).unwrap();
+        assert!(!serde_json::to_string(&with_pw).unwrap().contains("hunter2"));
+    }
+
+    #[test]
+    fn a_password_login_needs_user_host_and_port() {
+        let mut c = good();
+        c.auth = AuthMode::Password;
+        c.destination = "big.example.com".into();
+        assert!(c.validate().is_err_and(|e| e.field == "destination"), "no user");
+        c.destination = "dev@big.example.com".into();
+        c.port = None;
+        assert!(c.validate().is_err_and(|e| e.field == "port"));
+        c.port = Some(22);
+        assert!(c.validate().is_ok());
+        c.destination = "dev@[::1]".into();
+        assert!(c.validate().is_err_and(|e| e.field == "destination"));
+    }
+
+    #[test]
+    fn hostile_new_fields_are_rejected() {
+        for f in ["-oProxyCommand=x", "/a/../b", "C:\\a\\..\\b", "rel/key", "~/key", "", "/a\nb", "/a\u{7}b", "/a\"b", "/a'b", "/a\0b", "C:key", &format!("/{}", "a".repeat(1100))] {
+            let mut c = good();
+            c.identity_file = Some(f.into());
+            assert!(c.validate().is_err(), "{f:?}");
+        }
+        for f in ["/home/u/.ssh/id_ed25519", "/state/a b/id", "C:\\Users\\me\\key", "D:/k/id"] {
+            let mut c = good();
+            c.identity_file = Some(f.into());
+            assert!(c.validate().is_ok(), "{f:?}");
+        }
+        for n in [0u32, 65, 1000] {
+            let mut c = good();
+            c.max_jobs = Some(n);
+            assert_eq!(c.validate().unwrap_err().field, "maxJobs");
+        }
+        for n in [0u32, 29, 3601] {
+            let mut c = good();
+            c.health_poll = Some(n);
+            assert_eq!(c.validate().unwrap_err().field, "healthPoll");
+        }
+        // an unknown auth value does not parse (the entry is then kept as unusable, never guessed)
+        assert!(serde_json::from_str::<ServerCfg>(r#"{"id":"a","name":"A","destination":"h","auth":"agent"}"#).is_err());
     }
 }

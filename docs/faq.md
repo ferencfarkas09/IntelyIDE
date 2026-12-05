@@ -26,7 +26,7 @@ As many as Settings > Roles > Runs at the same time allows: 12 by default (1 to 
 
 ### Can agents run on my own server?
 
-Yes, over `ssh`. Add the server in Settings > Servers, let the IDE set it up, and choose it under "Where to run" when you start a run; one dialog can start, for example, three agents there and two on your Mac. The permission rules keep running in the IDE and judge the server's files. MCP servers, attachments, Rewind and the Changes tree of the server's copy are not available for such runs yet. See [remote-servers.md](remote-servers.md).
+Yes, over `ssh`. Add the server in Settings > Servers (a short wizard: you check and trust the server's host key, then sign in with your own key, a new key the IDE installs for you with a one-time password, or, if you insist, a password kept in your system vault, which is the weakest choice), let the IDE set it up, and choose it under "Where to run" when you start a run; one dialog can start, for example, three agents there and two on your Mac. The permission rules keep running in the IDE and judge the server's files. MCP servers, attachments, Rewind and the Changes tree of the server's copy are not available for such runs yet. See [remote-servers.md](remote-servers.md).
 
 ### What is Team collaboration, and does anyone else see my code?
 

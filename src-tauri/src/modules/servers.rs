@@ -2,7 +2,12 @@
 //! `intely_servers` does the work over the system `ssh` (keys and agent from the person's own `~/.ssh/config`, no password prompt, an
 //! unknown host key is an error with a hint); the runs themselves start in the agent host (`modules::agents` hands it the registry).
 //!
-//! Events: `servers:status {id, status}` when a probe or a setup ended, `servers:setup {id, step, state, message}` while a setup runs.
+//! The sign-in of a server (host key, key or password) is managed here by `intely_servers::signin` (a person's click in Settings > Servers; the
+//! agent host never reaches it, see `crates/servers/tests/signin_guard.rs`). A password is only ever in the OS vault, under
+//! `servers/<id>/password`, and only ever reaches `ssh` through askpass and a FIFO (`intely_servers::auth`).
+//!
+//! Events: `servers:status {id, status}` when a probe or a setup ended, `servers:setup {id, step, state, message}` while a setup runs,
+//! `servers:changed {id}` when something the list shows changed (the state, a host key, the auth); `id` is empty when it may be any server.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -11,7 +16,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use intely_agent_core::api::RunStatus;
 use intely_agent_host::{local_origin, ServerRegistry, ServersSupplier};
 use intely_core::EngineError;
-use intely_servers::{candidates_for, clone_repo_at, default_path, find_repos, probe, repo_states_at, resolve_repo_path, setup, slug_from_name, validate_git_url, FoundRepo, RepoSpec, RepoState, ServerCfg, ServerStatus, SetupEvent, SetupOptions, Ssh, Wanted};
+use intely_servers::signin::{self, ManageError};
+use intely_servers::{candidates_for, clone_repo_at, default_path, find_repos, password_key, probe, repo_states_at, resolve_repo_path, setup, slug_from_name, validate_git_url, AuthMode, FoundRepo, Password, PasswordVault, RepoSpec, RepoState, ServerCfg, ServerStatus, SetupEvent, SetupOptions, SignInFlags, Ssh, VaultCredentials, Wanted};
+use intely_settings::secrets::{Secret, SecretStore};
 use intely_settings::SettingsStore;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -25,8 +32,68 @@ type Res<T> = Result<T, EngineError>;
 /// The settings namespace; only these commands write it (`settings::RESERVED_NS`).
 const NS: &str = "servers";
 
+/// Everything the sign-in management needs, shared with the blocking threads of the commands.
+pub struct ManageState {
+    paths: signin::Paths,
+    tools: signin::Toolbox,
+    creds: Arc<VaultCredentials>,
+    vault: Arc<dyn PasswordVault>,
+    secrets: Option<Arc<dyn SecretStore>>,
+    /// Why the app's own known_hosts file is not used (shown on every server card).
+    known_hosts_problem: Option<String>,
+}
+
+impl ManageState {
+    /// Runs one management step with the jail as the process reads it. The caller has called `network_allowed()` first.
+    fn with_ctx<T>(&self, f: impl FnOnce(&signin::Ctx<'_>) -> Result<T, ManageError>) -> Result<T, ManageError> {
+        let jail = intely_core::jail::Jail::global();
+        self.paths.ensure_private_dirs().map_err(|e| ManageError::new("io", format!("the folder for host keys and keys could not be made: {e}")))?;
+        f(&self.tools.ctx(&self.paths, &jail))
+    }
+}
+
+/// The OS vault as the password store of [`VaultCredentials`].
+struct SecretVault(Arc<dyn SecretStore>);
+
+impl PasswordVault for SecretVault {
+    fn get(&self, key: &str) -> Result<Option<Password>, String> {
+        match self.0.get(key).map_err(|e| e.message)? {
+            Some(s) => Password::new(s.expose()).map(Some).map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
+    }
+    fn set(&self, key: &str, value: &Password) -> Result<(), String> {
+        self.0.set(key, Secret::new(value.expose())).map_err(|e| e.message)
+    }
+    fn remove(&self, key: &str) -> Result<(), String> {
+        self.0.remove(key).map_err(|e| e.message)
+    }
+    fn has(&self, key: &str) -> Result<bool, String> {
+        self.0.has(key).map_err(|e| e.message)
+    }
+}
+
+/// No vault (the settings could not start): nothing is saved and nothing is found.
+struct NoVault;
+
+impl PasswordVault for NoVault {
+    fn get(&self, _: &str) -> Result<Option<Password>, String> {
+        Ok(None)
+    }
+    fn set(&self, _: &str, _: &Password) -> Result<(), String> {
+        Err("the system vault is not available".into())
+    }
+    fn remove(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn has(&self, _: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+}
+
 pub struct ServersState {
     store: Option<Arc<SettingsStore>>,
+    manage: Arc<ManageState>,
     registry: Arc<ServerRegistry>,
     /// Ids whose setup is running (one at a time per server).
     setups: Mutex<HashSet<String>>,
@@ -85,11 +152,38 @@ pub fn setup_state(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         None => Arc::new(Vec::new),
     };
     let dir = control_dir();
-    // the app's own known_hosts file is used when its path can be given to ssh safely; otherwise only the user's own file is read (still strict)
-    let ssh = Ssh::from_env(dir);
-    let ssh = ssh.clone().with_known_hosts(super::workspaces::agent_data_dir().join("servers_known_hosts")).unwrap_or(ssh);
+    let data_dir = super::workspaces::agent_data_dir();
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+    let paths = signin::Paths::under(&data_dir, home);
+    let secrets = app.try_state::<SettingsState>().and_then(|s| s.parts()).map(|(_, s)| s);
+    let vault: Arc<dyn PasswordVault> = match secrets.clone() {
+        Some(s) => Arc::new(SecretVault(s)),
+        None => Arc::new(NoVault),
+    };
+    let creds = Arc::new(VaultCredentials::new(vault.clone(), Arc::new(SignInFlags::persisted(&paths.signin_file))));
+    let handle = app.handle().clone();
+    creds.on_change(Arc::new(move |id: &str| {
+        let _ = handle.emit("servers:changed", serde_json::json!({ "id": id }));
+    }));
+    // the app's own known_hosts file is used when its path can be given to ssh safely; otherwise only the user's own file is read (still strict),
+    // and that is said loudly: in the log, and as a warning on every server card
+    let mut ssh = Ssh::from_env(dir).with_known_hosts_or_note(&paths.app_known_hosts);
+    if let Some(why) = &ssh.known_hosts_problem {
+        eprintln!("servers: the app's own known_hosts file cannot be used ({why}); only ~/.ssh/known_hosts is read (strict host key checking stays on), so hosts trusted in the wizard are not found");
+    }
+    // the password logins: a private folder for the askpass sessions (Unix only); without it a password server is "Needs sign-in"
+    // (not under a jail: no connection is made there, and the folder would be a write)
+    if intely_core::jail::Jail::global().mode() == intely_core::jail::Mode::Off {
+        match intely_servers::auth::private_root(&paths.askpass_dir) {
+            Ok(root) => ssh = ssh.with_credentials(creds.clone(), root),
+            Err(e) => eprintln!("servers: password sign-in is off: {e}"),
+        }
+    }
+    let known_hosts_problem = ssh.known_hosts_problem.clone();
+    let tools = signin::Toolbox::for_ssh(&ssh.bin);
     let registry = Arc::new(ServerRegistry::new(supplier, ssh, env!("CARGO_PKG_VERSION")));
-    app.manage(ServersState { store, registry, setups: Mutex::new(HashSet::new()), list_lock: Mutex::new(()) });
+    let manage = Arc::new(ManageState { paths, tools, creds, vault, secrets, known_hosts_problem });
+    app.manage(ServersState { store, manage, registry, setups: Mutex::new(HashSet::new()), list_lock: Mutex::new(()) });
     Ok(())
 }
 
@@ -104,26 +198,59 @@ pub struct ServerView {
     status: Option<ServerStatus>,
     /// Runs on this server that work or wait for you now.
     running: u32,
+    /// What the card shows: connected, needs a sign-in, the host key changed, unreachable (`unknown` before the first check).
+    state: signin::ServerState,
+    /// A password is saved in the OS vault for this server (`auth` is `password`).
+    password_stored: bool,
+    /// The key saved for this host in the app's own known_hosts file.
+    host_key: Option<HostKeyView>,
+    /// Problems with the app's own setup that the card must say.
+    warnings: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKeyView {
+    key_type: String,
+    fingerprint: String,
 }
 
 fn running_on(agents: &AgentSlot, id: &str) -> u32 {
     agents.host().list().iter().filter(|s| s.location.as_deref() == Some(id) && matches!(s.status, RunStatus::Running | RunStatus::NeedsYou)).count() as u32
 }
 
+fn view_of(state: &ServersState, cfg: ServerCfg, status: Option<ServerStatus>, running: u32) -> ServerView {
+    let m = &state.manage;
+    let needs = cfg.auth == AuthMode::Password && m.creds.flags().is_set(&cfg.id);
+    ServerView {
+        state: signin::state_of(needs, status.as_ref()),
+        password_stored: cfg.auth == AuthMode::Password,
+        host_key: signin::saved_host_key(&m.paths.app_known_hosts, &cfg).map(|(key_type, fingerprint)| HostKeyView { key_type, fingerprint }),
+        warnings: if m.known_hosts_problem.is_some() { vec!["knownHostsFallback"] } else { Vec::new() },
+        cfg,
+        status,
+        running,
+    }
+}
+
 #[tauri::command]
 pub async fn servers_list(state: State<'_, ServersState>, agents: State<'_, AgentSlot>) -> Res<Vec<ServerView>> {
-    let mut out: Vec<ServerView> = state.registry.list().into_iter().map(|cfg| ServerView { status: state.registry.cached(&cfg.id), running: running_on(&agents, &cfg.id), cfg }).collect();
+    let mut out: Vec<ServerView> = state.registry.list().into_iter().map(|cfg| view_of(&state, cfg.clone(), state.registry.cached(&cfg.id), running_on(&agents, &cfg.id))).collect();
     // an entry of the settings that cannot be used is shown, disabled, with the reason, and kept until the person removes it
     if let Some(store) = state.store.as_ref() {
         for u in intely_servers::list::split(&read_raw(store)).unusable {
             let (cfg, status) = u.placeholder();
-            out.push(ServerView { cfg, status: Some(status), running: 0 });
+            let mut v = view_of(&state, cfg, Some(status), 0);
+            v.state = signin::ServerState::Unreachable;
+            out.push(v);
         }
     }
     Ok(out)
 }
 
-/// What the form sends: the id is empty for a new server.
+/// What the form sends: the id is empty for a new server. The fields after `enabled` are optional: absent means "keep what the entry has" (a form
+/// that does not know them must not wipe them). `identityFile` is a path (an empty text removes it); `auth` can only repeat the entry's own
+/// (a password login starts with "Sign in" and ends with "Switch to key", both of which check the login).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveRequest {
@@ -139,6 +266,16 @@ pub struct SaveRequest {
     max_agents: u32,
     #[serde(default = "yes")]
     enabled: bool,
+    #[serde(default)]
+    auth: Option<AuthMode>,
+    #[serde(default)]
+    identity_file: Option<String>,
+    #[serde(default)]
+    max_jobs: Option<u32>,
+    #[serde(default)]
+    health_poll: Option<u32>,
+    #[serde(default)]
+    sandbox: Option<bool>,
 }
 
 fn default_root() -> String {
@@ -151,79 +288,149 @@ fn yes() -> bool {
     true
 }
 
+/// The entry the request describes: the fields of `old` the form does not carry (folders mapped for repositories, auth, key, the reserved
+/// limits) are kept. Not validated yet.
+fn entry_from(cfg: &SaveRequest, id: &str, old: Option<&ServerCfg>) -> Res<ServerCfg> {
+    let keep = old.cloned().unwrap_or_default();
+    if let Some(a) = cfg.auth {
+        if a != keep.auth {
+            return Err(err("authChange", "the way of signing in is changed with Sign in and Switch to key, which check the login"));
+        }
+    }
+    let mut e = ServerCfg { id: id.to_string(), name: cfg.name.trim().to_string(), destination: cfg.destination.trim().to_string(), port: cfg.port, root: cfg.root.trim().to_string(), max_agents: cfg.max_agents, enabled: cfg.enabled, ..keep };
+    if let Some(f) = cfg.identity_file.as_deref() {
+        e.identity_file = Some(f.trim().to_string()).filter(|f| !f.is_empty());
+    }
+    if cfg.max_jobs.is_some() {
+        e.max_jobs = cfg.max_jobs;
+    }
+    if cfg.health_poll.is_some() {
+        e.health_poll = cfg.health_poll;
+    }
+    if let Some(b) = cfg.sandbox {
+        e.sandbox = b;
+    }
+    Ok(e)
+}
+
+/// The id a new server gets: its name as a slug, unique among **every** id in the settings, the ones of entries that cannot be used included (they
+/// are kept there, and a new entry with the same id would be written next to them).
+fn new_id(name: &str, taken: &HashSet<String>) -> String {
+    let base = slug_from_name(name);
+    let mut id = base.clone();
+    let mut n = 2;
+    while taken.contains(&id) {
+        let suffix = format!("-{n}");
+        id = format!("{}{suffix}", base.chars().take(32 - suffix.len()).collect::<String>());
+        n += 1;
+    }
+    id
+}
+
 #[tauri::command]
-pub async fn servers_save(state: State<'_, ServersState>, agents: State<'_, AgentSlot>, cfg: SaveRequest) -> Res<ServerCfg> {
+pub async fn servers_save(app: AppHandle, state: State<'_, ServersState>, agents: State<'_, AgentSlot>, cfg: SaveRequest) -> Res<ServerCfg> {
     let store = state_store(&state)?.clone();
     // Another destination or port is another machine: the connection to the old one is closed first, and runs that are still open there
     // keep it, so the change waits until they are stopped. An entry that would be refused anyway is refused before anything is closed.
     // (Before the list lock: closing a connection can take seconds. The host also binds each connection to the address it was started
     // for, so a run that starts in between cannot end up on the old machine under the new address.)
     if let Some(id) = cfg.id.as_deref().filter(|i| !i.is_empty()) {
-        let kept = read_list(&store).into_iter().find(|s| s.id == id).map(|s| s.repo_paths).unwrap_or_default();
-        let wanted = ServerCfg { id: id.to_string(), name: cfg.name.trim().to_string(), destination: cfg.destination.trim().to_string(), port: cfg.port, root: cfg.root.trim().to_string(), max_agents: cfg.max_agents, enabled: cfg.enabled, repo_paths: kept };
-        wanted.validate().map_err(|e| err("invalidServer", e.to_string()))?;
-        let moved = read_list(&store).into_iter().find(|s| s.id == id).is_some_and(|old| old.destination != wanted.destination || old.port != wanted.port);
+        let old = read_list(&store).into_iter().find(|s| s.id == id);
+        let wanted = entry_from(&cfg, id, old.as_ref())?;
+        // (a password login of the old machine is dropped below; the rest of the entry has to be valid as it is)
+        ServerCfg { auth: AuthMode::Key, ..wanted.clone() }.validate().map_err(|e| err("invalidServer", e.to_string()))?;
+        let moved = old.is_some_and(|old| old.destination != wanted.destination || old.port != wanted.port);
         if moved {
             let (host, id) = (agents.host().clone(), id.to_string());
             blocking(move || host.release_server(&id)).await?;
         }
     }
-    let _guard = lock(&state.list_lock);
-    let mut list = read_list(&store);
-    let existing = cfg.id.as_deref().filter(|i| !i.is_empty()).map(str::to_string);
-    let id = match &existing {
-        Some(id) => {
-            if !list.iter().any(|s| &s.id == id) {
-                return Err(err("unknownServer", "this server is not in the list any more"));
+    let result = {
+        let _guard = lock(&state.list_lock);
+        let mut list = read_list(&store);
+        let existing = cfg.id.as_deref().filter(|i| !i.is_empty()).map(str::to_string);
+        let id = match &existing {
+            Some(id) => {
+                if !list.iter().any(|s| &s.id == id) {
+                    return Err(err("unknownServer", "this server is not in the list any more"));
+                }
+                id.clone()
             }
-            id.clone()
-        }
-        None => {
-            // a new server: the id is the name as a slug, made unique
-            let base = slug_from_name(&cfg.name);
-            let mut id = base.clone();
-            let mut n = 2;
-            while list.iter().any(|s| s.id == id) {
-                let suffix = format!("-{n}");
-                id = format!("{}{suffix}", base.chars().take(32 - suffix.len()).collect::<String>());
-                n += 1;
+            None => new_id(&cfg.name, &intely_servers::list::taken_ids(&read_raw(&store))),
+        };
+        // (the folders mapped for repositories are edited in Settings > Servers > Repositories, not by this form)
+        let old = list.iter().find(|s| s.id == id).cloned();
+        let mut entry = entry_from(&cfg, &id, old.as_ref())?;
+        let mut dropped_password = false;
+        if let Some(old) = &old {
+            // another destination is another machine: what was learned about the old one does not apply, and a saved password is never offered to a
+            // machine it was not given for (the entry goes back to the key login; "Sign in" is the way to a password login for the new one)
+            if old.destination != entry.destination || old.port != entry.port {
+                state.registry.forget(&id);
+                if entry.auth == AuthMode::Password {
+                    entry.auth = AuthMode::Key;
+                    dropped_password = true;
+                }
             }
-            id
         }
+        entry.validate().map_err(|e| err("invalidServer", e.to_string()))?;
+        if let Some(slot) = list.iter_mut().find(|s| s.id == id) {
+            *slot = entry.clone();
+        } else {
+            list.push(entry.clone());
+        }
+        write_list(&store, &list, &[])?;
+        (entry, dropped_password)
     };
-    // (the folders mapped for repositories are edited in Settings > Servers > Repositories, not by this form)
-    let kept = list.iter().find(|s| s.id == id).map(|s| s.repo_paths.clone()).unwrap_or_default();
-    let entry = ServerCfg { id: id.clone(), name: cfg.name.trim().to_string(), destination: cfg.destination.trim().to_string(), port: cfg.port, root: cfg.root.trim().to_string(), max_agents: cfg.max_agents, enabled: cfg.enabled, repo_paths: kept };
-    entry.validate().map_err(|e| err("invalidServer", e.to_string()))?;
-    if let Some(slot) = list.iter_mut().find(|s| s.id == id) {
-        // another destination is another machine: what was learned about the old one does not apply
-        if slot.destination != entry.destination || slot.port != entry.port {
-            state.registry.forget(&id);
-        }
-        *slot = entry.clone();
-    } else {
-        list.push(entry.clone());
+    let (entry, dropped_password) = result;
+    if dropped_password {
+        let m = state.manage.clone();
+        let id = entry.id.clone();
+        let _ = blocking(move || {
+            let _ = m.vault.remove(&password_key(&id));
+            m.creds.flags().set(&id, false);
+            Ok(())
+        })
+        .await;
     }
-    write_list(&store, &list, &[])?;
+    emit_changed(&app, &entry.id);
     Ok(entry)
 }
 
+fn emit_changed(app: &AppHandle, id: &str) {
+    let _ = app.emit("servers:changed", serde_json::json!({ "id": id }));
+}
+
 #[tauri::command]
-pub async fn servers_remove(state: State<'_, ServersState>, agents: State<'_, AgentSlot>, id: String) -> Res<()> {
+pub async fn servers_remove(app: AppHandle, state: State<'_, ServersState>, agents: State<'_, AgentSlot>, id: String) -> Res<()> {
     let store = state_store(&state)?.clone();
     // (a run that works or waits for you holds the server; finished runs give up their sessions, and the connection is closed with the entry)
     let (host, rid) = (agents.host().clone(), id.clone());
     blocking(move || host.release_server(&rid)).await?;
-    let _guard = lock(&state.list_lock);
-    let mut list = read_list(&store);
-    list.retain(|s| s.id != id);
-    write_list(&store, &list, &[id.as_str()])?;
-    state.registry.forget(&id);
+    {
+        let _guard = lock(&state.list_lock);
+        let mut list = read_list(&store);
+        list.retain(|s| s.id != id);
+        write_list(&store, &list, &[id.as_str()])?;
+        state.registry.forget(&id);
+    }
+    // what the app kept for the server goes with it: the saved password, the sign-in flag and a key it generated in its own folder (a key in ~/.ssh stays)
+    let (m, rid) = (state.manage.clone(), id.clone());
+    blocking(move || {
+        let _ = m.vault.remove(&password_key(&rid));
+        m.creds.flags().set(&rid, false);
+        signin::remove_generated_key(&m.paths.keys_dir, &rid);
+        Ok(())
+    })
+    .await?;
+    emit_changed(&app, &id);
     Ok(())
 }
 
 fn emit_status(app: &AppHandle, id: &str, status: &ServerStatus) {
     let _ = app.emit("servers:status", serde_json::json!({ "id": id, "status": status }));
+    // (the state of the card follows the last check)
+    emit_changed(app, id);
 }
 
 #[tauri::command]
@@ -478,6 +685,214 @@ async fn engine_repo_path(app: &AppHandle, repo_id: &str) -> Res<PathBuf> {
     let engine = app.state::<EngineSlot>();
     let all = repos(&engine).await?;
     all.iter().find(|r| r.id == repo_id).map(|r| r.path.clone()).ok_or_else(|| err("unknownRepo", format!("unknown repository {repo_id}")))
+}
+
+// ---- the sign-in of a server (Settings > Servers > the wizard and the recovery actions of the card) --------------------------------------------
+
+fn merr(e: ManageError) -> EngineError {
+    let x = EngineError::new(e.code, e.message);
+    match e.hint {
+        Some(h) => x.with_detail(h),
+        None => x,
+    }
+}
+
+fn server_cfg(state: &ServersState, id: &str) -> Res<ServerCfg> {
+    state.registry.cfg(id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))
+}
+
+/// Changes one saved entry (validated, under the list lock) and returns it.
+fn update_cfg(state: &ServersState, id: &str, f: impl FnOnce(&mut ServerCfg)) -> Res<ServerCfg> {
+    let store = state_store(state)?.clone();
+    let _guard = lock(&state.list_lock);
+    let mut list = read_list(&store);
+    let slot = list.iter_mut().find(|s| s.id == id).ok_or_else(|| err("unknownServer", "this server is not in the list any more"))?;
+    let mut next = slot.clone();
+    f(&mut next);
+    next.validate().map_err(|e| err("invalidServer", e.to_string()))?;
+    *slot = next.clone();
+    write_list(&store, &list, &[])?;
+    Ok(next)
+}
+
+fn passwords_supported() -> Res<()> {
+    if signin::capabilities().passwords {
+        Ok(())
+    } else {
+        Err(err("unsupported", "A password login is not available on this system: use a key (the wizard shows the command that installs it from your own terminal)."))
+    }
+}
+
+/// What can be done without ssh or a process: pure.
+#[tauri::command]
+pub async fn servers_capabilities() -> Res<signin::Capabilities> {
+    Ok(signin::capabilities())
+}
+
+/// The private keys in `~/.ssh` and whether an agent is set. Reads the folder listing and the first line of each file; starts nothing.
+#[tauri::command]
+pub async fn servers_detect_keys(state: State<'_, ServersState>) -> Res<signin::DetectedKeys> {
+    let home = state.manage.paths.home.clone();
+    let agent = std::env::var_os("SSH_AUTH_SOCK").is_some_and(|v| !v.is_empty());
+    blocking(move || Ok(signin::detect_keys(home.as_deref(), agent))).await
+}
+
+/// Step "Host key": what the server offers, with fingerprint and randomart, and what is saved. Changes nothing and sends no credential.
+#[tauri::command]
+pub async fn servers_hostkey_scan(state: State<'_, ServersState>, host: String, port: u16) -> Res<signin::HostKeyReport> {
+    network_allowed()?;
+    let m = state.manage.clone();
+    blocking(move || m.with_ctx(|ctx| signin::hostkey_scan(ctx, &host, port)).map_err(merr)).await
+}
+
+/// The explicit Trust click: saves the key with exactly this fingerprint in the app's own known_hosts file. A changed key is refused.
+#[tauri::command]
+pub async fn servers_hostkey_trust(app: AppHandle, state: State<'_, ServersState>, host: String, port: u16, fingerprint: String) -> Res<()> {
+    network_allowed()?;
+    let m = state.manage.clone();
+    blocking(move || m.with_ctx(|ctx| signin::hostkey_trust(ctx, &host, port, &fingerprint)).map_err(merr)).await?;
+    emit_changed(&app, "");
+    Ok(())
+}
+
+/// Removes the saved key of a host from the app's own file, after the person typed the host. The user's own known_hosts is never edited.
+#[tauri::command]
+pub async fn servers_hostkey_forget(app: AppHandle, state: State<'_, ServersState>, host: String, port: u16, typed: String) -> Res<Vec<String>> {
+    network_allowed()?;
+    let m = state.manage.clone();
+    let gone = blocking(move || m.with_ctx(|ctx| signin::hostkey_forget(ctx, &host, port, &typed)).map_err(merr)).await?;
+    emit_changed(&app, "");
+    Ok(gone)
+}
+
+/// Makes an ed25519 key for this server (the state folder, or `~/.ssh` when asked) and records its path as the entry's `identityFile`.
+#[tauri::command]
+pub async fn servers_keygen(app: AppHandle, state: State<'_, ServersState>, id: String, in_ssh_dir: bool) -> Res<signin::GeneratedKey> {
+    network_allowed()?;
+    server_cfg(&state, &id)?;
+    let (m, kid) = (state.manage.clone(), id.clone());
+    let key = blocking(move || m.with_ctx(|ctx| signin::keygen(ctx, &kid, in_ssh_dir)).map_err(merr)).await?;
+    let path = key.path.clone();
+    if let Err(e) = update_cfg(&state, &id, move |c| c.identity_file = Some(path)) {
+        // the entry could not take the key: the key is not left behind
+        let m = state.manage.clone();
+        let _ = blocking(move || {
+            signin::remove_generated_key(&m.paths.keys_dir, &id);
+            Ok(())
+        })
+        .await;
+        return Err(e);
+    }
+    emit_changed(&app, &id);
+    Ok(key)
+}
+
+/// Installs the entry's public key on the server with the ONE-TIME password: one attempt through askpass, never retried, never saved.
+#[tauri::command]
+pub async fn servers_key_install(state: State<'_, ServersState>, id: String, password: String) -> Res<()> {
+    network_allowed()?;
+    passwords_supported()?;
+    let cfg = server_cfg(&state, &id)?;
+    let pw = Password::new(password).map_err(|e| err("invalidPassword", e.detail))?;
+    let registry = state.registry();
+    blocking(move || signin::key_install(registry.ssh(), &cfg, &pw).map(|_| ()).map_err(merr)).await
+}
+
+/// The command for the person's own terminal that installs the entry's public key. Pure.
+#[tauri::command]
+pub async fn servers_install_command(state: State<'_, ServersState>, id: String) -> Res<String> {
+    let cfg = server_cfg(&state, &id)?;
+    signin::install_command(&cfg).map_err(merr)
+}
+
+/// Signs in the entry's own way in one connection and says what the card shows; the answer is also the card's last known status.
+#[tauri::command]
+pub async fn servers_verify(app: AppHandle, state: State<'_, ServersState>, id: String) -> Res<signin::VerifyReport> {
+    network_allowed()?;
+    let cfg = server_cfg(&state, &id)?;
+    let registry = state.registry();
+    let report = blocking(move || {
+        let report = signin::verify(registry.ssh(), &cfg);
+        // a good login is followed by the usual look at the server (system, Node, Claude Code, git ...); a bad one is the status
+        let status = if report.ok {
+            probe(registry.ssh(), &cfg, registry.app_version())
+        } else {
+            ServerStatus { reachable: false, error: Some(intely_servers::StatusError { code: report.code.clone().unwrap_or_else(|| "other".into()), message: report.message.clone().unwrap_or_default(), hint: report.hint.clone() }), ..Default::default() }
+        };
+        registry.set_status(&cfg.id, status.clone());
+        emit_status(&app, &cfg.id, &status);
+        Ok(report)
+    })
+    .await?;
+    Ok(report)
+}
+
+/// ONE login attempt with the password. When it works the password is saved in the OS vault (`servers/<id>/password`), the entry becomes a password
+/// login and "Needs sign-in" is cleared; when it does not, nothing changes (and nothing is tried again). The report says what happened.
+#[tauri::command]
+pub async fn servers_password_set(app: AppHandle, state: State<'_, ServersState>, id: String, password: String) -> Res<signin::VerifyReport> {
+    network_allowed()?;
+    passwords_supported()?;
+    let cfg = server_cfg(&state, &id)?;
+    let pw = Password::new(password).map_err(|e| err("invalidPassword", e.detail))?;
+    let m = state.manage.clone();
+    // a password that cannot be kept is not asked for: the keychain is refused or missing, so it would be gone with the next start
+    if let Some(s) = m.secrets.as_ref() {
+        let h = s.health();
+        if h.degraded {
+            return Err(err("keychainUnavailable", h.message.unwrap_or_else(|| "The system keychain is not available, so a password could not be remembered.".into())));
+        }
+    }
+    let attempt = ServerCfg { auth: AuthMode::Password, ..cfg };
+    attempt.validate().map_err(|e| err("invalidServer", e.to_string()))?;
+    let registry = state.registry();
+    let (m2, attempt2) = (m.clone(), attempt.clone());
+    let report = blocking(move || {
+        let report = signin::password_check(registry.ssh(), &attempt2, &pw);
+        if report.ok {
+            m2.vault
+                .set(&password_key(&attempt2.id), &pw)
+                .map_err(|_| err("keychain", "The login worked, but the password could not be saved in the system keychain, so it was not remembered."))?;
+        }
+        Ok(report)
+    })
+    .await?;
+    if report.ok {
+        let id2 = id.clone();
+        if let Err(e) = update_cfg(&state, &id, |c| c.auth = AuthMode::Password) {
+            let m = state.manage.clone();
+            let _ = blocking(move || {
+                let _ = m.vault.remove(&password_key(&id2));
+                Ok(())
+            })
+            .await;
+            return Err(e);
+        }
+        m.creds.flags().set(&id, false);
+        state.registry.forget(&id);
+        emit_changed(&app, &id);
+    }
+    Ok(report)
+}
+
+/// "Switch to key": the saved password is deleted, the entry is a key login again and "Needs sign-in" is cleared. Never starts ssh.
+#[tauri::command]
+pub async fn servers_switch_to_key(app: AppHandle, state: State<'_, ServersState>, agents: State<'_, AgentSlot>, id: String) -> Res<()> {
+    server_cfg(&state, &id)?;
+    // (the connection that was opened with the password is closed with the sessions of idle runs; runs that work or wait keep the server)
+    let (host, rid) = (agents.host().clone(), id.clone());
+    blocking(move || host.release_server(&rid)).await?;
+    update_cfg(&state, &id, |c| c.auth = AuthMode::Key)?;
+    let (m, rid) = (state.manage.clone(), id.clone());
+    blocking(move || {
+        let _ = m.vault.remove(&password_key(&rid));
+        m.creds.flags().set(&rid, false);
+        Ok(())
+    })
+    .await?;
+    state.registry.forget(&id);
+    emit_changed(&app, &id);
+    Ok(())
 }
 
 /// A jail (INTELY_READONLY / INTELY_E2E) allows no connection to a server: the view and the transfer are refused before any ssh starts.
@@ -893,6 +1308,38 @@ mod tests {
             let m = std::fs::symlink_metadata(&dir).unwrap();
             assert!(m.is_dir() && m.mode() & 0o077 == 0, "{}", dir.display());
         }
+    }
+
+    fn req(json: &str) -> SaveRequest {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_form_that_does_not_know_the_new_fields_keeps_them() {
+        let old = ServerCfg { id: "big".into(), name: "Big".into(), destination: "dev@big.example.com".into(), port: Some(22), auth: AuthMode::Password, identity_file: Some("/s/k/id".into()), max_jobs: Some(4), health_poll: Some(60), sandbox: true, ..Default::default() };
+        let r = req(r#"{"id":"big","name":" Big 2 ","destination":"dev@big.example.com","port":22}"#);
+        let e = entry_from(&r, "big", Some(&old)).unwrap();
+        assert_eq!((e.name.as_str(), e.auth, e.identity_file.as_deref(), e.max_jobs, e.health_poll, e.sandbox), ("Big 2", AuthMode::Password, Some("/s/k/id"), Some(4), Some(60), true));
+        // an empty identity file removes it; repeating the entry's auth is fine; changing it is refused
+        let e = entry_from(&req(r#"{"id":"big","name":"B","destination":"dev@big.example.com","port":22,"identityFile":"","auth":"password"}"#), "big", Some(&old)).unwrap();
+        assert!(e.identity_file.is_none());
+        assert_eq!(entry_from(&req(r#"{"id":"big","name":"B","destination":"dev@h","auth":"key"}"#), "big", Some(&old)).unwrap_err().code, "authChange");
+        assert_eq!(entry_from(&req(r#"{"name":"B","destination":"dev@h","auth":"password"}"#), "x", None).unwrap_err().code, "authChange");
+        // a request can never carry a password: the field does not exist, and an unknown one is ignored
+        let e = entry_from(&req(r#"{"name":"B","destination":"dev@h","password":"hunter2"}"#), "x", None).unwrap();
+        assert!(!serde_json::to_string(&e).unwrap().contains("hunter2"));
+    }
+
+    #[test]
+    fn a_new_id_avoids_every_id_in_the_settings() {
+        let taken: HashSet<String> = ["build", "build-2", "Not Valid"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(new_id("Build", &taken), "build-3");
+        assert_eq!(new_id("Other", &taken), "other");
+        // truncated to 32 characters with the suffix included
+        let long = "x".repeat(40);
+        let taken: HashSet<String> = [slug_from_name(&long)].into_iter().collect();
+        let id = new_id(&long, &taken);
+        assert!(id.len() <= 32 && !taken.contains(&id), "{id}");
     }
 
     #[test]
