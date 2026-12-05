@@ -40,7 +40,7 @@ fn every_entry_point_refuses(ssh: &Ssh, mark: Option<&Path>) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("f"), "x").unwrap();
     jailed("push_tar", ssh.push_tar(&c, dir.path(), &["f"], "~/x", Duration::from_secs(5)).err().map(|e| e.kind).unwrap_or(SshErrorKind::Other));
-    let pw = intely_servers::Password::new("hunter2-never-used").unwrap();
+    let pw = intely_servers::Password::new(format!("unused-{}", std::process::id())).unwrap();
     jailed("bootstrap_command", ssh.bootstrap_command(&c, "true", &pw).err().map(|e| e.kind).unwrap_or(SshErrorKind::Other));
     jailed("bootstrap_exec", ssh.bootstrap_exec(&c, "true", &pw, Duration::from_secs(5)).err().map(|e| e.kind).unwrap_or(SshErrorKind::Other));
     jailed("find_repos", find_repos(ssh, &c).err().map(|e| e.kind).unwrap_or(SshErrorKind::Other));

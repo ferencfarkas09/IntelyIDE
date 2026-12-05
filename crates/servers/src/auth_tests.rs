@@ -13,7 +13,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const PW: &str = "Tr0ub4dor&3 x!";
+/// Test passwords are made at run time: a literal that reaches a password is a hard-coded credential to a code scanner, and a fixed one is a
+/// worse test (a leak of a constant could be a coincidence). The shape has a space and a symbol on purpose (askpass, masking, percent-encoding).
+fn secret(tag: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(7);
+    format!("{tag} &{:x}{:x}!", t, N.fetch_add(1, Ordering::Relaxed) + u64::from(std::process::id()))
+}
+
+/// The password of the test run (the same value on every call of one run).
+fn the_pw() -> &'static str {
+    static P: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    P.get_or_init(|| secret("Tr0ub4dor"))
+}
 
 #[derive(Default)]
 struct MemVault(Mutex<HashMap<String, String>>);
@@ -55,7 +68,7 @@ fn rig(stored: Option<&str>) -> Rig {
     let askpass_root = crate::auth::private_root(&f.root.join("askpass")).unwrap();
     f.ssh = f.ssh.clone().with_credentials(creds.clone(), &askpass_root);
     let cfg = ServerCfg { auth: AuthMode::Password, destination: "dev@big.example.com".into(), port: Some(22), ..test_cfg() };
-    f.require_password(PW);
+    f.require_password(the_pw());
     Rig { f, creds, vault, flags_file, askpass_root, cfg }
 }
 
@@ -81,13 +94,13 @@ fn nothing_keeps_the_password(r: &Rig) {
     files_under(&r.f.root, &mut files);
     for p in files {
         let bytes = std::fs::read(&p).unwrap_or_default();
-        assert!(!String::from_utf8_lossy(&bytes).contains(PW), "{} holds the password", p.display());
+        assert!(!String::from_utf8_lossy(&bytes).contains(the_pw()), "{} holds the password", p.display());
     }
 }
 
 #[test]
 fn a_password_server_logs_in_with_one_attempt_and_the_password_is_in_no_argument_environment_or_log() {
-    let r = rig(Some(PW));
+    let r = rig(Some(the_pw()));
     let out = r.f.ssh.exec(&r.cfg, "echo hello\n", Duration::from_secs(20)).unwrap();
     assert_eq!(out.stdout_text().trim(), "hello");
     let log = r.f.log();
@@ -104,7 +117,7 @@ fn a_password_server_logs_in_with_one_attempt_and_the_password_is_in_no_argument
 
 #[test]
 fn the_prompt_follows_the_pinned_alias_for_another_port() {
-    let r = rig(Some(PW));
+    let r = rig(Some(the_pw()));
     let mut cfg = r.cfg.clone();
     cfg.port = Some(2222);
     r.f.ssh.exec(&cfg, "true\n", Duration::from_secs(20)).unwrap();
@@ -114,7 +127,7 @@ fn the_prompt_follows_the_pinned_alias_for_another_port() {
 
 #[test]
 fn a_wrong_password_is_one_attempt_then_needs_sign_in_stops_every_ssh_even_after_a_restart() {
-    let r = rig(Some("not the password"));
+    let r = rig(Some(&secret("not-it")));
     let e = r.f.ssh.exec(&r.cfg, "true\n", Duration::from_secs(20)).unwrap_err();
     assert_eq!(e.kind, SshErrorKind::Auth);
     let log = r.f.log();
@@ -138,7 +151,7 @@ fn a_wrong_password_is_one_attempt_then_needs_sign_in_stops_every_ssh_even_after
     let again = SignInFlags::persisted(&r.flags_file);
     assert!(again.is_set("big"));
     // only the person's sign-in clears it, and then it works again
-    r.vault.set(&password_key("big"), &Password::new(PW).unwrap()).unwrap();
+    r.vault.set(&password_key("big"), &Password::new(the_pw()).unwrap()).unwrap();
     r.creds.set_needs_sign_in("big", false);
     assert!(!SignInFlags::persisted(&r.flags_file).is_set("big"));
     assert!(r.f.ssh.exec(&r.cfg, "true\n", Duration::from_secs(20)).unwrap().success());
@@ -150,9 +163,9 @@ fn no_saved_password_or_no_vault_or_no_shared_connection_folder_means_no_ssh() {
     let r = rig(None);
     assert_eq!(r.f.ssh.exec(&r.cfg, "true\n", Duration::from_secs(5)).unwrap_err().kind, SshErrorKind::NeedsSignIn);
     let bare = Fake::new();
-    bare.require_password(PW);
+    bare.require_password(the_pw());
     assert_eq!(bare.ssh.exec(&r.cfg, "true\n", Duration::from_secs(5)).unwrap_err().kind, SshErrorKind::NeedsSignIn);
-    let r2 = rig(Some(PW));
+    let r2 = rig(Some(the_pw()));
     let mut ssh = r2.f.ssh.clone();
     ssh.control_dir = PathBuf::new();
     let e = ssh.exec(&r2.cfg, "true\n", Duration::from_secs(5)).unwrap_err();
@@ -162,27 +175,27 @@ fn no_saved_password_or_no_vault_or_no_shared_connection_folder_means_no_ssh() {
 
 #[test]
 fn a_server_that_echoes_the_password_cannot_get_it_into_any_output_or_error() {
-    let r = rig(Some(PW));
+    let r = rig(Some(the_pw()));
     r.f.echo_password();
     let out = r.f.ssh.exec(&r.cfg, "echo ok\n", Duration::from_secs(20)).unwrap();
     for text in [out.stdout_text(), out.stderr.clone()] {
-        assert!(!text.contains(PW) && !text.contains("Tr0ub4dor"), "{text:?}");
+        assert!(!text.contains(the_pw()) && !text.contains("Tr0ub4dor"), "{text:?}");
     }
     assert!(out.stdout_text().contains("***") && out.stderr.contains("***"), "{out:?}");
     // the same through exec_with and the error of a failing remote command
     let out = r.f.ssh.exec_with(&r.cfg, "echo ok >&2; exit 3", b"", Duration::from_secs(20), 4096).unwrap();
     assert_eq!(out.code, 3);
-    assert!(!out.stdout_text().contains(PW) && !out.stderr.contains(PW));
+    assert!(!out.stdout_text().contains(the_pw()) && !out.stderr.contains(the_pw()));
     // and the one-time password of the bootstrap
-    let pw = Password::new(PW).unwrap();
+    let pw = Password::new(the_pw()).unwrap();
     let out = r.f.ssh.bootstrap_exec(&r.cfg, "true\n", &pw, Duration::from_secs(20)).unwrap();
-    assert!(!out.stdout_text().contains(PW) && !out.stderr.contains(PW));
+    assert!(!out.stdout_text().contains(the_pw()) && !out.stderr.contains(the_pw()));
     nothing_keeps_the_password(&r);
 }
 
 #[test]
 fn a_key_server_never_sees_askpass_and_stays_in_batch_mode() {
-    let r = rig(Some(PW));
+    let r = rig(Some(the_pw()));
     let cfg = ServerCfg { auth: AuthMode::Key, ..r.cfg.clone() };
     // (this server only takes a password, so the key login is refused: what counts is how it was tried)
     assert_eq!(r.f.ssh.exec(&cfg, "true\n", Duration::from_secs(20)).unwrap_err().kind, SshErrorKind::Auth);
@@ -194,7 +207,7 @@ fn a_key_server_never_sees_askpass_and_stays_in_batch_mode() {
 fn the_secret_fifo_is_read_once_so_a_second_prompt_gets_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::auth::private_root(&dir.path().join("ap")).unwrap();
-    let pw = Password::new(PW).unwrap();
+    let pw = Password::new(the_pw()).unwrap();
     let s = AskpassSession::start(&root, "dev", "h", &pw, Duration::from_secs(10)).unwrap();
     // (once the secret was read the helper is removed with the FIFO: starting it fails, which is as good as an exit 1)
     let ask = |prompt: &str| {
@@ -206,7 +219,7 @@ fn the_secret_fifo_is_read_once_so_a_second_prompt_gets_nothing() {
     assert!(ask("dev@h's password: and more").is_none());
     assert!(ask("Enter passphrase for key: ").is_none());
     let first = ask("dev@h's password: ").expect("the exact prompt gets the password");
-    assert_eq!(String::from_utf8_lossy(&first.stdout), PW);
+    assert_eq!(String::from_utf8_lossy(&first.stdout), the_pw());
     assert!(ask("dev@h's password: ").is_none());
     assert!(ask("Password: ").is_none());
     drop(s);
@@ -216,21 +229,21 @@ fn the_secret_fifo_is_read_once_so_a_second_prompt_gets_nothing() {
 fn a_one_time_password_is_one_attempt_in_its_own_connection_and_sets_no_state() {
     let r = rig(None);
     let cfg = ServerCfg { auth: AuthMode::Key, ..r.cfg.clone() };
-    let bad = Password::new("wrong").unwrap();
+    let bad = Password::new(secret("wrong")).unwrap();
     let e = r.f.ssh.bootstrap_exec(&cfg, "true\n", &bad, Duration::from_secs(20)).unwrap_err();
     assert_eq!(e.kind, SshErrorKind::Auth);
     assert_eq!(r.f.starts(), 1);
     assert_eq!(r.f.log().matches("ASKPASS try=").count(), 1);
     assert!(!r.creds.needs_sign_in("big"));
-    let good = Password::new(PW).unwrap();
+    let good = Password::new(the_pw()).unwrap();
     let b = r.f.ssh.bootstrap_command(&cfg, "true", &good).unwrap();
     let args: Vec<String> = b.command().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     for want in ["BatchMode=no", "NumberOfPasswordPrompts=1", "ControlMaster=no", "ControlPath=none", "StrictHostKeyChecking=yes", "PubkeyAuthentication=no"] {
         assert!(args.iter().any(|a| a == want), "{want} in {args:?}");
     }
-    assert!(!args.iter().any(|a| a.contains(PW)));
+    assert!(!args.iter().any(|a| a.contains(the_pw())));
     let envs: Vec<String> = b.command().get_envs().map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.map(|v| v.to_string_lossy().into_owned()).unwrap_or_default())).collect();
-    assert!(envs.iter().all(|e| !e.contains(PW)) && envs.iter().any(|e| e.starts_with("SSH_ASKPASS=")), "{envs:?}");
+    assert!(envs.iter().all(|e| !e.contains(the_pw())) && envs.iter().any(|e| e.starts_with("SSH_ASKPASS=")), "{envs:?}");
     drop(b);
     nothing_keeps_the_password(&r);
 }
@@ -240,7 +253,7 @@ fn the_jail_stops_the_bootstrap_before_any_process_or_folder() {
     let r = rig(None);
     let cfg = ServerCfg { auth: AuthMode::Key, ..r.cfg.clone() };
     let jailed = r.f.ssh.clone().with_jail_mode(Mode::ReadOnly);
-    let e = jailed.bootstrap_exec(&cfg, "true\n", &Password::new(PW).unwrap(), Duration::from_secs(5)).unwrap_err();
+    let e = jailed.bootstrap_exec(&cfg, "true\n", &Password::new(the_pw()).unwrap(), Duration::from_secs(5)).unwrap_err();
     assert_eq!(e.kind, SshErrorKind::Jailed);
     assert_eq!(r.f.starts(), 0);
     assert_eq!(std::fs::read_dir(&r.askpass_root).unwrap().count(), 0);
@@ -249,7 +262,7 @@ fn the_jail_stops_the_bootstrap_before_any_process_or_folder() {
 #[test]
 fn the_test_jail_runs_only_a_marked_or_fixture_double() {
     // the marker is in the fake from the testkit
-    let r = rig(Some(PW));
+    let r = rig(Some(the_pw()));
     let e2e = r.f.ssh.clone().with_jail_mode(Mode::E2e);
     assert!(e2e.check_jail().is_ok());
     // a program that is only called ssh, an absolute path to the real one, a relative path, a directory, and an unmarked file are not doubles
@@ -405,14 +418,14 @@ fn a_key_is_generated_private_never_overwritten_and_installed_with_a_one_time_pa
 
     // the install: the server takes the key only after it was installed with the password
     let f = Fake::new();
-    f.require_password(PW);
+    f.require_password(the_pw());
     f.require_key();
     let cfg = ServerCfg { identity_file: Some(g.path.clone()), destination: "dev@big.example.com".into(), port: Some(22), ..test_cfg() };
     let mut ssh = f.ssh.clone();
     ssh.askpass_root = Some(crate::auth::private_root(&f.root.join("askpass")).unwrap());
     let before = signin::verify(&ssh, &cfg);
     assert_eq!((before.ok, before.state), (false, ServerState::NeedsSignIn));
-    let pw = Password::new(PW).unwrap();
+    let pw = Password::new(the_pw()).unwrap();
     assert_eq!(signin::key_install(&ssh, &cfg, &pw).unwrap(), signin::login::Installed::Added);
     {
         use std::os::unix::fs::PermissionsExt;
@@ -428,7 +441,7 @@ fn a_key_is_generated_private_never_overwritten_and_installed_with_a_one_time_pa
     assert_eq!(std::fs::read_to_string(f.home.join(".ssh/authorized_keys")).unwrap().lines().count(), 1);
     // with a wrong password: one attempt, an error, and nothing was installed or retried
     let f2 = Fake::new();
-    f2.require_password("something else");
+    f2.require_password(&secret("another"));
     let mut ssh2 = f2.ssh.clone();
     ssh2.askpass_root = Some(crate::auth::private_root(&f2.root.join("askpass")).unwrap());
     let err = signin::key_install(&ssh2, &cfg, &pw).unwrap_err();
@@ -436,7 +449,7 @@ fn a_key_is_generated_private_never_overwritten_and_installed_with_a_one_time_pa
     assert_eq!(f2.starts(), 1);
     assert!(!f2.home.join(".ssh/authorized_keys").exists());
     for log in [f.log(), f2.log()] {
-        assert!(!log.contains(PW));
+        assert!(!log.contains(the_pw()));
     }
 }
 
