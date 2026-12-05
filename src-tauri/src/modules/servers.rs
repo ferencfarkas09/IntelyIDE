@@ -230,7 +230,17 @@ fn view_of(state: &ServersState, cfg: ServerCfg, status: Option<ServerStatus>, r
         state: signin::state_of(needs, status.as_ref()),
         password_stored: cfg.auth == AuthMode::Password,
         host_key: signin::saved_host_key(&m.paths.app_known_hosts, &cfg).map(|(key_type, fingerprint)| HostKeyView { key_type, fingerprint }),
-        warnings: if m.known_hosts_problem.is_some() { vec!["knownHostsFallback"] } else { Vec::new() },
+        warnings: {
+            let mut w = Vec::new();
+            if m.known_hosts_problem.is_some() {
+                w.push("knownHostsFallback");
+            }
+            // (the flags that stop ssh after a refused password could not be written: they hold until the app quits, not over a restart)
+            if m.creds.flags().persist_problem().is_some() {
+                w.push("signInFlagsNotSaved");
+            }
+            w
+        },
         cfg,
         status,
         running,
