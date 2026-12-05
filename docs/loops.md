@@ -203,13 +203,28 @@ A loop that reaches a `deliver` step waits for the person. The Deliver panel sho
 
 **After a restart.** A run found with the "delivering" mark is shown as "delivery under way"; the person says what happened (`loops_resolve_delivery`: it did happen, it did not and may be offered again, or decline it).
 
+## The Loops window
+
+Settings > Loops switches the window on (off by default; the command palette gets "Open Loops"). It has three views.
+
+- **Design.** A loop is edited as an ordered list of steps: add (agent, script, your approval, deliver), move up or down, remove. The inspector on the right changes the chosen step: prompt, role, provider and model (chips), where it runs, the approval mode (Ask every time, Accept for this run, Full access; a step can also take "Same as the loop"; a loop can only narrow your own setting and the window says so; there is no AI-review mode in this version), time limit, token budget, paths it writes, a script's program, arguments, input and environment, and the return edge (send a failure, or your rejection, back to an earlier step, 1 to 5 rounds). The settings above the list hold the name, the loop's mode, the budgets and the inputs. Every change is validated by the engine (`loops_validate`) while you type: each issue is listed with the steps and edges it points at, as buttons that select the step. A loop with parallel branches, a join or paths of its own is shown in order and its steps can be changed, but its connections are not edited here (the canvas will). Templates (Build and review, Bugfix with repro, Docs update) and JSON import with the review screen start a loop; the review shows what a file will do and flags scripts, servers and automatic approval, and only a valid file can be saved.
+- **Runs.** The run as stages ("Step topology"): every step with a state pill (waiting, running, needs you, done, failed, skipped), "attempt n of m", time and tokens, its stored results as v1, v2, ... that can be opened and compared (a result is never changed once stored), and, when a step ran again, why (what was sent back). Above it: progress, the time and token budgets, pause, resume (or continue after a restart), cancel, and re-run from a step. A step that waits for you is listed in a banner with "Go to it", and a human gate is a card that follows the 1.15 card rules: it never takes the focus from a person who is typing, it is never taller than the visible area, Enter and Space within 600 ms of the card taking the focus do nothing, Reject is the first button and has the focus, Approve is the filled button.
+- **History.** Every run in a table (sortable), newest first; Enter opens one.
+
+Starting a run asks for the repository and the inputs, shows the mode the steps will run in (your setting narrowed by the loop's), and, for every script not trusted as it is now, exactly what it runs, with a tick for each.
+
+**Deliver.** The Deliver panel stays off until the last human gate was approved (the engine only offers a delivery after it; the button repeats the rule and says why it is off). It opens one confirmation dialog with the exact commit message, the branch (editable; the default or a protected branch needs an extra tick), the remote and its URL, the files and the diffstat, and the files the commit guard leaves out. After a delivery the run view shows the branch and opens the IDE's Pull requests panel or the GitHub comparison.
+
+Screenshots from demo data (light and dark) are in `docs/loops-screenshots/`; `scripts/shots/loops-browser.mjs` makes them from the browser build's demo backend.
+
 ## Commands
 
 `loops_validate` and `loops_import_review` answer with every issue next to its code, the engine's sentence and the steps and edges it points at (`nodeIds`, `edgeIds`), and the derived stages, so the designer can highlight them. Library: `loops_templates`, `loops_list`, `loops_load`, `loops_validate`, `loops_save`, `loops_delete`, `loops_import_review`. Runs: `loops_needs_trust`, `loops_user_mode`, `loops_start`, `loops_runs`, `loops_run`, `loops_deliverable`, `loops_pause`, `loops_resume`, `loops_cancel`, `loops_rerun_from`. Needs You: `loops_inbox`, `loops_answer_gate`, `loops_answer_script`. Delivery: `loops_deliver_plan`, `loops_deliver`, `loops_resolve_delivery`. The event `loops:changed` carries a run id (or an empty string when only the inbox changed).
 
 ## Not in this version
 
-- No visual canvas (the step-list editor and the run view come with the tool window; the canvas later).
+- No visual canvas: the step-list editor reuses the inspector and the validation panel, which the canvas will use too. Connections of a loop with parallel branches or paths of its own are not edited in the list.
+- Loops waiting for you are in the Loops window and its tab badge; they are not yet folded into the agent runs' Needs-You count in the title bar.
 - Agent steps run on this computer only (`local`); a server or sandbox place is refused with a clear message.
 - The AI-review approval mode does not exist yet; the modes are readOnly, ask, edit and automatic.
 - Steps of parallel branches do not yet run at the same time.
