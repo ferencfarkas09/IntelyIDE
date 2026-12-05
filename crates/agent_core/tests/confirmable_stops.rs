@@ -548,8 +548,16 @@ fn no_shell_command_naming_a_secret_is_ever_lifted_or_offered() {
             let without = bash(&ctx(&fx, m), cmd);
             let c = with(&fx, m, |c| c.stop_grants = every_grant(&files));
             let granted = bash(&c, cmd);
-            assert_eq!(granted.decision, without.decision, "{cmd} in {m:?}");
-            assert!(granted.confirm.is_none() && without.confirm.is_none(), "{cmd} in {m:?}");
+            // (a grant held makes the text scan run in Ask and Accept edits: such a command may only become a refusal, never an allow)
+            assert!(
+                granted.decision == without.decision
+                    || (granted.decision == Decision::Deny && granted.by == DecidedBy::HardStop),
+                "{cmd} in {m:?}: {granted:?}"
+            );
+            assert!(
+                granted.confirm.is_none() && without.confirm.is_none(),
+                "{cmd} in {m:?}"
+            );
         }
     }
 }

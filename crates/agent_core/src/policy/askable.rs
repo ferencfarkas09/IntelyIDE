@@ -64,6 +64,24 @@ fn plain(w: &Word) -> bool {
     !w.dynamic && !w.glob && !w.eq && !w.text.is_empty() && w.text.is_ascii() && !w.text.contains('/') && w.text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '@' | '+' | '='))
 }
 
+/// An interpreter variable whose value names a file or a loader (`NODE_OPTIONS=--require=./x.js`, `PYTHONPATH=.`, `TMPDIR=/x`): the pattern would pin
+/// the spelling of the value, not what the file holds, and the file can change after the yes. Such a call is asked once, never "like this".
+fn env_value_loads_file(v: &str) -> bool {
+    let l = v.to_ascii_lowercase();
+    l.contains(['/', '\\', '~', ':'])
+        || l == "."
+        || l == ".."
+        || l.starts_with("..")
+        || [
+            ".js", ".mjs", ".cjs", ".ts", ".py", ".so", ".dylib", ".rb", ".pl", ".jar",
+        ]
+        .iter()
+        .any(|e| l.contains(e))
+        || ["require", "import", "loader", "preload", "-r "]
+            .iter()
+            .any(|k| l.contains(k))
+}
+
 /// `NAME=value` at the start of a command, `NAME` in upper case.
 fn assignment(w: &Word) -> Option<(&str, &str)> {
     let (n, v) = w.text.split_once('=')?;
@@ -75,7 +93,11 @@ fn head_of(words: &[Word], assigns: &[(String, Word)], cwd: &Path, jail: &Jail, 
     // an interpreter variable in front of the command is part of the pattern with its exact value; any other assignment is not "alike"
     for (n, v) in assigns {
         let upper = n.to_ascii_uppercase();
-        if v.dynamic || !v.text.is_ascii() || !overrides.contains(&upper) {
+        if v.dynamic
+            || !v.text.is_ascii()
+            || !overrides.contains(&upper)
+            || env_value_loads_file(&v.text)
+        {
             return None;
         }
         env.push(format!("env:{upper}={}", v.text));
@@ -87,7 +109,7 @@ fn head_of(words: &[Word], assigns: &[(String, Word)], cwd: &Path, jail: &Jail, 
                 if w.dynamic || !w.text.is_ascii() {
                     return None;
                 }
-                if !overrides.iter().any(|o| o == n) {
+                if !overrides.iter().any(|o| o == n) || env_value_loads_file(v) {
                     return None;
                 }
                 env.push(format!("env:{n}={v}"));
@@ -111,8 +133,9 @@ fn head_of(words: &[Word], assigns: &[(String, Word)], cwd: &Path, jail: &Jail, 
         // option before it, no inline code; the options after it are part of the pattern
         let script = first_plain?;
         let (mut head, after) = if script.text == "-m" && name.starts_with("python") {
-            let module = rest.get(1).filter(|w| plain(w))?;
-            (vec![name.to_string(), "-m".to_string(), module.text.clone()], 2)
+            // a module is code nobody names by a path here (`mymod` may be a file of the project, edited after the yes and never scanned): no
+            // pattern, the call is asked once
+            return None;
         } else {
             if script.dynamic || script.glob || script.text.starts_with('-') || !script.text.is_ascii() {
                 return None;

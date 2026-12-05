@@ -143,7 +143,12 @@ describe("<PermissionCard>", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(answer).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Allow everything this session…" }));
+    // (a second click of a double-click on "Allow everything", or one that was meant for a button where Yes now is, is no confirmation)
     fireEvent.click(screen.getByRole("button", { name: "Yes, allow everything this session" }));
+    expect(answer).not.toHaveBeenCalled();
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + KEY_GUARD_MS + 1);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, allow everything this session" }));
+    later.mockRestore();
     expect(answer).toHaveBeenCalledWith("allowEverything", { confirmBroad: true });
   });
 
@@ -1005,7 +1010,12 @@ describe("<PermissionCard> ask more, block less", () => {
     render(() => <PermissionCard item={card()} onAnswer={second} />);
     fireEvent.click(screen.getByTestId("perm-all"));
     expect(second).not.toHaveBeenCalled();
+    // a pointer double-click on "Allow everything" must not reach the Yes under it
+    fireEvent.click(screen.getByRole("button", { name: "Yes, allow everything this session" }), { detail: 2 });
+    expect(second).not.toHaveBeenCalled();
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + KEY_GUARD_MS + 1);
     fireEvent.click(screen.getByRole("button", { name: "Yes, allow everything this session" }));
+    later.mockRestore();
     expect(second).toHaveBeenCalledWith("allowEverything", { confirmBroad: true });
   });
 

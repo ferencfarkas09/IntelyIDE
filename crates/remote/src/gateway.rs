@@ -1163,6 +1163,23 @@ impl GatewayCore {
                 if p.kind != PendingKind::Permission {
                     return self.push_msg(link, &ack_err(&op, "wrongKind", "That request is not a permission."), outs);
                 }
+                // "like this" and "everything" are given on the computer only (no passkey step-up changes that): a phone that sends one anyway is
+                // refused here and audited as what it is, never handed to the host as an "allow once"
+                if matches!(
+                    decision,
+                    PermissionDecision::AllowRun | PermissionDecision::AllowEverything
+                ) {
+                    self.store.audit(Record::new("answer.desktop-only").device(&dev.id).req(&a.req_id).agent(&a.agent_id).risk(&risk).intent(&ihash).detail("answered on the phone, not accepted: allowing for the session is done on the computer"));
+                    return self.push_msg(
+                        link,
+                        &ack_err(
+                            &op,
+                            "desktopOnly",
+                            "Allowing for the session can only be done on the computer.",
+                        ),
+                        outs,
+                    );
+                }
                 let allow = !matches!(decision, PermissionDecision::Deny);
                 let action = match decision {
                     PermissionDecision::AllowAlways => RemoteAction::AllowAlways,

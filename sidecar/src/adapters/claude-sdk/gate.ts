@@ -451,7 +451,8 @@ export class ToolGate {
     const reqId = `perm-${toolId}`;
     const a = await this.requestAnswer(reqId, toolId, o.signal, () =>
       this.o.sink.emit({ kind: 'permission.request', reqId, toolId, intent: intentFor(toolName, input, undefined, actor), options: offeredOptions(d), ...(d.sessionAllow ? { sessionAllow: d.sessionAllow } : {}) }));
-    this.o.sink.emit({ kind: 'permission.resolved', reqId, outcome: a.outcome, by: 'user' });
+    // the log says how far the yes reaches (once, like this, everything); the pattern is the `sessionAllow` of the request above
+    this.o.sink.emit({ kind: 'permission.resolved', reqId, outcome: a.outcome, by: 'user', ...(a.outcome === 'allow' && a.grant ? { grant: a.grant } : {}) });
     if (a.outcome === 'allow') {
       this.markAnswered(toolId);
       return { behavior: 'allow', updatedInput: forward };
@@ -622,5 +623,9 @@ export class ToolGate {
     }
   }
 
-  answer(reqId: string, answer: PermissionAnswer): void { this.pending.get(reqId)?.resolve(answer); }
+  answer(reqId: string, answer: PermissionAnswer): boolean {
+    const p = this.pending.get(reqId);
+    p?.resolve(answer);
+    return p !== undefined;
+  }
 }

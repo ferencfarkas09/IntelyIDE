@@ -515,9 +515,18 @@ fn the_session_allow_offer_follows_the_allowlist_of_spec_2_7() {
         ("rm -rf x", vec!["rm", "-rf"]),
         ("curl https://example.com/a/b", vec!["curl", "net:https://example.com"]),
         ("make", vec!["make"]),
-        ("python3 -m pytest -x", vec!["python3", "-m", "pytest", "-x"]),
     ] {
         assert_eq!(offer(ASK, cmd).map(|(s, _)| s), Some(like(&want)), "{cmd}");
+    }
+    // a module (`-m`) is code no path names and no scan reads again: asked once. A variable that names a file or a loader likewise.
+    for cmd in [
+        "python3 -m pytest -x",
+        "python3 -m mymod",
+        "NODE_OPTIONS=--require=./x.js npm run build",
+        "PYTHONPATH=. python3 script.py",
+        "TMPDIR=/tmp/x npm test",
+    ] {
+        assert_eq!(offer(ASK, cmd), None, "{cmd}");
     }
     // only for an effective ask or edit run
     for mode in [PLAN, AUTO, BYPASS] {

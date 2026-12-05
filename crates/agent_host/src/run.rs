@@ -326,13 +326,13 @@ impl Run {
     }
 
     /// The session behind this run is gone (start failure, cancel escalation, idle reclaim, sidecar exit): the allows of that session go with it.
-    pub fn end_session(&mut self) {
+    pub fn end_session(&mut self) -> bool {
         self.live = None;
         self.busy_until = None;
         self.ctx.saved.clear();
         self.ctx.saved_by_role.clear();
         self.ctx.stop_grants.clear();
-        self.ctx.accept_all = false;
+        std::mem::replace(&mut self.ctx.accept_all, false)
     }
 
     /// Stop (soft or hard) and the revoke on the run header end what the person allowed for the session: the "once", "like this" and "for

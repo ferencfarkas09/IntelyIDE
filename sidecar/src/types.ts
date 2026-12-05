@@ -185,7 +185,8 @@ export interface AgentSession {
   mcpStatus?(op?: McpStatusOp): Promise<McpStatusServer[]>;
   /** Queues a note for the lead or one sub-agent and reports it (`note` events); throws `NoteError` when it cannot be delivered. Claude and the mock adapter only. */
   note?(n: SessionNote): void;
-  answer(reqId: string, answer: PermissionAnswer): void;
+  /** `false` = no such request is waiting (the card was answered, withdrawn or never existed): the host is told, it never sees a silent "ok". */
+  answer(reqId: string, answer: PermissionAnswer): boolean | void;
   close(): Promise<void>;
 }
 
@@ -239,7 +240,7 @@ export interface SidecarMsg {
   'session/prompt': { body: { agentId: string; text: string; attachments?: PromptAttachment[] }; reply: { ok: true } | { error: string } };
   'cancel/request': { body: { agentId: string; softMs: number; termMs: number }; reply: { ok: true } };
   'cancel/done': { body: { agentId: string; stopReason: StopReason; ms: number } };
-  'permission/answer': { body: { agentId: string; reqId: string } & PermissionAnswer; reply: { ok: true } };
+  'permission/answer': { body: { agentId: string; reqId: string } & PermissionAnswer; reply: { ok: true } | { error: 'unknownRequest' } };
   'session/close': { body: { agentId: string }; reply: { ok: true } };
   /** Live permission-mode switch (Claude and the mock adapter); `rejected` = the CLI refused it, `timeout` = no answer in 5 s. */
   'session/permission': { body: { agentId: string; mode: PermissionMode }; reply: { ok: true } | { error: 'noSession' | 'unsupported' | 'rejected' | 'timeout'; detail?: string } };

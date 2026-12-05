@@ -122,7 +122,8 @@ export class SidecarHost {
 
   private answer(b: SidecarMsg['permission/answer']['body']): SidecarMsg['permission/answer']['reply'] {
     const { agentId, reqId, ...a } = b;
-    this.sessions.get(agentId)?.session.answer(reqId, a);
+    // an answer nobody waits for (a click that raced Stop, a card the CLI already withdrew) is not "ok": the host must not install a grant for it
+    if (this.sessions.get(agentId)?.session.answer(reqId, a) === false) return { error: 'unknownRequest' };
     return { ok: true };
   }
 

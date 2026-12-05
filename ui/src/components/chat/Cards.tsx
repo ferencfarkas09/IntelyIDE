@@ -602,6 +602,10 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
   const stop = () => props.item.confirm;
   /** The second click: "run" for every secret file of the run, "all" for everything in this session. */
   const [confirming, setConfirming] = createSignal<"" | "run" | "all">("");
+  /** When the second step opened: the Yes of it is dead for `KEY_GUARD_MS`, a double-click on the button that opened it (or a click that was
+   *  on its way to a button that sat where Yes sits now) must not be the second confirmation. */
+  const [stepAt, setStepAt] = createSignal(0);
+  const yesTooSoon = () => Date.now() - stepAt() < KEY_GUARD_MS;
   const [note, setNote] = createSignal("");
   const stopOffers = (id: PermissionDecision) => props.item.options.includes(id);
   /** A secret needs a second click for the run-wide choice (it covers every secret file of the run); a CLI reason does not. */
@@ -611,6 +615,7 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
   /** Into the second step and back: the focus goes to Cancel, and back to Deny (or the first allow); never to a button that allows. */
   const toStep = (on: "" | "run" | "all") => {
     setConfirming(on);
+    setStepAt(on ? Date.now() : 0);
     queueMicrotask(() => focusInCard(card, card?.querySelector<HTMLElement>(on ? "[data-stop-cancel]" : "[data-primary]")));
   };
   const askRun = () => (runIsBroad() ? toStep("run") : answer("allowRun"));
@@ -819,7 +824,7 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
             <Match when={confirming()}>
               <div class="perm__actions" role="alertdialog" aria-labelledby={confirmId()}>
                 <Button size="xl" variant="secondary" data-stop-cancel="" onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || toStep("")}>{t("stops.confirm.cancel")}</Button>
-                <Button size="xl" variant="secondary" data-testid="stop-confirm-yes" aria-describedby={confirmId()} onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || confirmYes()}>
+                <Button size="xl" variant="secondary" data-testid="stop-confirm-yes" aria-describedby={confirmId()} onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || yesTooSoon() || confirmYes()}>
                   {confirming() === "all" ? t("modes.everything.yes") : t("stops.confirm.yes")}
                 </Button>
               </div>
