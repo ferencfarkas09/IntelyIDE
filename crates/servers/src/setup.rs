@@ -212,7 +212,8 @@ pub fn parse_sdk_lines(stdout: &str) -> (Vec<String>, Option<Result<String, Stri
     for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         let Some(o) = v.as_object() else { continue };
-        let s = |k: &str| o.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        // what the server's installer says reaches a screen: no escape sequences, no bidi tricks
+        let s = |k: &str| o.get(k).and_then(|x| x.as_str()).map(|x| crate::stream::clean_line(x.as_bytes(), 400));
         match o.get("result").and_then(|r| r.as_str()) {
             Some("ok") => result = Some(Ok(s("version").map_or("SDK installed".into(), |x| format!("SDK {x}")))),
             Some("error") => {
@@ -744,6 +745,18 @@ mod tests {
         let msg = ev.iter().find(|e| e.step == SetupStep::Claude && e.state == StepState::Skipped).unwrap();
         assert!(msg.message.contains("no pinned Claude Code install"), "{}", msg.message);
         assert!(!f.home.join(".intely/claude").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_the_sdk_installer_prints_is_cleaned_for_the_screen() {
+        let line = "{\"result\":\"error\",\"code\":\"disk\",\"detail\":\"full\\u001b[2J \\u202egnp.exe\"}";
+        let (_, r) = parse_sdk_lines(line);
+        let why = r.unwrap().unwrap_err();
+        assert!(!why.contains('\u{1b}') && !why.contains('\u{202e}'), "{why:?}");
+        assert!(why.starts_with("disk full"), "{why:?}");
+        let (p, _) = parse_sdk_lines("{\"stage\":\"dl\\u0007\",\"detail\":\"x\\u200b\"}");
+        assert_eq!(p, ["dl: x"]);
     }
 
     #[cfg(unix)]

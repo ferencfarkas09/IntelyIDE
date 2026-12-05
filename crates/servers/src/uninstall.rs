@@ -18,7 +18,7 @@ use crate::quote::sh_quote;
 use crate::ssh::{tail, Ssh, SshError};
 use crate::stream::clean_line;
 use crate::paths::{equal_or_nested, expand_home};
-use crate::update::{hex, parse_sidecars, PS_UNKNOWN_MSG, SIDECAR_COUNT};
+use crate::update::{exit_busy, hex, parse_sidecars, IDLE_OR_EXIT, PS_UNKNOWN_MSG, SIDECAR_COUNT};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -127,7 +127,7 @@ pub struct UninstallPlan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UninstallError {
-    /// `busy`, `nonce`, `name`, `gesture`, `changed`, `nothing`, `home`, `repo`, `audit`, `remove`, `ssh`.
+    /// `busy`, `nonce`, `name`, `gesture`, `changed`, `nothing`, `home`, `repo`, `audit`, `auditDamaged`, `remove`, `ssh`.
     pub code: &'static str,
     pub message: String,
     pub tail: String,
@@ -209,7 +209,8 @@ impl Pending {
         Self::default()
     }
 
-    fn issue(&self, server_id: &str, digest: &str, now_ms: u64) -> (String, u64) {
+    /// A nonce for a plan whose digest is `digest` (public so the console's tests can open a plan without a server).
+    pub fn issue(&self, server_id: &str, digest: &str, now_ms: u64) -> (String, u64) {
         let mut m = self.map.lock().unwrap_or_else(|e| e.into_inner());
         m.retain(|_, i| i.expires_ms > now_ms);
         // one open plan per server: a new plan replaces the old nonce
@@ -227,6 +228,16 @@ impl Pending {
         (nonce, expires)
     }
 
+    /// Drops the open plan of a server that was removed from the list.
+    pub fn forget_server(&self, server_id: &str) {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, i| i.server_id != server_id);
+    }
+
+    /// How many plans of this server are open (not used, not expired).
+    pub fn open_plans(&self, server_id: &str) -> usize {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|i| i.server_id == server_id).count()
+    }
+
     /// Takes the nonce out (single use) when it was issued for this server and has not expired.
     fn take(&self, nonce: &str, server_id: &str, now_ms: u64) -> Option<String> {
         let mut m = self.map.lock().unwrap_or_else(|e| e.into_inner());
@@ -238,7 +249,7 @@ impl Pending {
 // ---- the read-only look ---------------------------------------------------------------------------------------------------------------------
 
 fn look_script() -> String {
-    let mut s = String::from(
+    let mut s: String = (
         r#"LC_ALL=C; export LC_ALL
 kv() { printf '%s=%s\n' "$1" "$(printf %s "$2" | head -n 1 | head -c 300 | tr -d '\r')"; }
 kv home "$HOME"
@@ -247,7 +258,7 @@ kv home "$HOME"
   elif [ -e "$p" ]; then printf 'path=%s|yes|real|%s\n' "$1" "$(du -sk "$p" 2>/dev/null | cut -f1)";
   else printf 'path=%s|no|none|0\n' "$1"; fi; }
 "#
-        .replace("@SIDECAR_COUNT@", SIDECAR_COUNT),
+        .replace("@SIDECAR_COUNT@", SIDECAR_COUNT)
     );
     for it in Item::ALL {
         for rel in it.rels() {
@@ -523,6 +534,8 @@ rm_one() {{
 "#,
         sh_quote(home)
     );
+    // the last look, on the server, right before the first removal: a run that started since the look of this step is found here
+    s.push_str(IDLE_OR_EXIT);
     for it in items {
         for rel in it.rels() {
             s.push_str(&format!("rm_one {}\n", sh_quote(rel)));
@@ -638,7 +651,10 @@ pub fn uninstall_run(
     // the record comes first: no record, no removal
     audit
         .append(now_ms, event::UNINSTALL, &cfg.id, &detail, "started")
-        .map_err(|e| fail("audit", e.to_string(), ""))?;
+        .map_err(|e| {
+            let damaged = matches!(e, crate::audit::AuditError::Damaged(_));
+            fail(if damaged { "auditDamaged" } else { "audit" }, e.to_string(), "")
+        })?;
     let result = ssh.exec(cfg, &remove_script(&home, &chosen), T_REMOVE);
     let finish = |outcome: &str| {
         let _ = audit.append(now_ms, event::UNINSTALL, &cfg.id, &detail, outcome);
@@ -665,6 +681,14 @@ pub fn uninstall_run(
             Some("failed") => failed.push((format!("~/{rel}"), clean_line(why.unwrap_or("").as_bytes(), 120))),
             _ => {}
         }
+    }
+    if exit_busy(out.code) {
+        finish("failed:busy");
+        return Err(fail(
+            "busy",
+            "an agent process started on the server a moment ago (or the process list cannot be read); nothing was removed. End it and look at the plan again",
+            &out.stderr,
+        ));
     }
     if !out.success() {
         finish(&format!("failed:exit-{}", out.code.clamp(0, 255)));
@@ -1041,6 +1065,31 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_starts_after_the_last_look_never_loses_its_folders_or_its_git_guard_shim() {
+        let f = Fake::new();
+        lay_out(&f);
+        // the per-run git-guard shim of a run: ~/.intely/shims/<agentId>/git
+        std::fs::create_dir_all(f.home.join(".intely/shims/agent-7")).unwrap();
+        std::fs::write(f.home.join(".intely/shims/agent-7/git"), "#!/bin/sh\n").unwrap();
+        let r = Rig::new();
+        let plan = uninstall_plan(&f.ssh, &f.cfg, 0, &r.pending, 0).unwrap(); // ps call 1
+        // call 2 = the look of the step (idle), call 3 = the remove script, where an agent has started meanwhile
+        f.stub(
+            "ps",
+            "c=$(cat \"$HOME/../ps-count\" 2>/dev/null || echo 1); c=$((c+1)); echo $c > \"$HOME/../ps-count\"\nif [ $c -ge 3 ]; then echo \"node $HOME/.intely/1.0.0/resources/sidecar/index.js\"; else echo init; fi",
+        );
+        let audit = r.audit();
+        let e = uninstall_run(&f.ssh, &f.cfg, &r.pending, &audit, &req(&plan, "Big", false), &|| 0, 1).unwrap_err();
+        assert_eq!(e.code, "busy", "{e:?}");
+        assert!(f.home.join(".intely/shims/agent-7/git").exists(), "the shim of the run is still there");
+        assert!(f.home.join(".intely/1.0.0/resources/sidecar/index.js").exists() && f.home.join(".local/share/IntelyIDE/sdk/a").exists());
+        // the record says what happened: started, then failed:busy
+        let o: Vec<String> = audit.read().iter().map(|x| x.outcome.clone()).collect();
+        assert_eq!(o, ["started", "failed:busy"]);
+        assert!(remove_script("/home/me", &[Item::Intely]).contains("exit 55"));
+    }
+
+    #[test]
     fn what_changed_since_the_plan_is_refused() {
         let f = Fake::new();
         lay_out(&f);
@@ -1081,7 +1130,8 @@ mod tests {
             1,
         )
         .unwrap_err();
-        assert_eq!(e.code, "audit");
+        assert_eq!(e.code, "auditDamaged");
+        assert!(e.message.contains("Set aside the damaged log"), "{}", e.message);
         assert!(f.home.join(".intely").exists());
     }
 

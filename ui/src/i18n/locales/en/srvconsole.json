@@ -113,5 +113,14 @@
   "srvc.un.done": "{n, plural, one {# folder removed} other {# folders removed}}.",
   "srvc.un.item.intely": "The IDE's agent files, Node.js and pinned Claude Code",
   "srvc.un.item.sdk": "The installed Agent SDK",
-  "srvc.un.item.claude_state": "Claude Code's own folder and settings"
+  "srvc.un.item.claude_state": "Claude Code's own folder and settings",
+  "srvc.un.repoConflict": "A repository folder of this server ({path}) is inside this folder, so it cannot be removed.",
+  "srvc.un.failedAgain": "Look again",
+  "srvc.audit.title": "The record of changes to servers is damaged",
+  "srvc.audit.body": "Updates, rollbacks and uninstalls are paused until it is set aside. The old file is kept as it is, and a new record starts. (Damaged at line {line}: {why}.)",
+  "srvc.audit.action": "Set aside the damaged log",
+  "srvc.audit.confirmTitle": "Set aside the damaged log?",
+  "srvc.audit.confirmBody": "The old file stays in the app's folder, renamed. A new record starts with a line that says so.",
+  "srvc.audit.confirm": "Set it aside",
+  "srvc.audit.done": "A new record was started."
 }

@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub const FILE: &str = "servers-audit.jsonl";
 /// `prev` of the first entry.
@@ -62,9 +63,11 @@ impl std::fmt::Display for AuditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(e) => write!(f, "the audit log cannot be written: {e}"),
-            Self::Damaged(b) => {
-                write!(f, "the audit log is damaged at line {} ({})", b.line, b.why)
-            }
+            Self::Damaged(b) => write!(
+                f,
+                "the record of changes to servers is damaged at line {} ({}), so updates, rollbacks and uninstalls are paused. In the Servers console, choose \u{201c}Set aside the damaged log\u{201d}: the old file is kept and a new record starts",
+                b.line, b.why
+            ),
         }
     }
 }
@@ -101,18 +104,71 @@ fn chain_hash(e: &Entry) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// One mutex per audit file for the whole process: however many [`Audit`] values name the same file (a command that makes its own, a test), they
+/// queue on the same lock. Across processes (two IDE windows, an old and a new version) the file lock in [`Guard`] does the same.
+fn process_lock(path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<Option<HashMap<PathBuf, Arc<Mutex<()>>>>> = Mutex::new(None);
+    let mut m = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    m.get_or_insert_with(HashMap::new)
+        .entry(path.to_path_buf())
+        .or_default()
+        .clone()
+}
+
+/// The OS-level advisory lock on `<file>.lock`, held while the log is read, checked and appended to. Released when dropped (or when the
+/// process ends). Where the OS has no `flock` (Windows) the process mutex is all there is.
+struct Guard {
+    _file: Option<fs::File>,
+}
+
+impl Guard {
+    fn take(path: &Path) -> std::io::Result<Self> {
+        let lock = path.with_file_name(format!("{FILE}.lock"));
+        let file = intely_core::sys::open_mode(fs::OpenOptions::new().create(true).append(true), 0o600).open(&lock)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            loop {
+                // SAFETY: the descriptor is open and owned by `file` for the whole call
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                    break;
+                }
+                let e = std::io::Error::last_os_error();
+                if e.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+        Ok(Self { _file: Some(file) })
+    }
+}
+
 pub struct Audit {
     path: PathBuf,
-    write: Mutex<()>,
+    write: Arc<Mutex<()>>,
 }
 
 impl Audit {
     /// `dir` is the app data folder. Nothing is created here.
     pub fn new(dir: &Path) -> Self {
+        let path = dir.join(FILE);
         Self {
-            path: dir.join(FILE),
-            write: Mutex::new(()),
+            write: process_lock(&path),
+            path,
         }
+    }
+
+    /// Runs `f` with the log to itself: the process mutex, then the file lock.
+    fn exclusive<R>(&self, f: impl FnOnce() -> Result<R, AuditError>) -> Result<R, AuditError> {
+        let _g = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(dir) = self.path.parent() {
+            let mut b = fs::DirBuilder::new();
+            b.recursive(true);
+            intely_core::sys::dir_mode(&mut b, 0o700);
+            b.create(dir).map_err(AuditError::Io)?;
+        }
+        let _os = Guard::take(&self.path).map_err(AuditError::Io)?;
+        f()
     }
 
     pub fn path(&self) -> &Path {
@@ -183,13 +239,17 @@ impl Audit {
         detail: &str,
         outcome: &str,
     ) -> Result<Entry, AuditError> {
-        let _g = self.write.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(dir) = self.path.parent() {
-            let mut b = fs::DirBuilder::new();
-            b.recursive(true);
-            intely_core::sys::dir_mode(&mut b, 0o700);
-            b.create(dir).map_err(AuditError::Io)?;
-        }
+        self.exclusive(|| self.append_locked(ts, event, server, detail, outcome))
+    }
+
+    fn append_locked(
+        &self,
+        ts: u64,
+        event: &str,
+        server: &str,
+        detail: &str,
+        outcome: &str,
+    ) -> Result<Entry, AuditError> {
         let entries =
             Self::check(&self.text().map_err(AuditError::Damaged)?).map_err(AuditError::Damaged)?;
         let mut e = Entry {
@@ -217,15 +277,33 @@ impl Audit {
         Ok(e)
     }
 
-    /// Keeps a damaged log aside, untouched, and starts a new chain whose first line says so.
+    /// Keeps a damaged log aside, untouched, and starts a new chain whose first line says so. Refused (`Ok(None)`) when the log is not damaged:
+    /// a healthy record is never set aside.
+    pub fn quarantine_if_damaged(&self, ts: u64) -> Result<Option<PathBuf>, AuditError> {
+        self.exclusive(|| {
+            if Self::check(&self.text().map_err(AuditError::Damaged)?).is_ok() {
+                return Ok(None);
+            }
+            self.set_aside(ts).map(Some)
+        })
+    }
+
+    /// Keeps a log aside, untouched, and starts a new chain whose first line says so.
     pub fn quarantine(&self, ts: u64) -> Result<PathBuf, AuditError> {
-        let _g = self.write.lock().unwrap_or_else(|e| e.into_inner());
-        let aside = self.path.with_file_name(format!("{FILE}.damaged-{ts}"));
+        self.exclusive(|| self.set_aside(ts))
+    }
+
+    fn set_aside(&self, ts: u64) -> Result<PathBuf, AuditError> {
+        let mut aside = self.path.with_file_name(format!("{FILE}.damaged-{ts}"));
+        let mut n = 1;
+        while aside.exists() {
+            aside = self.path.with_file_name(format!("{FILE}.damaged-{ts}-{n}"));
+            n += 1;
+        }
         if self.path.exists() {
             fs::rename(&self.path, &aside).map_err(AuditError::Io)?;
         }
-        drop(_g);
-        self.append(ts, event::AUDIT_RESET, "none", "new-chain", "ok")?;
+        self.append_locked(ts, event::AUDIT_RESET, "none", "new-chain", "ok")?;
         Ok(aside)
     }
 }
@@ -309,5 +387,78 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(a.path()).unwrap().lines().count(), 1);
         assert_eq!(a.verify(), Ok(1));
+    }
+    #[test]
+    fn many_threads_and_many_audit_values_on_one_file_keep_one_chain() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_path_buf();
+        let hs: Vec<_> = (0..8)
+            .map(|t| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    // each command makes its own `Audit`, like the Tauri commands did
+                    for i in 0..10 {
+                        let a = Audit::new(&dir);
+                        a.append(i, event::UPDATE, &format!("s{t}"), "to-1", "started").unwrap();
+                        a.append(i, event::UPDATE, &format!("s{t}"), "to-1", "ok").unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        let a = Audit::new(&dir);
+        assert_eq!(a.verify(), Ok(160));
+        assert_eq!(a.read().len(), 160);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_lock_holds_back_another_writer_even_without_the_process_mutex() {
+        use std::os::unix::io::AsRawFd;
+        let d = tempfile::tempdir().unwrap();
+        let a = Audit::new(d.path());
+        a.append(1, event::UPDATE, "big", "v1", "ok").unwrap();
+        // another process would hold the file lock like this
+        let lock = fs::OpenOptions::new().create(true).append(true).open(d.path().join(format!("{FILE}.lock"))).unwrap();
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let dir = d.path().to_path_buf();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (d2, flag) = (dir.clone(), done.clone());
+        let h = std::thread::spawn(move || {
+            Audit::new(&d2).append(2, event::UPDATE, "big", "v1", "ok").unwrap();
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!done.load(std::sync::atomic::Ordering::SeqCst), "it wrote while another holder had the lock");
+        assert_eq!(a.read().len(), 1);
+        drop(lock);
+        h.join().unwrap();
+        assert_eq!(a.verify(), Ok(2));
+    }
+
+    #[test]
+    fn a_damaged_log_says_what_to_do_and_is_only_set_aside_when_it_is_damaged() {
+        let d = tempfile::tempdir().unwrap();
+        let a = Audit::new(d.path());
+        a.append(1, event::UPDATE, "big", "v1", "ok").unwrap();
+        // a healthy log is not set aside
+        assert!(a.quarantine_if_damaged(5).unwrap().is_none());
+        assert_eq!(a.verify(), Ok(1));
+        let good = fs::read_to_string(a.path()).unwrap();
+        fs::write(a.path(), good.replacen("\"ok\"", "\"cancelled\"", 1)).unwrap();
+        let msg = a.append(2, event::UPDATE, "big", "v1", "ok").unwrap_err().to_string();
+        assert!(msg.contains("damaged") && msg.contains("Set aside the damaged log"), "{msg}");
+        let aside = a.quarantine_if_damaged(6).unwrap().expect("damaged");
+        assert!(aside.exists() && fs::read_to_string(&aside).unwrap().contains("cancelled"), "the old file is kept as it was");
+        assert_eq!(a.verify(), Ok(1));
+        a.append(7, event::UPDATE, "big", "v1", "ok").unwrap();
+        assert_eq!(a.verify(), Ok(2));
+        // a second set-aside in the same second does not overwrite the first
+        fs::write(a.path(), "garbage\n").unwrap();
+        let again = a.quarantine_if_damaged(6).unwrap().unwrap();
+        assert_ne!(again, aside);
+        assert!(aside.exists() && again.exists());
     }
 }

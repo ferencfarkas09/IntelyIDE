@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use intely_servers::manage::{
-    Decision, HealthFailure, HealthRing, HostInfo, Pending, Poller, Reading, Sample, StopReason,
+    Audit, Decision, HealthFailure, HealthRing, HostInfo, Pending, Poller, Reading, Sample, StopReason,
 };
 use intely_servers::ServerStatus;
 use serde::Serialize;
@@ -87,6 +87,24 @@ pub struct ConsoleState {
     health: Mutex<HashMap<String, Entry>>,
     /// The nonces of uninstall plans.
     pub pending: Arc<Pending>,
+    /// The one record of changes to servers (`servers-audit.jsonl`) of this app: every command appends through it.
+    audit: std::sync::OnceLock<Arc<Audit>>,
+}
+
+/// What the screen knows of the record of changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditView {
+    pub entries: usize,
+    /// `Some(line, why)` when the record is damaged: updates, rollbacks and uninstalls are paused until it is set aside.
+    pub damaged: Option<(usize, String)>,
+}
+
+pub fn audit_view(a: &Audit) -> AuditView {
+    match a.verify() {
+        Ok(n) => AuditView { entries: n, damaged: None },
+        Err(b) => AuditView { entries: 0, damaged: Some((b.line, b.why.to_string())) },
+    }
 }
 
 /// What `begin_poll` decided.
@@ -125,6 +143,17 @@ fn view(id: &str, e: &mut Entry, now: u64) -> HealthView {
 }
 
 impl ConsoleState {
+    /// The shared record of changes; the folder is the app's data folder (the first call decides).
+    pub fn audit(&self, data_dir: &std::path::Path) -> Arc<Audit> {
+        self.audit.get_or_init(|| Arc::new(Audit::new(data_dir))).clone()
+    }
+
+    /// What the console kept for a server that was removed from the list.
+    pub fn forget_server(&self, id: &str) {
+        lock(&self.health).remove(id);
+        self.pending.forget_server(id);
+    }
+
     fn with<R>(&self, id: &str, key: &str, f: impl FnOnce(&mut Entry) -> R) -> R {
         let mut m = lock(&self.health);
         let fresh = |views: u32| {
@@ -264,6 +293,35 @@ mod tests {
             !c.set_visible("a", "k", false).visible,
             "hiding twice does not underflow"
         );
+    }
+
+    #[test]
+    fn what_the_console_kept_for_a_removed_server_is_gone() {
+        let c = ConsoleState::default();
+        c.set_visible("a", "k", true);
+        c.finish_poll("a", "k", Ok(reading(1)));
+        c.pending.issue("a", "d", 0);
+        c.pending.issue("b", "d", 0);
+        c.set_visible("b", "k", true);
+        c.forget_server("a");
+        assert!(c.health.lock().unwrap().get("a").is_none() && c.health.lock().unwrap().get("b").is_some());
+        assert_eq!((c.pending.open_plans("a"), c.pending.open_plans("b")), (0, 1), "the open uninstall plan of the removed server is gone");
+        // a server added later under the same id starts from nothing
+        assert!(c.set_visible("a", "k", false).samples.is_empty());
+    }
+
+    #[test]
+    fn the_audit_is_one_shared_value_and_says_when_it_is_damaged() {
+        let d = tempfile::tempdir().unwrap();
+        let c = ConsoleState::default();
+        let (a, b) = (c.audit(d.path()), c.audit(d.path()));
+        assert!(Arc::ptr_eq(&a, &b));
+        a.append(1, "update", "big", "to-1", "ok").unwrap();
+        assert_eq!(audit_view(&a), AuditView { entries: 1, damaged: None });
+        std::fs::write(a.path(), "garbage\n").unwrap();
+        assert_eq!(audit_view(&a).damaged.map(|d| d.0), Some(1));
+        assert!(a.quarantine_if_damaged(2).unwrap().is_some());
+        assert_eq!(audit_view(&a).damaged, None);
     }
 
     #[test]

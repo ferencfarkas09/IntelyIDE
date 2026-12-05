@@ -162,6 +162,69 @@ describe("uninstall", () => {
   });
 });
 
+describe("the confirmation clock", () => {
+  it("shows Make a new plan by itself once the confirmation has expired", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      render(() => <ConsolePanel />);
+      const build = await screen.findByRole("listitem", { name: /^Build server/ });
+      fireEvent.click(within(build).getByRole("button", { name: /Uninstall the IDE's files from Build server/ }));
+      const dlg = await screen.findByRole("alertdialog", { name: /Uninstall from Build server/ });
+      await within(dlg).findByText("~/.intely");
+      fireEvent.input(within(dlg).getByRole("textbox"), { target: { value: "Build server" } });
+      expect((within(dlg).getByRole("button", { name: "Uninstall" }) as HTMLButtonElement).disabled).toBe(false);
+      expect(within(dlg).queryByRole("button", { name: "Make a new plan" })).toBeNull();
+      // five minutes and a second later nobody touched the dialog: it says so, and the destructive button is off
+      vi.advanceTimersByTime(301_000);
+      expect(await within(dlg).findByRole("button", { name: "Make a new plan" })).toBeTruthy();
+      expect(within(dlg).getByText(/has expired/)).toBeTruthy();
+      expect((within(dlg).getByRole("button", { name: "Uninstall" }) as HTMLButtonElement).disabled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a repository inside Claude Code's folder", () => {
+  it("cannot be ticked away", async () => {
+    mock.setRepoConflict("/home/me/.claude/projects/app");
+    render(() => <ConsolePanel />);
+    const build = await screen.findByRole("listitem", { name: /^Build server/ });
+    fireEvent.click(within(build).getByRole("button", { name: /Uninstall the IDE's files from Build server/ }));
+    const dlg = await screen.findByRole("alertdialog", { name: /Uninstall from Build server/ });
+    await within(dlg).findByText("~/.intely");
+    expect((within(dlg).getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+    expect(within(dlg).getByText(/\/home\/me\/\.claude\/projects\/app\) is inside this folder/)).toBeTruthy();
+  });
+});
+
+describe("the record of changes", () => {
+  it("says when it is damaged and sets it aside only after a confirmation and a real click", async () => {
+    mock.setAuditDamaged(true);
+    render(() => <ConsolePanel />);
+    const banner = await screen.findByText(/The record of changes to servers is damaged/);
+    expect(banner.closest("[role=alert]")!.textContent).toContain("paused");
+    fireEvent.click(screen.getByRole("button", { name: "Set aside the damaged log" }));
+    const dlg = await screen.findByRole("alertdialog", { name: /Set aside the damaged log/ });
+    expect(dlg.textContent).toContain("The old file stays");
+    // a script-made click is refused by the backend; the log is still damaged
+    fireEvent.click(within(dlg).getByRole("button", { name: "Set it aside" }));
+    expect((await within(dlg).findByRole("alert")).textContent).toContain("only set aside by a click of yours");
+    expect((await mock.auditStatus()).damaged).not.toBeNull();
+    const real = mock.auditReset.bind(mock);
+    vi.spyOn(mock, "auditReset").mockImplementation(() => real(true));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Set it aside" }));
+    await waitFor(() => expect(screen.queryByText(/The record of changes to servers is damaged/)).toBeNull());
+    expect((await mock.auditStatus()).damaged).toBeNull();
+  });
+
+  it("shows nothing when it is intact", async () => {
+    render(() => <ConsolePanel />);
+    await screen.findByRole("listitem", { name: /^Build server/ });
+    expect(screen.queryByText(/The record of changes to servers is damaged/)).toBeNull();
+  });
+});
+
 describe("the module", () => {
   it("registers no rail item until it is switched on", async () => {
     const { register } = await import("./index");

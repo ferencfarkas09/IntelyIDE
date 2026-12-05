@@ -608,3 +608,27 @@ fn a_start_is_refused_with_a_reason_the_person_can_act_on() {
     assert_eq!(with_mcp.unwrap_err().code, "remoteMcp");
     host.shutdown();
 }
+
+#[test]
+fn no_run_starts_on_a_server_while_a_person_is_updating_or_uninstalling_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let srv = server(&root, 2, "cat");
+    let repo = repos(&root, &srv, true);
+    let (host, sink) = host(&root.join("data"), &srv);
+    // the console's action holds the server: the start is refused with a typed error, and nothing runs there
+    let mark = srv.registry.hold("srv").expect("free");
+    assert!(srv.registry.hold("srv").is_none(), "one action at a time");
+    let e = start_on(&host, &repo, "mock-plain-reply", Some("srv")).unwrap_err();
+    assert_eq!(e.code, "serverMaintenance", "{e:?}");
+    assert!(e.message.contains("being updated") && e.message.contains("Test server"), "{}", e.message);
+    assert!(wire(&srv).is_empty(), "no sidecar was started on the held server");
+    // a run on this Mac is not affected
+    let local = start_on(&host, &repo, "mock-plain-reply", None).expect("local run");
+    sink.wait_turn_end(&local.agent_id);
+    // when the action is over, runs start again
+    drop(mark);
+    let ok = start_on(&host, &repo, "mock-plain-reply", Some("srv")).expect("after");
+    sink.wait_turn_end(&ok.agent_id);
+    host.shutdown();
+}

@@ -246,6 +246,15 @@ pub(crate) fn parse_sidecars(v: &str) -> Option<u32> {
     v.trim().parse().ok().filter(|n| *n < 100_000)
 }
 
+/// Shell lines that stop a destructive script (exit 55 / 56) when an agent process runs, or the process list cannot be read, at the moment
+/// they run: the last look before the step, on the server itself, not a look from a minute ago.
+pub(crate) const IDLE_OR_EXIT: &str = r#"if o=$(ps -eo args= 2>/dev/null) && [ -n "$o" ]; then n=$(printf '%s\n' "$o" | grep -F "$HOME/.intely/" | grep -F 'sidecar/index.js' | grep -vc 'grep -F') || true; [ "$n" = 0 ] || { echo "an agent process started on the server; nothing was changed" >&2; exit 55; }; else echo "the process list cannot be read; nothing was changed" >&2; exit 56; fi
+"#;
+/// The exit codes of [`IDLE_OR_EXIT`].
+pub(crate) fn exit_busy(code: i32) -> bool {
+    code == 55 || code == 56
+}
+
 pub(crate) const PS_UNKNOWN_MSG: &str = "the server's process list could not be read (ps is missing or failed), so it cannot be told whether an agent runs there";
 
 fn state_script() -> String {
@@ -556,11 +565,11 @@ echo verified
 
 fn switch_script(v: &str) -> String {
     let v = sh_quote(v);
-    let (swap, rmrf) = (claudepin::SWAP_LINK, claudepin::RMRF);
+    let (swap, rmrf, idle) = (claudepin::SWAP_LINK, claudepin::RMRF, IDLE_OR_EXIT);
     format!(
         r#"set -eu
 {swap}{rmrf}d="$HOME/.intely"; v={v}
-[ -f "$d/$v.tmp/resources/sidecar/index.js" ] || {{ echo "the staged files are gone" >&2; exit 23; }}
+{idle}[ -f "$d/$v.tmp/resources/sidecar/index.js" ] || {{ echo "the staged files are gone" >&2; exit 23; }}
 chmod 600 "$d/$v.tmp/resources/sidecar/index.js" "$d/$v.tmp/resources/sidecar/sdk-install.js"
 rm -f "$d/$v.tmp/files.list" "$d/$v.tmp/expected.list"
 prev=$(readlink "$d/current" 2>/dev/null || true); prev=${{prev##*/}}
@@ -582,12 +591,22 @@ echo switched
     )
 }
 
+/// The way back that undoes a failed update (no idleness check: it puts the server back as it was).
 fn rollback_script() -> String {
+    rollback_script_with("")
+}
+
+/// The person's rollback: the server itself looks once more, right before the switch.
+fn rollback_script_checked() -> String {
+    rollback_script_with(IDLE_OR_EXIT)
+}
+
+fn rollback_script_with(idle: &str) -> String {
     let swap = claudepin::SWAP_LINK;
     format!(
         r#"set -eu
 {swap}d="$HOME/.intely"
-prv=$(readlink "$d/previous" 2>/dev/null || true); prv=${{prv##*/}}
+{idle}prv=$(readlink "$d/previous" 2>/dev/null || true); prv=${{prv##*/}}
 cur=$(readlink "$d/current" 2>/dev/null || true); cur=${{cur##*/}}
 case "$prv" in ""|*[!A-Za-z0-9._+-]*) echo "there is no previous version to go back to" >&2; exit 41;; esac
 [ -f "$d/$prv/resources/sidecar/index.js" ] || {{ echo "the previous version's files are gone" >&2; exit 42; }}
@@ -681,6 +700,8 @@ fn run(
         return Ok(out.stdout_text());
     }
     let both = format!("{}\n{}", out.stderr, out.stdout_text());
+    // the server's own last look found an agent (or could not look): the same "busy" as the looks before
+    let code = if exit_busy(out.code) { "busy" } else { code };
     Err(fail(
         step,
         code,
@@ -847,7 +868,7 @@ fn run_update(
         );
         return Err(e);
     }
-    run(
+    if let Err(e) = run(
         ssh,
         cfg,
         S::Switch,
@@ -855,7 +876,13 @@ fn run_update(
         &switch_script(v),
         T_SHORT,
         "cannot move the new version into place",
-    )?;
+    ) {
+        if e.code == "busy" {
+            // the server's own last look found an agent: nothing was moved, the staging folder goes
+            let _ = ssh.exec(cfg, &format!("rm -rf \"$HOME/.intely/\"{}.tmp\n", sh_quote(v)), T_SHORT);
+        }
+        return Err(e);
+    }
 
     // the new sidecar has to start; if it does not, the old version is back before anyone notices
     let facts = probe_facts(ssh, cfg, v).map_err(|e| ssh_fail(S::Switch, e))?;
@@ -918,6 +945,8 @@ fn run_update(
             "the Agent SDK is installed and verified",
         );
     } else {
+        // the switch is done; the SDK folder is written next, and an agent that started meanwhile must not find it half there
+        idle(ssh, cfg, busy, S::Sdk)?;
         ev(
             on,
             S::Sdk,
@@ -973,6 +1002,9 @@ fn run_update(
             T::Skipped,
             "the Claude CLI already is the pinned version",
         );
+    } else if let Err(e) = idle(ssh, cfg, busy, S::Claude) {
+        ev(on, S::Claude, T::Skipped, format!("{}; the old Claude CLI is still in place", e.message));
+        out.claude_error = Some(e.message);
     } else if pin.is_some() {
         ev(
             on,
@@ -1014,7 +1046,7 @@ pub fn update_rollback(
         cfg,
         S::Switch,
         "switch",
-        &rollback_script(),
+        &rollback_script_checked(),
         T_SHORT,
         "cannot go back",
     )?;
@@ -1242,6 +1274,45 @@ mod tests {
         for s in [switch_script("1.0"), tmp_prep_script("1.0")] {
             assert!(s.contains("--one-file-system") && !s.contains("rm -rf \"$d"), "{s}");
         }
+    }
+
+    /// A `ps` that reports no agent for its first `n - 1` calls and one from the n-th on: a run that starts in the middle of an operation.
+    fn ps_agent_from_call(f: &Fake, n: u32) {
+        f.stub(
+            "ps",
+            &format!(
+                "c=$(cat \"$HOME/../ps-count\" 2>/dev/null || echo 0); c=$((c+1)); echo $c > \"$HOME/../ps-count\"\nif [ $c -ge {n} ]; then echo \"node $HOME/.intely/1.0.0/resources/sidecar/index.js\"; else echo init; fi"
+            ),
+        );
+    }
+
+    #[test]
+    fn an_agent_that_starts_between_the_last_look_and_the_switch_stops_the_update() {
+        let f = Fake::new();
+        server_with(&f, &["1.0.0"], Some("1.0.0"));
+        let o = opts(f.resources("res", true), "1.1.0");
+        let plan = update_plan(&f.ssh, &f.cfg, &o, 0).unwrap();
+        // from here: 1 = the check, 2 = right before the switch, 3 = the switch script itself
+        ps_agent_from_call(&f, 3);
+        let e = update_apply(&f.ssh, &f.cfg, &o, &plan.plan_id, &|| 0, &|_| {}).unwrap_err();
+        assert_eq!(e.code, "busy", "{e:?}");
+        assert!(e.message.contains("exit 55"), "{}", e.message);
+        let d = f.home.join(".intely");
+        assert_eq!(std::fs::read_link(d.join("current")).unwrap().to_string_lossy(), "1.0.0");
+        assert!(!d.join("1.1.0").exists() && !d.join("1.1.0.tmp").exists());
+    }
+
+    #[test]
+    fn a_rollback_is_checked_on_the_server_right_before_the_switch() {
+        let f = Fake::new();
+        server_with(&f, &["1.0.0", "1.1.0"], Some("1.1.0"));
+        std::os::unix::fs::symlink("1.0.0", f.home.join(".intely/previous")).unwrap();
+        ps_agent_from_call(&f, 2); // 1 = the look of `idle`, 2 = the script
+        let e = update_rollback(&f.ssh, &f.cfg, &|| 0).unwrap_err();
+        assert_eq!(e.code, "busy", "{e:?}");
+        assert_eq!(std::fs::read_link(f.home.join(".intely/current")).unwrap().to_string_lossy(), "1.1.0");
+        // the recovery script of a failed update has no such check: it puts things back
+        assert!(!rollback_script().contains("exit 55") && rollback_script_checked().contains("exit 55"));
     }
 
     #[test]

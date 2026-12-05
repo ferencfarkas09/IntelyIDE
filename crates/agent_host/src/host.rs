@@ -732,6 +732,14 @@ impl AgentHost {
             (Some(loc), Some(r)) => Some(intely_servers::repolock::begin_run(loc, &r.dirs).map_err(|m| err("repoBusy", m))?),
             _ => None,
         };
+        // An update, rollback or uninstall of that server looks for starting runs after it took its mark; this looks for the mark after the
+        // starting mark above is set. One of the two sees the other, so a run cannot slip in between the idle check and the destructive step.
+        if let (Some(loc), Some(reg)) = (&meta.location, &inner.cfg.servers) {
+            if reg.is_held(loc) {
+                let name = reg.cfg(loc).map_or_else(|| loc.clone(), |c| c.name);
+                return Err(err(remote::NotReady::Maintenance(name.clone()).code(), remote::NotReady::Maintenance(name).message()));
+            }
+        }
         // Mandatory (docs/safety.md, layer 8): a run that can edit the user's repos starts only with a Rewind snapshot of
         // every repo. A repo that cannot be snapshotted (merge in progress, no commits, no git) refuses the run unless the
         // user ticked "run without safety net" for this run; then the run starts and Rewind has nothing for that repo.
@@ -2005,7 +2013,7 @@ impl Inner {
     /// is already there (the agent works in the server's own copy; nothing is copied or cloned behind the person's back).
     fn prepare_remote(&self, loc: &str, meta: &Meta) -> Result<RemoteDirs, EngineError> {
         let registry = self.cfg.servers.clone().ok_or_else(|| err("serversUnavailable", "servers are not available in this build"))?;
-        let (scfg, _status, paths) = registry.ready(loc).map_err(|e| err("serverNotReady", e.message()))?;
+        let (scfg, _status, paths) = registry.ready(loc).map_err(|e| err(e.code(), e.message()))?;
         let mut dirs: Vec<String> = Vec::new();
         let mut specs: Vec<intely_servers::RepoSpec> = Vec::new();
         let mut ours: Vec<Option<String>> = Vec::new();
@@ -2120,7 +2128,7 @@ impl Inner {
     /// The sidecar on server `loc`, started with the first run there (`ssh ... node index.js`; its stdin is the protocol pipe).
     fn ensure_remote_sidecar(&self, loc: &str) -> Result<(Arc<Sidecar>, remote::RemoteEnv), EngineError> {
         let registry = self.cfg.servers.clone().ok_or_else(|| err("serversUnavailable", "servers are not available in this build"))?;
-        let (scfg, _status, paths) = registry.ready(loc).map_err(|e| err("serverNotReady", e.message()))?;
+        let (scfg, _status, paths) = registry.ready(loc).map_err(|e| err(e.code(), e.message()))?;
         // the machine this connection is for: a server whose address or port was edited meanwhile is another machine
         let target = format!("{}|{}", scfg.destination, scfg.port.map(|p| p.to_string()).unwrap_or_default());
         let mut stale: Option<Arc<Sidecar>> = None;

@@ -25,6 +25,8 @@ pub const BASE_INTERVAL_MS: u64 = 30_000;
 pub const MAX_BACKOFF_MS: u64 = 300_000;
 /// Consecutive failures of a kind that might pass before the poller stops and waits for a click.
 pub const MAX_FAILURES: u32 = 4;
+/// Showing a card never reads sooner than this after the last read (a card that flips on and off must not become a poll loop).
+pub const MIN_REVISIT_MS: u64 = 15_000;
 
 /// Only what is needed to read the machine; every command is a read. `sleep 1` separates the two CPU samples.
 pub fn health_script() -> String {
@@ -470,6 +472,8 @@ pub struct Poller {
     stopped: Option<StopReason>,
     failures: u32,
     next_at: u64,
+    /// When the last read finished (well or badly), if one did.
+    last_read: Option<u64>,
     rng: u64,
 }
 
@@ -480,6 +484,7 @@ impl Poller {
             stopped: None,
             failures: 0,
             next_at: 0,
+            last_read: None,
             rng: seed | 1,
         }
     }
@@ -496,7 +501,9 @@ impl Poller {
     /// The card is shown (`true`) or hidden. Showing it reads at once, unless a read is due later anyway and the last one is recent.
     pub fn set_visible(&mut self, visible: bool, now_ms: u64) {
         if visible && !self.visible {
-            self.next_at = self.next_at.min(now_ms + 2_000);
+            let soon = self.next_at.min(now_ms + 2_000);
+            // ... but not within MIN_REVISIT_MS of the last read, however often the card is shown
+            self.next_at = self.last_read.map_or(soon, |t| soon.max(t.saturating_add(MIN_REVISIT_MS)));
         }
         self.visible = visible;
     }
@@ -533,12 +540,14 @@ impl Poller {
     }
 
     pub fn record_ok(&mut self, now_ms: u64) {
+        self.last_read = Some(now_ms);
         self.failures = 0;
         self.next_at = now_ms + self.jitter(BASE_INTERVAL_MS);
     }
 
     /// Records a failed read; the return value is the stop it caused, if any.
     pub fn record_err(&mut self, kind: SshErrorKind, now_ms: u64) -> Option<StopReason> {
+        self.last_read = Some(now_ms);
         self.failures = self.failures.saturating_add(1);
         if let Some(why) = StopReason::immediate(kind) {
             self.stopped = Some(why);
@@ -749,11 +758,15 @@ mod tests {
         p.record_ok(0);
         p.set_visible(false, 5_000);
         p.set_visible(true, 6_000);
-        // the next read was due at ~30 s: showing the card pulls it to 2 s after, not to now
+        // the next read was due at ~30 s: showing the card pulls it forward, but not to within MIN_REVISIT_MS of the last read
         let Decision::Wait(w) = p.decide(6_000) else {
             panic!()
         };
-        assert!(w <= 2_000 && w > 0, "{w}");
+        assert_eq!(w, MIN_REVISIT_MS - 6_000, "{w}");
+        // shown long after the last read, with the read due: it reads at once
+        p.set_visible(false, 7_000);
+        p.set_visible(true, 40_000);
+        assert_eq!(p.decide(40_000), Decision::Poll);
     }
 
     #[test]
@@ -887,5 +900,49 @@ mod tests {
                 SshErrorKind::Refused
             );
         }
+    }
+    #[test]
+    fn a_card_shown_and_hidden_over_and_over_does_not_become_a_poll_loop() {
+        let mut p = Poller::new(7);
+        let (mut reads, mut now) = (0u32, 1_000_000u64);
+        // every 3 s the card is shown, asked, hidden: for 10 minutes
+        while now < 1_000_000 + 600_000 {
+            p.set_visible(true, now);
+            if p.decide(now) == Decision::Poll {
+                reads += 1;
+                p.record_ok(now);
+            }
+            p.set_visible(false, now);
+            now += 3_000;
+        }
+        // one read per MIN_REVISIT_MS at most (the first one is free): 40 plus that one, where it was 200
+        assert!(reads <= 41, "{reads} reads");
+        assert!(reads >= 10, "{reads} reads: the minimum must not stop polling");
+        // after a failure the same holds
+        let mut q = Poller::new(7);
+        q.set_visible(true, 0);
+        q.record_err(SshErrorKind::Timeout, 1_000);
+        q.set_visible(false, 1_500);
+        q.set_visible(true, 2_000);
+        assert!(matches!(q.decide(3_000), Decision::Wait(_)), "2 s after a failed read is not the time to ask again");
+    }
+
+    #[test]
+    fn a_first_show_still_reads_soon() {
+        let mut p = Poller::new(1);
+        p.set_visible(true, 5_000);
+        assert_eq!(p.decide(5_000 + 2_000), Decision::Poll);
+        // and a card shown long after the last read reads at once
+        p.record_ok(10_000);
+        p.set_visible(false, 11_000);
+        p.set_visible(true, 100_000);
+        assert_eq!(p.decide(102_000), Decision::Poll);
+    }
+    #[test]
+    fn the_error_text_of_a_server_is_cleaned_for_the_screen() {
+        let f = HealthFailure::Script { code: 1, tail: tail("boom\u{1b}[31m red \u{202e}evil\u{0007}\nsecond line") };
+        let text = f.to_string();
+        assert!(!text.contains('\u{1b}') && !text.contains('\u{202e}') && !text.contains('\u{7}'), "{text:?}");
+        assert!(text.contains("boom[31m red evil\nsecond line"), "{text:?}");
     }
 }

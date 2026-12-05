@@ -36,6 +36,20 @@ pub struct ServerRegistry {
     ssh: Ssh,
     app_version: String,
     statuses: Mutex<HashMap<String, (Instant, ServerStatus)>>,
+    /// Servers whose own folders are being changed by a person's action (update, rollback, uninstall, set up): no run starts on them meanwhile.
+    held: Mutex<std::collections::HashSet<String>>,
+}
+
+/// The mark that a server is being changed. While it lives no run starts on that server and no sidecar is started there; dropping it ends it.
+pub struct Maintenance {
+    registry: Arc<ServerRegistry>,
+    id: String,
+}
+
+impl Drop for Maintenance {
+    fn drop(&mut self) {
+        lock(&self.registry.held).remove(&self.id);
+    }
 }
 
 /// Why a server cannot take a run now.
@@ -43,16 +57,27 @@ pub struct ServerRegistry {
 pub enum NotReady {
     Unknown,
     Disabled(String),
+    /// A person's action (update, rollback, uninstall, set up) is changing the server's folders right now.
+    Maintenance(String),
     /// The probe's answer: unreachable, or something is missing.
     Status(Box<ServerStatus>, String),
 }
 
 impl NotReady {
+    /// The error code a screen can tell apart.
+    pub fn code(&self) -> &'static str {
+        match self {
+            NotReady::Maintenance(_) => "serverMaintenance",
+            _ => "serverNotReady",
+        }
+    }
+
     /// One sentence for the person who pressed Start.
     pub fn message(&self) -> String {
         match self {
             NotReady::Unknown => "this server is not in Settings > Servers any more".into(),
             NotReady::Disabled(name) => format!("{name} is switched off in Settings > Servers"),
+            NotReady::Maintenance(name) => format!("{name} is being updated, set up or uninstalled right now; start the run again when that is finished"),
             NotReady::Status(st, name) => {
                 if !st.reachable {
                     return match &st.error {
@@ -87,7 +112,7 @@ impl NotReady {
 
 impl ServerRegistry {
     pub fn new(servers: ServersSupplier, ssh: Ssh, app_version: impl Into<String>) -> Self {
-        Self { servers, ssh, app_version: app_version.into(), statuses: Mutex::new(HashMap::new()) }
+        Self { servers, ssh, app_version: app_version.into(), statuses: Mutex::new(HashMap::new()), held: Mutex::new(Default::default()) }
     }
 
     pub fn list(&self) -> Vec<ServerCfg> {
@@ -119,12 +144,24 @@ impl ServerRegistry {
         lock(&self.statuses).remove(id);
     }
 
+    /// Marks the server as being changed (one at a time): `None` when it already is. See [`Maintenance`].
+    pub fn hold(self: &Arc<Self>, id: &str) -> Option<Maintenance> {
+        lock(&self.held).insert(id.to_string()).then(|| Maintenance { registry: self.clone(), id: id.to_string() })
+    }
+
+    pub fn is_held(&self, id: &str) -> bool {
+        lock(&self.held).contains(id)
+    }
+
     /// The server, its status and its paths, when it can take a run: a fresh answer of an earlier probe, otherwise one probe now (one
     /// `ssh` call, so this may take a few seconds).
     pub fn ready(&self, id: &str) -> Result<(ServerCfg, ServerStatus, RemotePaths), NotReady> {
         let cfg = self.cfg(id).ok_or(NotReady::Unknown)?;
         if !cfg.enabled {
             return Err(NotReady::Disabled(cfg.name));
+        }
+        if self.is_held(id) {
+            return Err(NotReady::Maintenance(cfg.name));
         }
         let fresh = lock(&self.statuses).get(id).filter(|(at, st)| st.ready && at.elapsed() < STATUS_TTL).map(|(_, s)| s.clone());
         let status = match fresh {
@@ -200,6 +237,9 @@ mod tests {
         assert!(NotReady::Status(Box::new(st), "Build server".into()).message().contains("not reachable"));
         assert!(NotReady::Disabled("X".into()).message().contains("switched off"));
         assert!(NotReady::Unknown.message().contains("not in Settings"));
+        let m = NotReady::Maintenance("Build server".into());
+        assert_eq!((m.code(), NotReady::Unknown.code()), ("serverMaintenance", "serverNotReady"));
+        assert!(m.message().contains("Build server is being updated"));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Commands that never start ssh: they only read or write the local settings list, or print a command for the user's own terminal.
-const NO_NETWORK: [&str; 9] = [
+const NO_NETWORK: [&str; 11] = [
     "servers_list",
     "servers_save",
     "servers_remove",
@@ -22,6 +22,9 @@ const NO_NETWORK: [&str; 9] = [
     "servers_detect_keys",
     "servers_install_command",
     "servers_switch_to_key",
+    // the local record of changes (a file of this app): no connection
+    "servers_audit_status",
+    "servers_audit_reset",
 ];
 
 /// Functions of `intely_servers` / the registry that start `ssh` (the first links of the chain; helpers that call them are found by the scan).
