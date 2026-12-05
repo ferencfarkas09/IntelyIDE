@@ -652,6 +652,8 @@ ol.cards { list-style: none; padding: 0; }
 .trust-grid h3 { font-size: 1.125rem; }
 .trust-grid p { margin: 0; }
 .gallery { display: grid; gap: 28px 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }
+.gallery .shot-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.earlier { margin-top: 18px; }
 .gallery .shot-card figcaption { margin-top: 10px; font-size: .875rem; }
 .more-ticks { margin: 0 0 1em; }
 .more-ticks summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--link); font-weight: 600; }

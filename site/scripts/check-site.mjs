@@ -57,6 +57,16 @@ for (const file of walk(dist)) {
   }
 }
 
+// The "New in x.y" section of the IntelyIDE page is written for one minor version. In production it must match the version of the
+// download in data/release.json, so a stale release.json cannot ship next to the copy of a newer release (or the other way round).
+if (prod && !process.env.SITE_DATA_DIR) {
+  const since = (await import('../src/content/en.mjs')).default.whatsNew?.since;
+  const rel = existsSync(join(dataDir, 'release.json')) ? JSON.parse(readFileSync(join(dataDir, 'release.json'), 'utf8')) : null;
+  if (since && rel && !String(rel.version).startsWith(`${since}.`)) {
+    problems.push(`data/release.json is version ${rel.version} but the page says "New in ${since}": run pnpm release:build for the finished disk image first`);
+  }
+}
+
 // ---- Page expectations: every page exists in EN and HU, is well formed, and its internal links resolve ------------
 const basePath = (process.env.BASE_PATH ?? cfg.basePath).replace(/\/$/, '');
 const SLUGS = ['', 'intelyide', 'intelyopti', 'download', 'privacy', 'terms'];

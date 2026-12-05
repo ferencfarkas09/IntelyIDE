@@ -72,11 +72,12 @@ SHOTS_CHROME=/path/to/chrome SHOTS_NO_SANDBOX=1 node site/scripts/capture-shots.
 python3 site/scripts/make-images.py /tmp/shots                                  # 2880/1440/720 PNG and WebP (Python 3 with Pillow)
 ```
 
-The 1.15 pictures were made this way from `main` at the 1.15.0 release (with #117 and #112). `hero` is the Agent window in the
-Glass style, `agent-approval` the same run in the Standard style, `dashboard` and `new-run` the Dashboard and the New run dialog,
-`ask-card` the card that asks about a secret file (the mock scenario `agent-stop-read`). The `context-meter` recipe needs a build with
-the token saver (#100), which is not in 1.15.0, so that slot is not on the site. `team-chat` needs the dev server
-(`pnpm --dir ui exec vite`, with `VITE_MOCK_IPC=1`).
+The 1.15 pictures were made this way from `main` at the 1.15.0 release (with #117 and #112). The 1.16 pictures were retaken from `main` at 1.16.0:
+`hero` (Agent window, Glass; its tool calls are folded into one row), `ask-card` (the card that asks about a secret file, now with "Allow
+everything this session"; mock scenario `agent-stop-read`), `context-meter` (the ring of the run header with the Context meter open, and the
+plan usage in the bottom bar), `servers` (the Servers console beside the Dashboard; the mock servers are fictional) and `loops-design` /
+`loops-run` (the Loops window from its in-memory demo backend, `loops=demo`). `dashboard` and `new-run` are the 1.15 captures. `team-chat`
+needs the dev server (`pnpm --dir ui exec vite`, with `VITE_MOCK_IPC=1`). The mock UI needs no repository, no account and no real data.
 
 The capture script drives Google Chrome over CDP and expects the macOS path. On another machine point `SHOTS_CHROME` at a Chrome or Chromium binary, and add `SHOTS_NO_SANDBOX=1` in a container that runs as root.
 
