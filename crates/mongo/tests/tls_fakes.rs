@@ -252,7 +252,10 @@ async fn tls_allow_invalid_hostnames_is_a_no_op_under_rustls() {
     let uri = format!("mongodb://127.0.0.1:{}/?tls=true&tlsCAFile={}&tlsAllowInvalidHostnames=true&serverSelectionTimeoutMS=1500&connectTimeoutMS=1500", f.port, ca.display());
     // With this build (rustls only) the driver does not even accept the option, so it can never switch the name check off.
     let e = mongodb::options::ClientOptions::parse(uri.as_str()).await.expect_err("the option is not available");
-    assert!(e.to_string().to_ascii_lowercase().contains("tlsallowinvalidhostnames"), "{e}");
+    // The wording differs between driver versions (3.9 names the option, 3.10 says "Unsupported option at offset N" and
+    // suggests tlsallowinvalidcertificates), so accept either form of the refusal.
+    let msg = e.to_string().to_ascii_lowercase();
+    assert!(msg.contains("tlsallowinvalidhostnames") || msg.contains("unsupported option"), "{e}");
     // The same server with the option left out: the name is checked and refused.
     let s = spec("127.0.0.1", f.port, TlsMode::On, Some(&ca));
     expect_code(&s, false, ctx(&s), "tls.hostname").await;

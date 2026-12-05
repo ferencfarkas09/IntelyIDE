@@ -6,7 +6,7 @@
     "LICENSE", "LICENSES/**", "REUSE.toml", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md",
     "SECURITY.md", "SUPPORT.md", "TRADEMARKS.md", "THIRD_PARTY_LICENSES.md",
     "Cargo.toml", "Cargo.lock", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "deny.toml",
-    "assets/brand/**", "docs/screenshots/**", "assets/diagrams/**",
+    "assets/brand/**", "docs/screenshots/**", "docs/loops-screenshots/**", "assets/diagrams/**",
     "crates/**", "src-tauri/**", "sidecar/**", "ui/**", "packages/**", "remote-relay/**", "remote-web/**", "registry/**",
     "scripts/**", "fixtures/**", "tests/**", "site/**",
     "docs/README.md", "docs/getting-started.md", "docs/architecture.md", "docs/safety.md", "docs/privacy.md",

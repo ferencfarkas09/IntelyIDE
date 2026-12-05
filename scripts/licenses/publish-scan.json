@@ -1,6 +1,21 @@
 {
   "allow": [
     {
+      "path": "crates/loops_host/src/deliver.rs",
+      "rule": "credential-assignment",
+      "reason": "test fixture with a fake canary secret (ghp_SECRET123 / hunter2) proving credentials are redacted"
+    },
+    {
+      "path": "crates/loops_host/src/deliver.rs",
+      "rule": "url-credentials",
+      "reason": "test fixture with a fake canary secret (ghp_SECRET123 / hunter2) proving credentials are redacted"
+    },
+    {
+      "path": "src-tauri/src/modules/loops.rs",
+      "rule": "npm-auth-token",
+      "reason": "test fixture with a fake canary secret (ghp_SECRET123 / hunter2) proving credentials are redacted"
+    },
+    {
       "path": "remote-relay/tests/fixtures/**",
       "rule": "*",
       "reason": "deterministic crypto test vectors and a test key"

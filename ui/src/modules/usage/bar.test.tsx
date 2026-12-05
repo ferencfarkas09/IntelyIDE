@@ -161,6 +161,7 @@ describe("the bar items", () => {
   });
 
   it("the rows are a named region in the Tab order, so rows beyond the height cap can be scrolled from the keyboard", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] }); // the fixture resets on a fixed day: pin the clock so the rows stay current
     await use(PLAN);
     render(() => <PlanBar />);
     fireEvent.click(screen.getByRole("button", { name: /^Weekly plan usage/ }));
@@ -171,6 +172,7 @@ describe("the bar items", () => {
   });
 
   it("Esc closes the popover and focus returns to the item", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] }); // the fixture resets on a fixed day: pin the clock so the rows stay current
     await use(PLAN);
     render(() => <PlanBar />);
     const weekly = screen.getByRole("button", { name: /^Weekly plan usage/ });
