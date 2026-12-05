@@ -138,6 +138,17 @@ exec sh -c "$*"
         )
         .unwrap();
         std::fs::write(side.join("package.json"), "{}").unwrap();
+        std::fs::create_dir_all(r.join("claude-pin")).unwrap();
+        std::fs::write(
+            r.join("claude-pin/package.json"),
+            r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            r.join("claude-pin/package-lock.json"),
+            r#"{"packages":{"":{"dependencies":{"@anthropic-ai/claude-code":"2.1.0"}},"node_modules/@anthropic-ai/claude-code":{"version":"2.1.0"}}}"#,
+        )
+        .unwrap();
         std::fs::write(r.join("sdk-pin/tree.sha256"), "abc\n").unwrap();
         r
     }

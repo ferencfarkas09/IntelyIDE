@@ -84,13 +84,78 @@ impl<'a> Graph<'a> {
         for &n in &out {
             done[n] = true;
         }
-        let left: Vec<usize> = (0..self.len()).filter(|&i| !done[i]).collect();
-        let on_cycle: Vec<usize> = left
-            .iter()
-            .copied()
-            .filter(|&n| self.reach(n).contains(&n))
-            .collect();
-        Err(on_cycle)
+        let left: Vec<bool> = done.iter().map(|d| !d).collect();
+        Err(self.cycle_nodes(&left))
+    }
+
+    /// The nodes of `within` that lie on a cycle of forward edges: those in a strongly connected component of more than one
+    /// node, or with an edge to themselves. Tarjan's algorithm, iterative (a deep chain must not overflow the stack), linear in
+    /// nodes plus edges. The result is in ascending node order.
+    fn cycle_nodes(&self, within: &[bool]) -> Vec<usize> {
+        let n = self.len();
+        const NONE: usize = usize::MAX;
+        let mut index = vec![NONE; n];
+        let mut low = vec![0usize; n];
+        let mut on_stack = vec![false; n];
+        let mut stack: Vec<usize> = Vec::new();
+        let mut next = 0usize;
+        let mut on_cycle = vec![false; n];
+        for root in 0..n {
+            if !within[root] || index[root] != NONE {
+                continue;
+            }
+            // (node, position in its successor list)
+            let mut work: Vec<(usize, usize)> = vec![(root, 0)];
+            index[root] = next;
+            low[root] = next;
+            next += 1;
+            stack.push(root);
+            on_stack[root] = true;
+            while let Some(&(v, pos)) = work.last() {
+                if let Some(&(_, w)) = self.succ[v].get(pos) {
+                    if let Some(top) = work.last_mut() {
+                        top.1 += 1;
+                    }
+                    if !within[w] {
+                        continue;
+                    }
+                    if w == v {
+                        on_cycle[v] = true;
+                    }
+                    if index[w] == NONE {
+                        index[w] = next;
+                        low[w] = next;
+                        next += 1;
+                        stack.push(w);
+                        on_stack[w] = true;
+                        work.push((w, 0));
+                    } else if on_stack[w] {
+                        low[v] = low[v].min(index[w]);
+                    }
+                } else {
+                    work.pop();
+                    if let Some(&(parent, _)) = work.last() {
+                        low[parent] = low[parent].min(low[v]);
+                    }
+                    if low[v] == index[v] {
+                        let mut comp = Vec::new();
+                        while let Some(w) = stack.pop() {
+                            on_stack[w] = false;
+                            comp.push(w);
+                            if w == v {
+                                break;
+                            }
+                        }
+                        if comp.len() > 1 {
+                            for w in comp {
+                                on_cycle[w] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (0..n).filter(|&i| on_cycle[i]).collect()
     }
 
     /// Nodes reachable from `from` over forward edges, `from` itself only when it lies on a cycle.

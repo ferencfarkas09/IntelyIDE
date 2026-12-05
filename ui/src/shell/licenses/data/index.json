@@ -2,9 +2,9 @@
   "schema": 1,
   "generator": {
     "tool": "scripts/licenses/gen.mjs",
-    "cargoLockSha256": "e82a7ecbadaf830ebad81637e6f14184be0299b45555d8a4e2a31c171ad35ab8",
+    "cargoLockSha256": "5d66c6041989184c9cabb85eac76a80850a0e1b6ba4803b7c75e2fbfadad5630",
     "pnpmLockSha256": {
-      "root": "735b60b3cede34db3cb3712193945d1694cc6afe024002b96c270d1650c6e1d0",
+      "root": "b08e74f51398e5f02391055446f2824f8f6f317fb2f89341345a17cca71800b2",
       "remote-web": "628d20ebdaa78e7c2c5791a1bbb5f0f7b9e3fb3df95db00db2b97f814783eff5",
       "remote-relay": "98815c82702da15faa08ff6343d1ca6f3d4b999909134573db4db2767086a105"
     },
@@ -26,7 +26,7 @@
   "groups": [
     {
       "id": "MIT",
-      "count": 427
+      "count": 429
     },
     {
       "id": "Unicode-3.0",
@@ -42,7 +42,7 @@
     },
     {
       "id": "ISC",
-      "count": 6
+      "count": 7
     },
     {
       "id": "MPL-2.0",
@@ -118,10 +118,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@codemirror/commands@6.11.1",
+      "id": "npm:@codemirror/commands@6.11.2",
       "kind": "npm",
       "name": "@codemirror/commands",
-      "version": "6.11.1",
+      "version": "6.11.2",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -376,10 +376,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@codemirror/merge@6.12.3",
+      "id": "npm:@codemirror/merge@6.13.0",
       "kind": "npm",
       "name": "@codemirror/merge",
-      "version": "6.12.3",
+      "version": "6.13.0",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -397,10 +397,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@codemirror/search@6.7.2",
+      "id": "npm:@codemirror/search@6.7.3",
       "kind": "npm",
       "name": "@codemirror/search",
-      "version": "6.7.2",
+      "version": "6.7.3",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -460,10 +460,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@codemirror/view@6.43.15",
+      "id": "npm:@codemirror/view@6.44.2",
       "kind": "npm",
       "name": "@codemirror/view",
-      "version": "6.43.15",
+      "version": "6.44.2",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -531,6 +531,27 @@
       "kind": "npm",
       "name": "@lezer/common",
       "version": "1.5.3",
+      "expression": "MIT",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others"
+      ],
+      "textIds": [
+        "7a91b4754c06"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "verdict": "ok"
+    },
+    {
+      "id": "npm:@lezer/common@1.5.7",
+      "kind": "npm",
+      "name": "@lezer/common",
+      "version": "1.5.7",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -850,10 +871,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@tanstack/solid-virtual@3.13.48",
+      "id": "npm:@tanstack/solid-virtual@3.13.55",
       "kind": "npm",
       "name": "@tanstack/solid-virtual",
-      "version": "3.13.48",
+      "version": "3.13.55",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -872,10 +893,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@tanstack/virtual-core@3.19.6",
+      "id": "npm:@tanstack/virtual-core@3.19.13",
       "kind": "npm",
       "name": "@tanstack/virtual-core",
-      "version": "3.19.6",
+      "version": "3.19.13",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -894,10 +915,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:@tauri-apps/api@2.12.4",
+      "id": "npm:@tauri-apps/api@2.12.5",
       "kind": "npm",
       "name": "@tauri-apps/api",
-      "version": "2.12.4",
+      "version": "2.12.5",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -907,8 +928,7 @@
       ],
       "textIds": [
         "a6cba85bc92e",
-        "508a77d2e7b5",
-        "5e834fe9788c"
+        "508a77d2e7b5"
       ],
       "shippedIn": [
         "app"
@@ -5763,8 +5783,30 @@
         "eae5c02d01e1"
       ],
       "shippedIn": [
-        "app",
         "remote-web"
+      ],
+      "distributed": true,
+      "homepage": "https://lucide.dev",
+      "note": "V12: ISC with a Feather-derived MIT notice, print every license file.",
+      "verdict": "attention"
+    },
+    {
+      "id": "npm:lucide-solid@1.82.0",
+      "kind": "npm",
+      "name": "lucide-solid",
+      "version": "1.82.0",
+      "expression": "ISC",
+      "chosen": [
+        "ISC"
+      ],
+      "copyright": [
+        "Copyright (c) 2026 Lucide Icons and Contributors"
+      ],
+      "textIds": [
+        "eae5c02d01e1"
+      ],
+      "shippedIn": [
+        "app"
       ],
       "distributed": true,
       "homepage": "https://lucide.dev",
@@ -5864,10 +5906,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:marked@18.1.1",
+      "id": "npm:marked@18.3.0",
       "kind": "npm",
       "name": "marked",
-      "version": "18.1.1",
+      "version": "18.3.0",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -9293,6 +9335,28 @@
       "kind": "npm",
       "name": "style-mod",
       "version": "4.1.4",
+      "expression": "MIT",
+      "chosen": [
+        "MIT"
+      ],
+      "copyright": [
+        "Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others"
+      ],
+      "textIds": [
+        "89807acf2309"
+      ],
+      "shippedIn": [
+        "app"
+      ],
+      "distributed": true,
+      "homepage": "https://code.haverbeke.berlin/marijn/style-mod",
+      "verdict": "ok"
+    },
+    {
+      "id": "npm:style-mod@4.1.5",
+      "kind": "npm",
+      "name": "style-mod",
+      "version": "4.1.5",
       "expression": "MIT",
       "chosen": [
         "MIT"

@@ -22,8 +22,12 @@ use crate::validate::{find_regions, require_valid, Issue, Region};
 pub const GESTURE_TTL_MS: u64 = 60_000;
 /// Spent gesture nonces kept in the state.
 pub const MAX_SPENT_GESTURES: usize = 64;
-/// Characters of a step's full output kept in its deliverable file.
+/// Characters of a step's full output kept in its deliverable file. The file as a whole is also kept within
+/// [`MAX_DELIVERABLE_BYTES`] (what a stored file may be read back at), so multibyte or escaped text is cut further: a result
+/// that can be stored can always be read.
 pub const MAX_STORED_OUTPUT_CHARS: usize = 2_000_000;
+/// The most a deliverable file may hold: the same limit a stored file is read back at.
+pub const MAX_DELIVERABLE_BYTES: usize = crate::store::MAX_READ_BYTES as usize;
 /// Characters of one variable a step receives.
 pub const MAX_VARIABLE_CHARS: usize = 20_000;
 
@@ -116,20 +120,46 @@ pub enum ScriptConfirm {
     Unavailable,
 }
 
-/// The hash a person confirms: mode, program and arguments, input, environment (names and values) and time limit.
+/// The hash a person confirms: run, step, attempt, mode, program and arguments, input, environment (names and values), the
+/// paths the step declares it writes, and the time limit. Every field is length-prefixed, so no value can imitate the
+/// boundary between two fields (`A="1\x01B=2"` is not `A=1, B=2`).
 pub fn script_request_hash(r: &ScriptRequest) -> String {
-    let mut s = format!("{:?}\0{}\0{}\0", r.mode, r.timeout_secs, r.attempt);
-    for a in &r.argv {
-        s.push_str(a);
-        s.push('\0');
-    }
-    s.push('\x01');
-    s.push_str(r.stdin.as_deref().unwrap_or(""));
-    for (k, v) in &r.env {
-        s.push('\x01');
-        s.push_str(k);
-        s.push('=');
+    fn field(s: &mut String, v: &str) {
+        s.push_str(&v.len().to_string());
+        s.push(':');
         s.push_str(v);
+        s.push(';');
+    }
+    fn count(s: &mut String, tag: char, n: usize) {
+        s.push(tag);
+        s.push_str(&n.to_string());
+        s.push('#');
+    }
+    let mut s = String::from("intely-loops/script-request/2\n");
+    field(&mut s, &r.run_id);
+    field(&mut s, &r.node_id);
+    field(&mut s, &format!("{:?}", r.mode));
+    field(&mut s, &r.timeout_secs.to_string());
+    field(&mut s, &r.attempt.to_string());
+    count(&mut s, 'a', r.argv.len());
+    for a in &r.argv {
+        field(&mut s, a);
+    }
+    match &r.stdin {
+        Some(t) => {
+            count(&mut s, 'i', 1);
+            field(&mut s, t);
+        }
+        None => count(&mut s, 'i', 0),
+    }
+    count(&mut s, 'e', r.env.len());
+    for (k, v) in &r.env {
+        field(&mut s, k);
+        field(&mut s, v);
+    }
+    count(&mut s, 'w', r.writes.len());
+    for w in &r.writes {
+        field(&mut s, w);
     }
     sha256_hex(s.as_bytes())
 }
@@ -415,6 +445,7 @@ impl Engine {
             spent_gestures: vec![],
             next_seq: 0,
             events: vec![],
+            revision: 0,
         };
         store.create_run(&state, &def)?;
         let regions = find_regions(&def);
@@ -500,9 +531,23 @@ impl Engine {
         }
     }
 
-    pub fn resume(&mut self, store: &mut dyn Store, clock: &dyn Clock) -> Result<(), EngineError> {
+    /// Resumes a paused run under the user's approval setting NOW (`user_mode`). Like [`Engine::open`] it only ever narrows: a
+    /// setting that was tightened while the run was paused takes effect for every step that runs after the resume, and a
+    /// looser one changes nothing.
+    pub fn resume(
+        &mut self,
+        store: &mut dyn Store,
+        clock: &dyn Clock,
+        user_mode: ApprovalMode,
+    ) -> Result<(), EngineError> {
         match self.state.status {
             RunStatus::Paused => {
+                let narrowed = self.state.user_mode.min(user_mode);
+                if narrowed != self.state.user_mode {
+                    self.state.user_mode = narrowed;
+                    self.state.run_mode = effective_mode(narrowed, self.def.approval, None);
+                    self.event(clock, None, "mode-tightened");
+                }
                 self.state.status = RunStatus::Running;
                 self.event(clock, None, "resumed");
                 self.save(store, clock)
@@ -520,10 +565,15 @@ impl Engine {
         if self.state.status.is_terminal() {
             return Err(self.bad("cancel"));
         }
+        // An authorised delivery may be under way: the effect may already have happened, so the mark is never cleared here.
+        // The person says what happened first (`resolve_interrupted_delivery`, or the IDE's `complete_deliver`), then the run
+        // can be cancelled.
+        if self.state.delivering.is_some() {
+            return Err(EngineError::DeliveryInProgress);
+        }
         self.cancel.cancel();
         self.state.status = RunStatus::Cancelled;
         self.state.pending_deliver = None;
-        self.state.delivering = None;
         for n in self.state.nodes.values_mut() {
             if matches!(
                 n.status,
@@ -585,8 +635,11 @@ impl Engine {
                 }
             }
         }
-        if let Some(r) = &self.state.pending_deliver {
-            v.push(NeedsYou::Delivery { request: r.clone() });
+        // while a delivery is under way there is nothing to click: the person's decision is about what happened to it
+        if self.state.delivering.is_none() {
+            if let Some(r) = &self.state.pending_deliver {
+                v.push(NeedsYou::Delivery { request: r.clone() });
+            }
         }
         v
     }
@@ -632,7 +685,9 @@ impl Engine {
         }
         // the deliverable must still be exactly what the person was shown
         store.read_deliverable(&req.run_id, &req.from_step, req.version, &req.content_hash)?;
-        self.state.spent_gestures.push(token.nonce().to_string());
+        let backup = self.state.clone();
+        let nonce = token.nonce().to_string();
+        self.state.spent_gestures.push(nonce.clone());
         if self.state.spent_gestures.len() > MAX_SPENT_GESTURES {
             let drop = self.state.spent_gestures.len() - MAX_SPENT_GESTURES;
             self.state.spent_gestures.drain(..drop);
@@ -640,8 +695,12 @@ impl Engine {
         self.state.delivering = Some(req.request_id.clone());
         let node = req.node_id.clone();
         self.event(clock, Some(&node), "delivery-authorized");
-        self.save(store, clock)?;
-        Ok(DeliverPermit::new(req.run_id, req.request_id))
+        if let Err(e) = self.save(store, clock) {
+            // nothing was saved, so nothing is authorised: the IDE must not act, and this handle is as it was
+            self.state = backup;
+            return Err(e);
+        }
+        Ok(DeliverPermit::new(req.run_id, req.request_id, nonce))
     }
 
     /// Second phase: records what the IDE did. The permit is consumed. Works while the run is running or paused (the effect
@@ -661,9 +720,12 @@ impl Engine {
             .pending_deliver
             .clone()
             .ok_or(EngineError::NoDelivery)?;
+        // the permit must be the one issued for the authorisation that is under way NOW: the nonce it carries is the one the
+        // latest authorisation spent, so a permit from before a reopened delivery cannot complete the new one
         if self.state.delivering.as_deref() != Some(req.request_id.as_str())
             || permit.run_id() != req.run_id
             || permit.request_id() != req.request_id
+            || self.state.spent_gestures.last().map(String::as_str) != Some(permit.nonce())
         {
             return Err(EngineError::GestureMismatch);
         }
@@ -742,7 +804,11 @@ impl Engine {
 
     /// Does the next piece of work: runs one ready step, or asks a waiting gate. Saves the state before and after a step.
     pub fn tick(&mut self, p: &mut Ports) -> Result<Tick, EngineError> {
-        if self.cancel.is_cancelled() && !self.state.status.is_terminal() {
+        // a delivery under way is not cancelled from under the IDE (see `cancel`): the run waits for its result
+        if self.cancel.is_cancelled()
+            && !self.state.status.is_terminal()
+            && self.state.delivering.is_none()
+        {
             self.cancel(p.store, p.clock)?;
         }
         match &self.state.status {
@@ -859,7 +925,10 @@ impl Engine {
                     .error
                     .take()
                     .is_some();
-                self.state.nodes.get_mut(id).expect("known").attempts += 1;
+                {
+                    let n = self.state.nodes.get_mut(id).expect("known");
+                    n.attempts = n.attempts.saturating_add(1);
+                }
                 let outcome = if incomplete {
                     Outcome::Failure
                 } else {
@@ -884,7 +953,7 @@ impl Engine {
             NodeSpec::HumanGate(_) => {
                 let n = self.state.nodes.get_mut(id).expect("known");
                 n.status = NodeStatus::WaitingGate;
-                n.attempts += 1;
+                n.attempts = n.attempts.saturating_add(1);
                 self.event(p.clock, Some(id), "gate-opened");
                 self.save(p.store, p.clock)?;
                 // ask at once, so the question is in front of the person after one tick
@@ -1031,7 +1100,7 @@ impl Engine {
         match mode {
             ApprovalMode::ReadOnly => {
                 let n = self.state.nodes.get_mut(id).expect("known");
-                n.attempts += 1;
+                n.attempts = n.attempts.saturating_add(1);
                 let why = "scripts are not allowed in read-only mode".to_string();
                 n.error = Some(why.clone());
                 self.finish_node(id, Outcome::Failure, Some(why), p.clock);
@@ -1055,7 +1124,7 @@ impl Engine {
                 }
                 ScriptConfirm::Denied => {
                     let n = self.state.nodes.get_mut(id).expect("known");
-                    n.attempts += 1;
+                    n.attempts = n.attempts.saturating_add(1);
                     let why = "the person did not confirm this script".to_string();
                     n.error = Some(why.clone());
                     self.finish_node(id, Outcome::Failure, Some(why), p.clock);
@@ -1191,7 +1260,7 @@ impl Engine {
             .cloned();
         let attempt = {
             let n = self.state.nodes.get_mut(id).expect("known");
-            n.attempts += 1;
+            n.attempts = n.attempts.saturating_add(1);
             n.attempts
         };
         let Some(meta) = latest else {
@@ -1233,7 +1302,7 @@ impl Engine {
 
     fn event(&mut self, clock: &dyn Clock, node: Option<&str>, what: &str) {
         let seq = self.state.next_seq;
-        self.state.next_seq += 1;
+        self.state.next_seq = self.state.next_seq.saturating_add(1);
         self.state.events.push(RunEvent {
             seq,
             at_ms: clock.now_ms(),
@@ -1248,7 +1317,14 @@ impl Engine {
 
     fn save(&mut self, store: &mut dyn Store, clock: &dyn Clock) -> Result<(), EngineError> {
         self.state.updated_ms = clock.now_ms();
-        store.save_state(&self.state)?;
+        // compare-and-swap: the store accepts this state only on top of the revision it was made from, so a second handle on
+        // the same run (another process, or a stale copy) cannot act on a decision this one already took
+        let before = self.state.revision;
+        self.state.revision = before.saturating_add(1);
+        if let Err(e) = store.save_state(&self.state) {
+            self.state.revision = before;
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -1256,7 +1332,7 @@ impl Engine {
     fn mark_running(&mut self, id: &str, p: &mut Ports) -> Result<(), EngineError> {
         let n = self.state.nodes.get_mut(id).expect("known");
         n.status = NodeStatus::Running;
-        n.attempts += 1;
+        n.attempts = n.attempts.saturating_add(1);
         self.event(p.clock, Some(id), "step-started");
         self.save(p.store, p.clock)
     }
@@ -1290,17 +1366,26 @@ impl Engine {
             .last()
             .map(|m| m.version)
             .unwrap_or(0)
-            + 1;
+            .saturating_add(1);
         // a crash between writing a file and saving the state leaves an orphan version; take the next free number
+        let mut stored = false;
         for _ in 0..1000 {
             match p
                 .store
                 .put_deliverable(&self.state.run_id, id, version, content)
             {
-                Ok(()) => break,
-                Err(StoreError::Exists(_)) => version += 1,
+                Ok(()) => {
+                    stored = true;
+                    break;
+                }
+                Err(StoreError::Exists(_)) => version = version.saturating_add(1),
                 Err(e) => return Err(e.into()),
             }
+        }
+        if !stored || version >= COUNTER_LIMIT {
+            return Err(EngineError::Inconsistent(
+                "no free version number for the result of a step".into(),
+            ));
         }
         let meta = DeliverableMeta {
             version,
@@ -1315,7 +1400,35 @@ impl Engine {
             .expect("known")
             .versions
             .push(meta);
+        self.compact_versions(id);
         Ok(())
+    }
+
+    /// Keeps `state.json` small however long a run goes on: at most [`MAX_VERSIONS_KEPT`] versions of a step are listed (older
+    /// ones stay on disk as files, nothing is deleted) and only the latest keeps its full summary. A version the pending
+    /// delivery names is never dropped.
+    fn compact_versions(&mut self, id: &str) {
+        let pinned = self
+            .state
+            .pending_deliver
+            .as_ref()
+            .filter(|r| r.from_step == id)
+            .map(|r| r.version);
+        let n = self.state.nodes.get_mut(id).expect("known");
+        let len = n.versions.len();
+        for v in n.versions.iter_mut().take(len.saturating_sub(1)) {
+            if v.summary.chars().count() > OLD_SUMMARY_CHARS {
+                v.summary = cut(&v.summary, OLD_SUMMARY_CHARS);
+            }
+        }
+        if len > MAX_VERSIONS_KEPT {
+            let first_kept = len - MAX_VERSIONS_KEPT;
+            let mut i = 0;
+            n.versions.retain(|v| {
+                i += 1;
+                i > first_kept || Some(v.version) == pinned
+            });
+        }
     }
 
     fn budget_exceeded(&self) -> Option<FailReason> {
@@ -1655,18 +1768,48 @@ fn reason_code(r: FailReason) -> &'static str {
     }
 }
 
+/// The file a step's result is stored as. It is kept within [`MAX_STORED_OUTPUT_CHARS`] characters per text AND within
+/// [`MAX_DELIVERABLE_BYTES`] bytes in all (multibyte characters and JSON escapes count as what they are on disk), so a result
+/// that was stored can always be read back. What is cut is marked with `"truncated": true`.
 fn json_bytes(summary: &str, output: Option<&str>, extra: &[(&str, String)]) -> Vec<u8> {
-    let mut m = serde_json::Map::new();
-    m.insert("summary".into(), summary.into());
-    if let Some(o) = output {
-        // an agent or a script can print without end; keep what a person could read and what fits a file
-        let kept: String = o.chars().take(MAX_STORED_OUTPUT_CHARS).collect();
-        m.insert("output".into(), kept.into());
+    let render = |summary: &str, output: Option<&str>, truncated: bool| -> Vec<u8> {
+        let mut m = serde_json::Map::new();
+        m.insert("summary".into(), summary.into());
+        if let Some(o) = output {
+            m.insert("output".into(), o.into());
+        }
+        for (k, v) in extra {
+            m.insert((*k).into(), v.clone().into());
+        }
+        if truncated {
+            m.insert("truncated".into(), true.into());
+        }
+        serde_json::to_vec_pretty(&serde_json::Value::Object(m)).expect("json")
+    };
+    // an agent or a script can print without end; keep what a person could read and what fits a file
+    let mut truncated = summary.chars().count() > MAX_STORED_OUTPUT_CHARS
+        || output.is_some_and(|o| o.chars().count() > MAX_STORED_OUTPUT_CHARS);
+    let mut summary: String = summary.chars().take(MAX_STORED_OUTPUT_CHARS).collect();
+    let mut output: Option<String> =
+        output.map(|o| o.chars().take(MAX_STORED_OUTPUT_CHARS).collect());
+    for _ in 0..64 {
+        let bytes = render(&summary, output.as_deref(), truncated);
+        if bytes.len() <= MAX_DELIVERABLE_BYTES {
+            return bytes;
+        }
+        truncated = true;
+        // cut the longer text to the share of the budget it has, with a margin: bytes per character differ
+        let shrink = |t: &mut String| {
+            let keep = t.chars().count() as u128 * MAX_DELIVERABLE_BYTES as u128 * 9
+                / (bytes.len() as u128 * 10);
+            *t = t.chars().take(keep as usize).collect();
+        };
+        match output.as_mut() {
+            Some(o) if o.chars().count() >= summary.chars().count() => shrink(o),
+            _ => shrink(&mut summary),
+        }
     }
-    for (k, v) in extra {
-        m.insert((*k).into(), v.clone().into());
-    }
-    serde_json::to_vec_pretty(&serde_json::Value::Object(m)).expect("json")
+    render("", None, true)
 }
 
 fn resolve_inputs(

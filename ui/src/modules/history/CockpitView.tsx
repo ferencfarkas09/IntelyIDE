@@ -1,15 +1,27 @@
 import { createMemo, For, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { t, fmt } from "../../i18n";
-import { Badge, EmptyState, FileText, Icon, MiddleEllipsis, ProgressBar, Skeleton, TriangleAlert } from "../../ui-kit";
+import { Badge, EmptyState, FileText, Icon, IconButton, MiddleEllipsis, ProgressBar, Skeleton, toast, TriangleAlert } from "../../ui-kit";
+import { Copy } from "../../ui-kit/icons";
 import { cockpitSlots } from "../../platform/cockpitSlots";
 import { loadRunLog, runLog } from "../inspector/runEvents";
-import { buildCockpit, type CockpitWarning } from "./cockpit";
+import { buildCockpit, estimateTokens, type Compaction, type CockpitWarning } from "./cockpit";
 import { tokens, usd } from "./format";
 import "./history.css";
 
 const SOURCE_KEY = { reported: "cockpit.source.reported", estimated: "cockpit.source.estimated", unknown: "cockpit.source.unknown" } as const;
 const BASIS_KEY = { billed: "cockpit.basis.billed", estimated: "cockpit.basis.estimated", subscription: "cockpit.basis.subscription", included: "cockpit.basis.included", unknown: "cockpit.basis.unknown" } as const;
+
+const whoText = (who: string): string => who.split(", ").map((x) => (x === "lead" ? t("cockpit.lead") : x)).join(", ");
+
+const copyPath = async (path: string) => {
+  try {
+    await navigator.clipboard.writeText(path);
+    toast.show({ tone: "ok", title: t("cockpit.path.copied"), description: path });
+  } catch {
+    toast.show({ tone: "danger", title: t("editor.act.copyFail"), description: t("editor.act.noClipboard") });
+  }
+};
 
 const warningText = (w: CockpitWarning): string => {
   switch (w.kind) {
@@ -17,8 +29,10 @@ const warningText = (w: CockpitWarning): string => {
       return t("cockpit.warn.contextHigh", w.params);
     case "contextCritical":
       return t("cockpit.warn.contextCritical", w.params);
+    case "contextOver":
+      return t("cockpit.warn.contextOver", { used: tokens(Number(w.params.used)), size: tokens(Number(w.params.size)) });
     case "repeatedReads":
-      return t("cockpit.warn.repeatedReads", w.params);
+      return t("cockpit.warn.repeatedReadsTokens", { ...w.params, who: whoText(String(w.params.who ?? "")), tokens: tokens(Number(w.params.tokens)) });
     default:
       return t("cockpit.warn.noUsage");
   }
@@ -31,6 +45,27 @@ export default function CockpitView(props: { runId: string; model?: string }) {
   const cockpit = createMemo(() => buildCockpit(log()?.events ?? [], props.model));
   const ctx = () => cockpit().context;
   const tone = () => ((ctx().fraction ?? 0) >= 0.95 ? "danger" : (ctx().fraction ?? 0) >= 0.8 ? "warn" : "accent");
+  const percent = () => Math.round((ctx().fraction ?? 0) * 100);
+  // What the headline says: a reported size is exact, an estimate is labelled one, an impossible one is called a data problem.
+  const fillText = () => {
+    const c = ctx();
+    if (c.over) return t("cockpit.fillOver", { used: tokens(c.used), size: tokens(c.size) });
+    if (c.source === "estimated") return c.fraction !== undefined ? t("cockpit.fillEstimateWindow", { used: tokens(c.used), size: tokens(c.size), percent: percent() }) : t("cockpit.fillEstimate", { used: tokens(c.used) });
+    if (c.fraction === undefined) return t("cockpit.fillReportedNoWindow", { used: tokens(c.used) });
+    return t("cockpit.fill", { used: tokens(c.used), size: tokens(c.size), percent: percent() });
+  };
+  const windowText = () => {
+    const c = ctx();
+    if (c.size === undefined) return t("cockpit.windowUnknown");
+    return t(c.sizeSource === "reported" ? "cockpit.windowReported" : "cockpit.windowModel", { size: tokens(c.size) });
+  };
+  const compactionText = (c: Compaction) => {
+    const p = { turn: c.turn, before: tokens(c.before), after: tokens(c.after) };
+    if (c.before !== undefined && c.after !== undefined) return t("cockpit.compaction.item", p);
+    if (c.after !== undefined) return t("cockpit.compaction.itemNoBefore", p);
+    if (c.before !== undefined) return t("cockpit.compaction.itemPending", p);
+    return t("cockpit.compaction.itemUnknown", p);
+  };
   const maxTurn = () => Math.max(1, ...cockpit().turns.map((x) => (x.inputTokens ?? 0) + (x.outputTokens ?? 0)));
 
   return (
@@ -52,14 +87,25 @@ export default function CockpitView(props: { runId: string; model?: string }) {
               {ctx().source === "reported" ? t("cockpit.sourceShort.reported") : ctx().source === "estimated" ? t("cockpit.sourceShort.estimated") : t("cockpit.sourceShort.unknown")}
             </Badge>
           </div>
-          <Show when={ctx().used !== undefined} fallback={<p class="cp__muted">{t("cockpit.source.unknown")}</p>}>
-            <Show when={ctx().fraction !== undefined} fallback={<p class="cp__big ui-tnum">{t("cockpit.fillNoWindow", { used: tokens(ctx().used) })}</p>}>
+          <Show when={ctx().used !== undefined} fallback={<p class="cp__muted">{cockpit().compactions.length ? t("cockpit.afterCompact") : t("cockpit.source.unknown")}</p>}>
+            <Show when={ctx().fraction !== undefined && !ctx().over} fallback={<p class="cp__big ui-tnum">{fillText()}</p>}>
               <ProgressBar aria-label={t("cockpit.windowAria")} value={(ctx().fraction ?? 0) * 100} tone={tone()} />
-              <p class="cp__big ui-tnum">{t("cockpit.fill", { used: tokens(ctx().used), size: tokens(ctx().size), percent: Math.round((ctx().fraction ?? 0) * 100) })}</p>
+              <p class="cp__big ui-tnum">{fillText()}</p>
             </Show>
+            <Show when={ctx().over}><p class="cp__muted" role="note">{t("cockpit.over.note")}</p></Show>
             <p class="cp__muted">{t(SOURCE_KEY[ctx().source])}</p>
           </Show>
+          <p class="cp__muted ui-tnum">{windowText()}</p>
         </section>
+
+        <Show when={cockpit().compactions.length}>
+          <section class="cp__card" aria-label={t("cockpit.compaction.title")}>
+            <h3 class="cp__title">{t("cockpit.compaction.title")}</h3>
+            <ul class="cp__files">
+              <For each={cockpit().compactions}>{(c) => <li class="cp__compact ui-tnum" data-seq={c.seq}>{compactionText(c)}</li>}</For>
+            </ul>
+          </section>
+        </Show>
 
         <For each={cockpitSlots("context")}>{(slot) => <Dynamic component={slot.component} runId={props.runId} data={cockpit()} />}</For>
 
@@ -164,9 +210,20 @@ export default function CockpitView(props: { runId: string; model?: string }) {
               <For each={cockpit().files}>
                 {(f) => (
                   <li class="cp__file">
-                    <MiddleEllipsis class="cp__path ui-mono" text={f.path} />
-                    <Show when={f.reads}><Badge size="sm" tone="info" numeric>{t("cockpit.reads", { n: f.reads })}</Badge></Show>
-                    <Show when={f.edits}><Badge size="sm" tone="accent" numeric>{t("cockpit.edits", { n: f.edits })}</Badge></Show>
+                    <details class="cp__fdet">
+                      <summary class="cp__fsum" title={f.path} aria-label={t("cockpit.path.toggle", { path: f.path })}>
+                        <MiddleEllipsis class="cp__path ui-mono" text={f.path} />
+                        <Show when={f.reads}><Badge size="sm" tone="info" numeric>{t("cockpit.reads", { n: f.reads })}</Badge></Show>
+                        <Show when={f.edits}><Badge size="sm" tone="accent" numeric>{t("cockpit.edits", { n: f.edits })}</Badge></Show>
+                      </summary>
+                      <div class="cp__fbody">
+                        <code class="cp__full ui-mono">{f.path}</code>
+                        <IconButton icon={Copy} size="sm" variant="ghost" label={t("cockpit.path.copy")} onClick={() => void copyPath(f.path)} />
+                        <Show when={f.reads}>
+                          <p class="cp__muted">{t("cockpit.readBy", { who: whoText(f.readers.join(", ")) })} · {t("cockpit.readTokens", { n: tokens(estimateTokens(f.readChars)) })}</p>
+                        </Show>
+                      </div>
+                    </details>
                   </li>
                 )}
               </For>

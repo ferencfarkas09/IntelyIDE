@@ -7,8 +7,12 @@
 //! Every value that ends up in a remote script goes through [`sh_quote`] or [`sh_quote_path_for_remote`], and every
 //! config value is checked by [`ServerCfg::validate`] first.
 
+pub mod audit;
 pub mod cfg;
+pub mod claudepin;
+pub mod health;
 pub mod list;
+pub mod manage;
 pub mod paths;
 pub mod probe;
 pub mod quote;
@@ -17,7 +21,10 @@ pub mod repos;
 pub mod setup;
 pub mod shim;
 pub mod ssh;
+pub mod stream;
 pub mod transfer;
+pub mod uninstall;
+pub mod update;
 pub mod view;
 #[cfg(all(test, unix))]
 mod testkit;

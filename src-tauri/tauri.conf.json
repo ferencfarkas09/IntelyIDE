@@ -48,6 +48,8 @@
       "../sidecar/sdk-pin/package-lock.json": "sdk-pin/package-lock.json",
       "../sidecar/sdk-pin/tree.sha256": "sdk-pin/tree.sha256",
       "../sidecar/sdk-pin/hash-tree.mjs": "sdk-pin/hash-tree.mjs",
+      "../sidecar/claude-pin/package.json": "claude-pin/package.json",
+      "../sidecar/claude-pin/package-lock.json": "claude-pin/package-lock.json",
       "../remote-relay/src": "relay-kit/remote-relay/src",
       "../remote-relay/package.json": "relay-kit/remote-relay/package.json",
       "../remote-relay/pnpm-lock.yaml": "relay-kit/remote-relay/pnpm-lock.yaml",
