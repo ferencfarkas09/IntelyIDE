@@ -191,7 +191,7 @@ The only geometry the canvas writes is `node.layout` (`x` and `y`). A step witho
 
 ### Run view ("Step topology")
 
-With a `RunState` the canvas is read only and shows the same graph with: a header (run state, steps finished, tokens and time against the run budget), a status pill per step (pending, running, needs you, done, failed) with `attempt n/m` (m is 1 plus the largest `maxAttempts` of any return loop that contains the step), tokens, time, the deliverable versions as `v1 v2` chips, and `Returned n/max` on return edges. Edges that were not taken fade. Selecting a step shows its error, the gate note and the version list.
+With a `RunState` the canvas is read only and shows the same graph with: a header (run state, steps finished, tokens and time against the run budget), a status pill per step (not started, running, needs you, done, failed) with `attempt n/m` (m is 1 plus the largest `maxAttempts` of any return loop that contains the step), tokens, time, the deliverable versions as `v1 v2` chips, and `Returned n/max` on return edges. Edges that were not taken fade. Selecting a step shows its error, the gate note and the version list.
 
 ### Performance
 

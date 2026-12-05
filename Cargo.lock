@@ -3147,7 +3147,7 @@ dependencies = [
 
 [[package]]
 name = "intely-switch-ide"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "block2",
  "getrandom 0.4.3",

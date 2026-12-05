@@ -1,5 +1,92 @@
 [
   {
+    "version": "1.16.0",
+    "date": "2026-12-05",
+    "headline": {
+      "en": "Loops for multi-step work, servers you can sign in to and manage, fewer dead ends in permissions, and a Context panel that tells the truth.",
+      "hu": "Hurkok a többlépéses munkához, bejelentkezhető és kezelhető szerverek, kevesebb zsákutca az engedélyeknél, és egy Kontextus panel, amely igazat mond."
+    },
+    "notes": [
+      {
+        "kind": "new",
+        "title": {
+          "en": "Ask more, block less",
+          "hu": "Többet kérdez, kevesebbet tilt"
+        },
+        "text": {
+          "en": "Many refusals are now a card you can decide. Answer Allow once, Allow like this for this session (the exact pattern is shown) or Allow everything this session, which needs a second click and shows a chip in the header you can revoke with one click. Git commits and pushes, keys, .git and the IDE's own files stay blocked whatever you answer.",
+          "hu": "Sok elutasítás helyett most egy kártya kérdez rá. Válaszolhatsz: Egyszer engedélyez, Ehhez hasonlót engedélyez erre a munkamenetre (a pontos minta látszik) vagy Mindent engedélyez erre a munkamenetre, amihez második kattintás kell, és a fejlécben egy egy kattintással visszavonható jelzés látszik. A git commit és push, a kulcsok, a .git és az IDE saját fájljai minden válasz mellett tiltva maradnak."
+        }
+      },
+      {
+        "kind": "new",
+        "title": {
+          "en": "Loops (off by default)",
+          "hu": "Hurkok (alapból kikapcsolva)"
+        },
+        "text": {
+          "en": "Turn on Settings > Loops to design a multi-step job as a list of steps (agent, script, your approval, deliver), start it from a template, and follow each run with its stages, results and tokens. Scripts run only after you confirmed exactly what they run, and Deliver is one confirmation dialog that makes one commit on a new branch. Steps run on this computer only for now.",
+          "hu": "A Beállítások > Hurkok bekapcsolása után a többlépéses munkát lépések listájaként tervezheted meg (ügynök, szkript, jóváhagyásod, átadás), sablonból indíthatod, és minden futást szakaszokkal, eredményekkel és tokenekkel követhetsz. A szkriptek csak azután futnak, hogy pontosan megerősítetted, mit futtatnak, az Átadás pedig egyetlen megerősítő párbeszéd, amely egy új ágon egy commitot készít. A lépések egyelőre csak ezen a számítógépen futnak."
+        }
+      },
+      {
+        "kind": "new",
+        "title": {
+          "en": "Servers: first sign-in and a console",
+          "hu": "Szerverek: első bejelentkezés és konzol"
+        },
+        "text": {
+          "en": "Add server now walks you through the host key (nothing is trusted until you press Trust) and the sign-in: your own key, a new key installed with a one-time password, or, if you ask, a password remembered in your system vault. The optional Servers console shows each server's state, CPU, memory and disk, and can update the agent files or uninstall them, with a plan and a confirmation first.",
+          "hu": "A Szerver hozzáadása most végigvezet a gazdagép kulcsán (semmi sincs megbízhatónak véve, amíg a „Megbízom ebben a kulcsban” gombra nem nyomsz) és a bejelentkezésen: saját kulcs, egyszeri jelszóval telepített új kulcs, vagy ha kéred, a rendszer jelszótárában megőrzött jelszó. Az opcionális Szerverek konzol mutatja minden szerver állapotát, a CPU-t, a memóriát és a lemezt, és frissítheti vagy eltávolíthatja az ügynök fájljait, előbb tervvel és megerősítéssel."
+        }
+      },
+      {
+        "kind": "improved",
+        "title": {
+          "en": "A Context panel that tells the truth",
+          "hu": "Kontextus panel, amely igazat mond"
+        },
+        "text": {
+          "en": "The fill is now the size of the last prompt as the provider reported it, against the provider's real window (a 1M window shows as 1M, an unknown one says unknown), and compactions list the size before and after. Repeated-read warnings no longer fire after a file changed. The header ring, the weekly plan bar and the token saver help you keep long runs small.",
+          "hu": "A kitöltöttség mostantól az utolsó prompt szolgáltató által jelentett mérete a szolgáltató valódi ablakához képest (az 1M-es ablak 1M-ként látszik, az ismeretlen „ismeretlen”), a tömörítéseknél pedig az előtte és utána méret látszik. Az ismételt olvasásra figyelmeztetés már nem szól, ha a fájl megváltozott. A fejléc gyűrűje, a heti csomag-sáv és a tokentakarékos mód segít kicsin tartani a hosszú futtatásokat."
+        }
+      },
+      {
+        "kind": "improved",
+        "title": {
+          "en": "The agent reads like a chat",
+          "hu": "Az ügynök úgy olvasható, mint egy csevegés"
+        },
+        "text": {
+          "en": "The agent's text has no frame, a reading column and full Markdown, and its tool calls between two messages fold into one quiet row that opens to a line per call. Failures and requests that wait stay visible; Settings > Appearance > Tool activity > Detailed brings back one card per call.",
+          "hu": "Az ügynök szövege keret nélküli, olvasóoszlopban jelenik meg, teljes Markdownnal, két üzenet közti eszközhívásai pedig egyetlen halk sorba hajtódnak, amely hívásonként egy sorra nyílik. A hibák és a várakozó kérések látszanak; a Beállítások > Megjelenés > Eszköztevékenység > Részletes visszahozza a hívásonkénti kártyát."
+        }
+      },
+      {
+        "kind": "fixed",
+        "title": {
+          "en": "Files always open, and hidden files show",
+          "hu": "A fájlok mindig megnyílnak, a rejtett fájlok látszanak"
+        },
+        "text": {
+          "en": "A file could open as an empty editor although it had content; now the editor shows the text, or says why it cannot. Open File... in the Project panel and the command palette opens a file from disk, the file pickers show hidden files by default, and Go to file can include ignored files.",
+          "hu": "Egy fájl üres szerkesztőben is megnyílhatott, bár volt tartalma; mostantól a szerkesztő mindig megmutatja a szöveget, vagy megmondja, miért nem tudja. A Fájl megnyitása... a Projekt panelen és a parancspalettán lemezről nyit fájlt, a fájlválasztók alapból mutatják a rejtett fájlokat, a Ugrás fájlhoz pedig a gitignore által kihagyott fájlokat is felveheti."
+        }
+      },
+      {
+        "kind": "improved",
+        "title": {
+          "en": "Security hardening",
+          "hu": "Biztonsági megerősítések"
+        },
+        "text": {
+          "en": "SSH connections to servers now check the host key against the app's own file and never accept a key on first use, every command that can start ssh is refused in read-only mode, and several dependencies were updated for published security advisories.",
+          "hu": "A szerverekhez menő SSH-kapcsolatok az alkalmazás saját fájlja alapján ellenőrzik a gazdagép kulcsát, és soha nem fogadnak el kulcsot az első használatkor, minden, ssh-t indítható parancs el van utasítva csak olvasható módban, és több függőség frissült közzétett biztonsági figyelmeztetések miatt."
+        }
+      }
+    ]
+  },
+  {
     "version": "1.15.0",
     "date": "2026-11-13",
     "headline": {
