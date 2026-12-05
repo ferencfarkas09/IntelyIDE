@@ -212,7 +212,7 @@ pub const WRITER_DEADLINE: Duration = Duration::from_secs(25);
 impl AskpassSession {
     /// Creates `<root>/<random>` (0700), the helper and the FIFO in it, and starts the one-shot writer. `prompt` is the exact text `ssh` prints before
     /// reading the password (`user@host's password: `); the helper releases the password for that text and for the keyboard-interactive
-    /// `Password: ` and for nothing else. `root` is a private folder of this user (see [`private_root`]).
+    /// prompt as OpenSSH prints it, `(user@host) Password: ` (same host), and for nothing else. `root` is a private folder of this user (see [`private_root`]).
     #[cfg(unix)]
     pub fn start(root: &Path, user: &str, prompt_host: &str, password: &Password, deadline: Duration) -> Result<Self, SshError> {
         use intely_ssh_trust::askpass::{self, AskpassKind};

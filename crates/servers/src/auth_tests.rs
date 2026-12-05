@@ -226,6 +226,31 @@ fn the_secret_fifo_is_read_once_so_a_second_prompt_gets_nothing() {
 }
 
 #[test]
+fn the_keyboard_interactive_prompt_is_released_in_the_format_openssh_really_prints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::auth::private_root(&dir.path().join("ap")).unwrap();
+    let pw = Password::new(the_pw()).unwrap();
+    let s = AskpassSession::start(&root, "dev", "big.example.com", &pw, Duration::from_secs(10)).unwrap();
+    let ask = |prompt: &str| {
+        let mut c = std::process::Command::new(&s.env().iter().find(|(k, _)| k == "SSH_ASKPASS").unwrap().1);
+        c.env_clear().envs(s.env().iter().map(|(k, v)| (k.as_str(), v.as_str()))).arg(prompt);
+        c.output().ok().filter(|o| o.status.success())
+    };
+    // OpenSSH prints `(user@host) <server prompt>`; anything a server can add or change gets nothing and does not use the secret up
+    assert!(ask("Password: ").is_none(), "the bare server prompt is not what ssh passes");
+    assert!(ask("(dev@other.example.com) Password: ").is_none());
+    assert!(ask("(dev@big.example.com) Password:").is_none());
+    assert!(ask("(dev@big.example.com) Password: and more").is_none());
+    assert!(ask("(dev@big.example.com) Verification code: ").is_none());
+    let first = ask("(dev@big.example.com) Password: ").expect("the exact prefixed prompt gets the password");
+    assert_eq!(String::from_utf8_lossy(&first.stdout), the_pw());
+    // a second read gets nothing: a server cannot ask twice
+    assert!(ask("(dev@big.example.com) Password: ").is_none());
+    assert!(ask("dev@big.example.com's password: ").is_none());
+    drop(s);
+}
+
+#[test]
 fn a_one_time_password_is_one_attempt_in_its_own_connection_and_sets_no_state() {
     let r = rig(None);
     let cfg = ServerCfg { auth: AuthMode::Key, ..r.cfg.clone() };

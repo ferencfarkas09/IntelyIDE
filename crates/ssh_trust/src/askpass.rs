@@ -19,7 +19,7 @@ fn tunnel_error(d: &'static str, m: impl std::fmt::Display) -> TrustError {
 }
 
 /// The helper script, frozen by a test. `$1` is the prompt ssh passes; `INTELY_ASKPASS_PROMPT_ALT` is the second accepted
-/// prompt of password auth (the keyboard-interactive `Password: `). Anything else, and any second invocation (the FIFO is
+/// prompt of password auth (the keyboard-interactive `(user@host) Password: `). Anything else, and any second invocation (the FIFO is
 /// gone by then), exits 1.
 pub const SCRIPT: &str = r#"#!/bin/sh
 if [ -n "$INTELY_ASKPASS_PROMPT" ] && [ "$1" = "$INTELY_ASKPASS_PROMPT" ]; then
@@ -31,8 +31,15 @@ fi
 exit 1
 "#;
 
-/// The keyboard-interactive prompt of a plain password server.
+/// The keyboard-interactive prompt text of a plain password server, as the server sends it (the part after OpenSSH's own `(user@host) `).
 pub const KBDINT_PROMPT: &str = "Password: ";
+
+/// What OpenSSH prints before reading a keyboard-interactive answer: `(user@host) <server prompt>`, with `host` the same name as in
+/// [`password_prompt`] (the `HostKeyAlias` when one is set, which is how the callers build it). The bare `Password: ` is never what ssh
+/// passes to the helper, so only this exact text releases the secret.
+pub fn kbdint_prompt(user: &str, host: &str) -> String {
+    format!("({user}@{host}) {KBDINT_PROMPT}")
+}
 
 /// A secret is read by ssh through a 1 KiB buffer and ends at the first newline.
 pub const MAX_SECRET_BYTES: usize = 1000;
@@ -69,7 +76,7 @@ pub fn fifo_path(dir: &Path) -> PathBuf {
 pub struct AskpassSetup {
     pub dir: PathBuf,
     pub prompt: String,
-    /// Password auth also accepts the keyboard-interactive `Password: `.
+    /// Password auth also accepts the keyboard-interactive `(user@host) Password: `.
     pub alt_prompt: Option<String>,
 }
 
@@ -132,7 +139,7 @@ pub fn install(dir: &Path, kind: &AskpassKind) -> Result<AskpassSetup> {
     let (prompt, alt_prompt) = match kind {
         AskpassKind::KeyPassphrase { key_path } => (key_passphrase_prompt(key_path), None),
         AskpassKind::Password { user, host } => {
-            (password_prompt(user, host), Some(KBDINT_PROMPT.to_string()))
+            (password_prompt(user, host), Some(kbdint_prompt(user, host)))
         }
     };
     let setup = AskpassSetup {
