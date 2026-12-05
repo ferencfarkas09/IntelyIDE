@@ -496,3 +496,74 @@ fn the_system_runner_starts_nothing_it_was_not_given() {
     let out = SystemRunner.run(Path::new("/bin/sh"), &["-c".into(), "echo \"[$SSH_AUTH_SOCK][$HOME]\"".into()], Duration::from_secs(5)).unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[][]");
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Keychain honesty: a password is never "deleted" or "remembered" when the keychain did not do it
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// A vault like the app's over a keychain that is gone: `set` falls back to memory (and says Ok), `remove` cannot reach the keychain.
+struct DegradedVault {
+    mem: MemVault,
+    degraded: std::sync::atomic::AtomicBool,
+}
+
+impl DegradedVault {
+    fn new(degraded: bool) -> Self {
+        Self { mem: MemVault::default(), degraded: degraded.into() }
+    }
+}
+
+impl PasswordVault for DegradedVault {
+    fn get(&self, key: &str) -> Result<Option<Password>, String> {
+        self.mem.get(key)
+    }
+    fn set(&self, key: &str, v: &Password) -> Result<(), String> {
+        // the first failing keychain call latches "degraded" and the value goes to memory, answering Ok
+        self.degraded.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.mem.set(key, v)
+    }
+    fn remove(&self, key: &str) -> Result<(), String> {
+        let _ = self.mem.remove(key);
+        if self.degraded.load(std::sync::atomic::Ordering::SeqCst) {
+            Err("the keychain did not answer".into())
+        } else {
+            Ok(())
+        }
+    }
+    fn has(&self, key: &str) -> Result<bool, String> {
+        self.mem.has(key)
+    }
+    fn persistent(&self) -> bool {
+        !self.degraded.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_password_that_fell_back_to_memory_is_refused_and_taken_out_again() {
+    let vault = DegradedVault::new(false);
+    let pw = Password::new(secret("memonly")).unwrap();
+    let e = crate::auth::remember_password(&vault, "big", &pw).expect_err("memory only is not remembered");
+    assert!(e.contains("not remembered"), "{e}");
+    assert!(!vault.mem.has(&password_key("big")).unwrap(), "the memory copy is removed again");
+    assert!(!e.contains(pw.expose()));
+    // a healthy vault remembers
+    let ok = MemVault::default();
+    crate::auth::remember_password(&ok, "big", &pw).unwrap();
+    assert!(ok.has(&password_key("big")).unwrap());
+}
+
+#[test]
+fn forgetting_a_password_reports_a_keychain_that_could_not_delete_it() {
+    let vault = DegradedVault::new(true);
+    let flags = SignInFlags::in_memory();
+    flags.set("big", true);
+    vault.mem.set(&password_key("big"), &Password::new(secret("kept")).unwrap()).unwrap();
+    let e = crate::auth::forget_password(&vault, &flags, "big").expect_err("a deletion the keychain did not do is not reported as done");
+    assert!(e.contains("keychain"), "{e}");
+    assert!(!flags.is_set("big"), "the sign-in flag is cleared either way");
+    // and the honest case
+    let ok = MemVault::default();
+    ok.set(&password_key("big"), &Password::new(secret("gone")).unwrap()).unwrap();
+    crate::auth::forget_password(&ok, &flags, "big").unwrap();
+    assert!(!ok.has(&password_key("big")).unwrap());
+}

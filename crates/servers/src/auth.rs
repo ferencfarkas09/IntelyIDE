@@ -61,9 +61,34 @@ pub trait Credentials: Send + Sync + fmt::Debug {
 pub trait PasswordVault: Send + Sync {
     fn get(&self, key: &str) -> Result<Option<Password>, String>;
     fn set(&self, key: &str, value: &Password) -> Result<(), String>;
-    /// Removing a key that is not there is not an error.
+    /// Removing a key that is not there is not an error. `Ok` means the key is really gone from the persistent store (never just from a
+    /// memory fallback): an implementation that cannot confirm that returns an error.
     fn remove(&self, key: &str) -> Result<(), String>;
     fn has(&self, key: &str) -> Result<bool, String>;
+    /// False when what is saved now would live only in memory (the keychain refused and the vault fell back): it would be gone after a restart.
+    fn persistent(&self) -> bool {
+        true
+    }
+}
+
+/// Saves a password and checks that it really went to the persistent store. A vault that fell back to memory during this very `set` still
+/// answers `Ok`; the password is taken out again and the call fails, so a server is never switched to `password` with a password that a restart loses.
+pub fn remember_password(vault: &dyn PasswordVault, server_id: &str, password: &Password) -> Result<(), String> {
+    let key = password_key(server_id);
+    vault.set(&key, password)?;
+    if !vault.persistent() {
+        let _ = vault.remove(&key);
+        return Err("the system keychain is not available, so the password was not remembered".into());
+    }
+    Ok(())
+}
+
+/// Deletes the saved password of a server and clears its "Needs sign-in" flag. The flag is cleared either way (the password is not used
+/// any more); the error says the password may still be in the keychain, and the caller must tell the person so rather than report a deletion.
+pub fn forget_password(vault: &dyn PasswordVault, flags: &SignInFlags, server_id: &str) -> Result<(), String> {
+    let deleted = vault.remove(&password_key(server_id));
+    flags.set(server_id, false);
+    deleted
 }
 
 /// The servers that need a sign-in, kept in memory and (when a path is given) in a small file of ids, so a restart does not forget them.
