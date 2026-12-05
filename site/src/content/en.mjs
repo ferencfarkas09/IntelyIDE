@@ -213,7 +213,7 @@ export default {
       { icon: 'sparkles', to: 'runview', more: 'How the run view reads now', h: 'A calmer run view', p: 'The agent’s text reads like a chat, and its tool calls between two messages fold into one quiet row that opens when you want the detail.' },
       { icon: 'pie', to: 'context', more: 'What the numbers mean', h: 'Honest context and plan usage', p: 'A ring in the run header, a Context meter, and the weekly plan in the bottom bar. Only numbers that were reported; no guessing.' },
       { icon: 'server', to: 'remote-servers', more: 'Sign-in, console, update, uninstall', h: 'Remote servers, guided', p: 'A guided first sign-in with a host key check, a Servers console with health, an update that waits for an idle server, and an uninstall that plans first.' },
-      { icon: 'branch', to: 'loops', more: 'How a loop runs, and what is not there yet', h: 'Loops, off by default', p: 'Design and run multi-step agent workflows with your approval gates, trusted scripts and one confirmed Deliver. New: read the limits before you rely on it.' },
+      { icon: 'branch', to: 'loops', more: 'How a loop runs, and what is not there yet', h: 'Loops, off by default', p: 'Design and run multi-step agent workflows with your approval gates, trusted scripts and one confirmed Deliver. Read its limits before you rely on it.' },
       { icon: 'check', to: 'also', more: 'The editor fixes and the security pass', h: 'Editor fixes and hardening', p: 'Opened files show their content, hidden files and Open File..., Go to file with ignored files, and fixes from independent security reviews.' },
     ],
     items: [
