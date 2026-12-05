@@ -356,3 +356,108 @@ fn stop_ends_a_run_wide_grant_and_a_plain_follow_up_message_keeps_it() {
     assert_eq!(r.judged(&id, "t-z"), Decision::Deny);
     r.host.shutdown();
 }
+
+// ---- ask more, block less: "like this" and "everything" -----------------------------------------------------------------------------
+
+impl Rig {
+    /// The card the rules raise for a Bash command right now (the offer as Rust derives it), put into the run like the gate does.
+    fn command_card(&self, id: &str, req: &str, cmd: &str) -> intely_agent_core::policy::confirm::ConfirmOffer {
+        let ctx = self.host.context(id).unwrap();
+        let intent = ToolIntent::from_claude_tool("Bash", &json!({ "command": cmd }));
+        let d = decide(&ctx, &PolicyRequest { agent_id: id.into(), tool_id: format!("tool-{req}"), provider: "claude".into(), intent: intent.clone() });
+        let offer = d.confirm.clone().unwrap_or_else(|| panic!("no card for {cmd}: {d:?}"));
+        let mut options = vec!["allow_once"];
+        if offer.like.is_some() {
+            options.push("allow_run");
+        }
+        options.extend(["allow_all", "deny"]);
+        let ev = json!({"kind": "permission.request", "reqId": req, "toolId": format!("tool-{req}"), "intent": intent, "options": options, "confirm": offer});
+        self.host.send(id, &json!({ "events": [ev] }).to_string()).expect("send");
+        self.sink.wait(id, "the card", 10, |e| matches!(&e.kind, EventKind::PermissionRequest { req_id, .. } if req_id == req));
+        offer
+    }
+
+    fn bash_judged(&self, id: &str, tool_id: &str, cmd: &str) -> Decision {
+        let ctx = self.host.context(id).unwrap();
+        decide(&ctx, &PolicyRequest { agent_id: id.into(), tool_id: tool_id.into(), provider: "claude".into(), intent: ToolIntent::from_claude_tool("Bash", &json!({ "command": cmd })) }).decision
+    }
+
+    fn grants_events(&self, id: &str) -> Vec<bool> {
+        self.sink.of(id).into_iter().filter_map(|e| if let EventKind::PermissionGrants { accept_all } = e.kind { Some(accept_all) } else { None }).collect()
+    }
+}
+
+#[test]
+fn like_this_on_an_automatic_card_saves_the_pattern_the_rules_derived() {
+    let r = Rig::new(true);
+    let id = r.start(Automatic).agent_id;
+    let offer = r.command_card(&id, "c1", "curl http://localhost:3000/health");
+    assert!(offer.like.is_some());
+    // the phone (no click in the main window) cannot allow it
+    assert_eq!(code(r.host.answer_permission(&id, "c1", PermissionDecision::AllowRun)), "answerOnComputer");
+    r.click(&id, "c1", PermissionDecision::AllowRun).expect("like this");
+    assert_eq!(r.answers("c1")[0]["grant"], "like");
+    let ctx = r.host.context(&id).unwrap();
+    assert!(ctx.stop_grants.iter().any(|g| g.like == offer.like && g.tool_id.is_none()), "{:?}", ctx.stop_grants);
+    assert_eq!(r.bash_judged(&id, "t-a", "curl http://localhost:3000/other"), Decision::Allow);
+    assert_eq!(r.bash_judged(&id, "t-b", "curl http://localhost:3001/health"), Decision::Deny);
+    // Stop ends it
+    r.host.interrupt(&id).expect("stop");
+    assert_eq!(r.bash_judged(&id, "t-c", "curl http://localhost:3000/other"), Decision::Deny);
+    r.host.shutdown();
+}
+
+#[test]
+fn a_card_without_a_pattern_is_allowed_once_only() {
+    let r = Rig::new(true);
+    let id = r.start(Automatic).agent_id;
+    let offer = r.command_card(&id, "c1", "kill $(lsof -t -i:3000)");
+    assert!(offer.like.is_none() && offer.once_only);
+    assert_eq!(code(r.click(&id, "c1", PermissionDecision::AllowRun)), "optionNotOffered");
+    r.click(&id, "c1", PermissionDecision::AllowOnce).expect("once");
+    assert_eq!(r.answers("c1")[0]["grant"], "once");
+    r.host.shutdown();
+}
+
+#[test]
+fn everything_needs_the_second_click_on_this_computer_and_ends_with_stop_revoke_and_a_mode_switch() {
+    let r = Rig::new(true);
+    let id = r.start(Automatic).agent_id;
+    r.command_card(&id, "c1", "curl http://localhost:3000/health");
+    assert_eq!(code(r.host.answer_permission(&id, "c1", PermissionDecision::AllowEverything)), "answerOnComputer");
+    assert_eq!(code(r.click(&id, "c1", PermissionDecision::AllowEverything)), "confirmationRequired");
+    assert!(!r.host.context(&id).unwrap().accept_all);
+    r.click_broad(&id, "c1", PermissionDecision::AllowEverything).expect("everything");
+    assert_eq!(r.answers("c1")[0]["grant"], "all");
+    assert!(r.host.context(&id).unwrap().accept_all);
+    wait_until(10, "the grants event", || r.grants_events(&id) == vec![true]);
+    // every card and question is answered, never a hard stop
+    assert_eq!(r.bash_judged(&id, "t-a", "curl http://localhost:4000/x"), Decision::Allow);
+    assert_eq!(r.judged(&id, "t-secret"), Decision::Allow, "a secret file of the run (owner decision 1)");
+    assert_eq!(r.bash_judged(&id, "t-b", "git push"), Decision::Deny);
+    // the revoke on the run header
+    assert!(r.host.revoke_accept_all(&id).expect("revoke"));
+    assert!(!r.host.context(&id).unwrap().accept_all);
+    assert_eq!(r.bash_judged(&id, "t-c", "curl http://localhost:4000/x"), Decision::Deny);
+    wait_until(10, "the grants event", || r.grants_events(&id) == vec![true, false]);
+    r.host.shutdown();
+}
+
+#[test]
+fn everything_ends_with_stop_and_with_a_mode_switch() {
+    for end in ["stop", "switch"] {
+        let r = Rig::new(true);
+        let id = r.start(Automatic).agent_id;
+        r.command_card(&id, "c1", "curl http://localhost:3000/health");
+        r.click_broad(&id, "c1", PermissionDecision::AllowEverything).expect("everything");
+        assert!(r.host.context(&id).unwrap().accept_all);
+        if end == "stop" {
+            r.host.interrupt(&id).expect("stop");
+        } else {
+            r.host.set_mode(&id, Ask, Default::default()).expect("switch");
+        }
+        assert!(!r.host.context(&id).unwrap().accept_all, "{end}");
+        wait_until(10, "the grants event", || r.grants_events(&id).last() == Some(&false));
+        r.host.shutdown();
+    }
+}

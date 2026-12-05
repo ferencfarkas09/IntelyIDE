@@ -50,7 +50,7 @@ const REFUSED_FRAGMENTS: &[&str] = &["exec", "command", "program", "shell", "pag
 
 const SHELL_NAMES: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish", "csh", "tcsh", "su", "eval"];
 
-fn refused_option(words: &[Word]) -> bool {
+pub(super) fn refused_option(words: &[Word]) -> bool {
     words.iter().skip(1).any(|w| {
         let t = w.text.as_str();
         let Some(rest) = t.strip_prefix("--") else { return false };

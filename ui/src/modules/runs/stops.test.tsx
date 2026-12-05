@@ -62,7 +62,7 @@ describe("mock IPC parity for the run-wide answer", () => {
     startAgentStore(ipc);
     await until(() => inbox().length === 1, "first stop");
     const { agentId, item } = inbox()[0];
-    expect(item.options).toEqual(["allowOnce", "allowRun", "deny"]);
+    expect(item.options).toEqual(["allowOnce", "allowRun", "allowEverything", "deny"]);
     await expect(ipc.agentAnswerPermission(agentId, item.reqId, "allowRun")).rejects.toMatchObject({ code: "confirmationRequired" });
     await ipc.agentAnswerPermission(agentId, item.reqId, "allowRun", { confirmBroad: true });
     expect("stopAllowList" in ipc).toBe(false);

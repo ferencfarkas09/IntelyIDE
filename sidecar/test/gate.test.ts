@@ -95,7 +95,7 @@ describe('canUseTool', () => {
     const { gate, out } = rig(fixed({ decision: 'ask', by: 'roleDeny' }));
     const p = gate.canUseTool('Write', { file_path: '/r/a', content: 'x' }, opts('t2'));
     await new Promise((r) => setTimeout(r, 5));
-    expect(out.find((e) => e.kind === 'permission.request')).toMatchObject({ reqId: 'perm-t2', options: ['allow_once', 'deny'] });
+    expect(out.find((e) => e.kind === 'permission.request')).toMatchObject({ reqId: 'perm-t2', options: ['allow_once', 'allow_all', 'deny'] });
     gate.answer('perm-t2', { outcome: 'allow' });
     expect(await p).toMatchObject({ behavior: 'allow', updatedInput: { file_path: '/r/a' } });
     expect(out.find((e) => e.kind === 'permission.resolved')).toMatchObject({ outcome: 'allow', by: 'user' });
@@ -293,7 +293,7 @@ describe('permission options: allow_run next to allow_once and deny (6.3 item 2)
     const { gate, out } = rig(fixed({ decision: 'ask', by: 'roleDeny', sessionAllow: offer }));
     const p = gate.canUseTool('Bash', { command: 'git status' }, cuOpts('o1'));
     await tick();
-    expect(kinds(out, 'permission.request')[0]).toMatchObject({ reqId: 'perm-o1', options: ['allow_once', 'allow_run', 'deny'], sessionAllow: offer });
+    expect(kinds(out, 'permission.request')[0]).toMatchObject({ reqId: 'perm-o1', options: ['allow_once', 'allow_run', 'allow_all', 'deny'], sessionAllow: offer });
     gate.answer('perm-o1', { outcome: 'allow' }); // allow_once and allow_run both arrive as allow: the session scope lives in the host
     expect(await p).toMatchObject({ behavior: 'allow' });
   });
@@ -303,7 +303,7 @@ describe('permission options: allow_run next to allow_once and deny (6.3 item 2)
       void gate.canUseTool('Write', { file_path: '/r/a' }, cuOpts('o2'));
       await tick();
       const req = kinds(out, 'permission.request')[0];
-      expect(req.options).toEqual(['allow_once', 'deny']);
+      expect(req.options).toEqual(['allow_once', 'allow_all', 'deny']);
       expect(req).not.toHaveProperty('sessionAllow');
     }
   });
@@ -332,7 +332,7 @@ describe('unattended guard (6.3 item 3)', () => {
     const { gate, out } = rig(fixed(ASK), { mode });
     void gate.canUseTool('Bash', { command: 'make' }, cuOpts('u3'));
     await tick();
-    expect(kinds(out, 'permission.request')[0].options).toEqual(['allow_once', 'deny']);
+    expect(kinds(out, 'permission.request')[0].options).toEqual(['allow_once', 'allow_all', 'deny']);
     expect(kinds(out, 'error')).toHaveLength(0);
   });
   it('keys on the RUN mode: a read-only delegate in an Automatic run was already denied by Rust, and the gate shows that reason, not the internal-error text', async () => {
@@ -501,7 +501,7 @@ describe('decision epoch (6.3 item 8)', () => {
     holder.mode = 'ask'; gate.bumpEpoch();
     void gate.canUseTool('Bash', { command: 'make' }, cuOpts('e3'));
     await tick();
-    expect(kinds(out, 'permission.request')[0]).toMatchObject({ reqId: 'perm-e3', options: ['allow_once', 'deny'] });
+    expect(kinds(out, 'permission.request')[0]).toMatchObject({ reqId: 'perm-e3', options: ['allow_once', 'allow_all', 'deny'] });
     expect(calls).toBe(2);
   });
   it('a verdict that is still in flight when the epoch moves is stale on arrival', async () => {
@@ -641,7 +641,7 @@ describe('CLI-originated prompts in an unattended run (6.3 item 9)', () => {
     const { gate, out } = rig(fixed(ASK), { mode });
     void gate.canUseTool('Bash', { command: 'make' }, cuOpts('c12', { decisionReason: BOUNDARY, blockedPath: '/outside' }));
     await tick();
-    expect(kinds(out, 'permission.request')[0]).toMatchObject({ options: ['allow_once', 'deny'] });
+    expect(kinds(out, 'permission.request')[0]).toMatchObject({ options: ['allow_once', 'allow_all', 'deny'] });
   });
 });
 
@@ -702,7 +702,7 @@ describe('confirmable stops: the card, the grant and the audit', () => {
     expect(denied.has('c1')).toBe(false);
     const p = gate.canUseTool('Read', { file_path: '/work/.env' }, { toolUseID: 'c1', signal: new AbortController().signal } as never);
     await settle();
-    expect(kinds(out, 'permission.request')[0]).toMatchObject({ reqId: 'perm-c1', toolId: 'c1', options: ['allow_once', 'allow_run', 'deny'], confirm: offer });
+    expect(kinds(out, 'permission.request')[0]).toMatchObject({ reqId: 'perm-c1', toolId: 'c1', options: ['allow_once', 'allow_run', 'allow_all', 'deny'], confirm: offer });
     gate.cancelPending('cancelled');
     expect(await p).toMatchObject({ behavior: 'deny' });
   });
@@ -739,7 +739,7 @@ describe('confirmable stops: the card, the grant and the audit', () => {
     const q = g2.gate.canUseTool('Read', { file_path: '/work/.env' }, { toolUseID: 'c5', signal: new AbortController().signal } as never);
     for (let i = 0; i < 4; i++) { await settle(); g2.gate.answer(i === 0 ? 'perm-c5' : `perm-c5-c${i}`, { outcome: 'allow', grant: 'once' }); }
     expect(await q).toMatchObject({ behavior: 'deny' });
-    expect(kinds(g2.out, 'permission.request').filter((e) => e.options.length === 3)).toHaveLength(4);
+    expect(kinds(g2.out, 'permission.request').filter((e) => e.options.length === 4)).toHaveLength(4);
   });
 
   it('a stop that is once-only (the run folder is the home folder) offers no run-wide button', async () => {
@@ -749,12 +749,15 @@ describe('confirmable stops: the card, the grant and the audit', () => {
     expect(kinds(out, 'permission.request')[0]).toMatchObject({ options: ['allow_once', 'deny'], confirm: { onceOnly: true } });
   });
 
-  it('a stop without an offer, or one that did not come from a hard stop, is refused as before (no card)', async () => {
-    for (const d of [{ ...stop, confirm: undefined }, { ...stop, by: 'roleDeny' as const }]) {
-      const { gate, out } = rig(fixed(d), { mode: 'automatic' });
-      expect(decisionOf(await hook(gate, 'Read', { file_path: '/work/.env' }, 'c6'))).toMatchObject({ permissionDecision: 'deny' });
-      expect(kinds(out, 'permission.request').every((e) => e.options.length === 1)).toBe(true);
-    }
+  it('a stop without an offer is refused as before (no card)', async () => {
+    const { gate, out } = rig(fixed({ ...stop, confirm: undefined }), { mode: 'automatic' });
+    expect(decisionOf(await hook(gate, 'Read', { file_path: '/work/.env' }, 'c6'))).toMatchObject({ permissionDecision: 'deny' });
+    expect(kinds(out, 'permission.request').every((e) => e.options.length === 1)).toBe(true);
+  });
+
+  it('ask more, block less: a refusal of another rule (Automatic, a tool, a capped role) that carries an offer is a card too', async () => {
+    const { gate } = rig(fixed({ ...stop, by: 'roleDeny' as const }), { mode: 'automatic' });
+    expect(decisionOf(await hook(gate, 'Read', { file_path: '/work/.env' }, 'c7'))).toMatchObject({ permissionDecision: 'ask' });
   });
 
   it('a standing grant (for the run) that lifts a stop is written to the run log', async () => {
@@ -787,7 +790,7 @@ describe('the Claude CLI prompt as a tier-2 question', () => {
     await settle();
     const q = seen.find((r) => r.intent.tool === 'intely:cli-prompt');
     expect(q).toMatchObject({ toolId: 'p1', intent: { class: 'other', tool: 'intely:cli-prompt', args: [REASON] } });
-    expect(kinds(out, 'permission.request')[0]).toMatchObject({ reqId: 'perm-p1', options: ['allow_once', 'allow_run', 'deny'], confirm: { kind: 'cliPrompt', scope: REASON } });
+    expect(kinds(out, 'permission.request')[0]).toMatchObject({ reqId: 'perm-p1', options: ['allow_once', 'allow_run', 'allow_all', 'deny'], confirm: { kind: 'cliPrompt', scope: REASON } });
     gate.answer('perm-p1', { outcome: 'allow', grant: 'run' });
     expect(await p).toMatchObject({ behavior: 'allow' });
     expect(kinds(out, 'permission.resolved')[0]).toMatchObject({ outcome: 'allow', grant: 'run' });

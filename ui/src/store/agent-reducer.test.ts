@@ -409,3 +409,20 @@ describe("tier-2 stops in the reducer", () => {
     expect(p.error?.code).toBe("confirmationRequired");
   });
 });
+
+describe("permission.grants (ask more, block less)", () => {
+  it("follows the host's 'everything this session' and a new session starts without it", () => {
+    let v = reduceEvents(emptyView("a1"), [ev({ kind: "permission.grants", acceptAll: true })]);
+    expect(v.acceptAll).toBe(true);
+    v = reduceEvents(v, [ev({ kind: "permission.grants", acceptAll: false })]);
+    expect(v.acceptAll).toBe(false);
+    v = reduceEvents(v, [ev({ kind: "permission.grants", acceptAll: true })]);
+    v = reduceEvents(v, [ev({ kind: "session.started", model: "m", effective: { permission: "automatic" } } as EventPayload)]);
+    expect(v.acceptAll).toBe(false);
+  });
+
+  it("maps allow_all to the card's 'allow everything' answer", () => {
+    const v = reduceEvents(emptyView("a1"), [ev({ kind: "permission.request", reqId: "r1", toolId: "t1", intent: { class: "exec", summary: "x" }, options: ["allow_once", "allow_all", "deny"] })]);
+    expect((v.items.find((i) => i.type === "permission") as PermissionItem).options).toEqual(["allowOnce", "allowEverything", "deny"]);
+  });
+});

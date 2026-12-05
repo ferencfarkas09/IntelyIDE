@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { createSignal, Show, type JSX } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PermissionItem, QuestionItem, TurnItem } from "../../store/agent-reducer";
 import { installDomStubs } from "../../store/testing-u2";
-import { CONTINUE_TEXT, KEY_GUARD_MS, TYPING_GUARD_MS, PermissionCard, QuestionCard, REVEAL_EVENT, TurnMarker, personIsTyping, requestVisible, resolvedWording, scopeSentence, revealRequest, trackTyping } from "./Cards";
+import { CONTINUE_TEXT, KEY_GUARD_MS, TYPING_GUARD_MS, PermissionCard, QuestionCard, REVEAL_EVENT, TurnMarker, personIsTyping, requestVisible, resolvedWording, scopeSentence, revealRequest, stopDoneWording, trackTyping } from "./Cards";
 
 import { PlanApprovalCard } from "./PlanApprovalCard";
 
@@ -51,12 +51,14 @@ describe("<PermissionCard> actor", () => {
 
 describe("<PermissionCard>", () => {
   it("shows the command first, a risk badge and the four choices", () => {
-    render(() => <PermissionCard item={perm({ options: ["allowOnce", "allowRun", "allowAlways", "deny"] })} onAnswer={() => {}} />);
+    render(() => <PermissionCard item={perm({ options: ["allowOnce", "allowRun", "allowEverything", "deny"] })} onAnswer={() => {}} />);
     expect(screen.getByLabelText("Command to run").textContent).toBe("pnpm install");
     // The summary only repeats the command, so it is not shown a second time.
     expect(screen.queryByText(/The agent describes it as/)).toBeNull();
     expect(screen.getByText("Runs a command")).toBeTruthy();
-    for (const name of ["Allow once", "Allow always in this session", "Always for role + repo", "Deny"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+    for (const name of ["Allow once", "Allow like this for this session", "Allow everything this session…", "Deny"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+    // "Always for role + repo" is never offered by the host: no button for it, even when an old event names it
+    expect(screen.queryByRole("button", { name: "Always for role + repo" })).toBeNull();
   });
 
   it("puts the real command in the headline and the model's own description second", () => {
@@ -82,7 +84,7 @@ describe("<PermissionCard>", () => {
   it("renders only the choices in `options` and explains why", () => {
     const answer = vi.fn();
     render(() => <PermissionCard item={perm()} onAnswer={answer} />);
-    expect(screen.queryByRole("button", { name: "Allow always in this session" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow like this for this session" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Always for role + repo" })).toBeNull();
     expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Deny", "Allow once"]);
     expect(screen.getByText(/can only be allowed once/)).toBeTruthy();
@@ -122,11 +124,36 @@ describe("<PermissionCard>", () => {
 
   it("reports the chosen decision", () => {
     const answer = vi.fn();
-    render(() => <PermissionCard item={perm({ options: ["allowOnce", "allowRun", "allowAlways", "deny"], intent: { class: "write", paths: ["a.ts"], summary: "Edit a.ts" } })} onAnswer={answer} />);
+    render(() => <PermissionCard item={perm({ options: ["allowOnce", "allowRun", "allowEverything", "deny"], intent: { class: "write", paths: ["a.ts"], summary: "Edit a.ts" } })} onAnswer={answer} />);
     expect(screen.queryByText(/can only be allowed once/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Always for role + repo" }));
     fireEvent.click(screen.getByRole("button", { name: "Deny" }));
-    expect(answer.mock.calls.map((c) => c[0])).toEqual(["allowAlways", "deny"]);
+    expect(answer.mock.calls.map((c) => c[0])).toEqual(["deny"]);
+  });
+
+  it("asks a second time before it allows everything for the session, and says what that means", () => {
+    const answer = vi.fn();
+    render(() => <PermissionCard item={perm({ options: ["allowOnce", "allowEverything", "deny"] })} onAnswer={answer} />);
+    fireEvent.click(screen.getByRole("button", { name: "Allow everything this session…" }));
+    // nothing is answered by the first click: the warning and Cancel / Yes take the place of the buttons
+    expect(answer).not.toHaveBeenCalled();
+    expect(screen.getByTestId("stop-confirm").textContent).toMatch(/^Allow everything until you press Stop\?/);
+    expect(screen.getByTestId("stop-confirm").textContent).toMatch(/Git commits and pushes, keys outside the run, \.git, \.claude and the IDE's own files stay blocked/);
+    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+    // Cancel backs out without an answer; the second Yes answers allowEverything with the confirmation
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Allow everything this session…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, allow everything this session" }));
+    expect(answer).toHaveBeenCalledWith("allowEverything", { confirmBroad: true });
+  });
+
+  it("escape on the second step backs out and never allows", () => {
+    const answer = vi.fn();
+    render(() => <PermissionCard item={perm({ options: ["allowOnce", "allowEverything", "deny"] })} onAnswer={answer} />);
+    fireEvent.click(screen.getByRole("button", { name: "Allow everything this session…" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
+    expect(answer).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
   });
 
   it("collapses to one status line once resolved", () => {
@@ -152,8 +179,8 @@ describe("<PermissionCard>", () => {
 describe("<PermissionCard> buttons of the 1.15 refresh", () => {
   it("orders all four choices with Deny first and reports Allow once when it is clicked", () => {
     const answer = vi.fn();
-    render(() => <PermissionCard item={perm({ options: ["allowOnce", "allowRun", "allowAlways", "deny"], sessionAllow: { kind: "exec", scope: "pnpm" } })} onAnswer={answer} />);
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Deny", "Allow once", "Allow always in this session", "Always for role + repo"]);
+    render(() => <PermissionCard item={perm({ options: ["allowOnce", "allowRun", "allowEverything", "deny"], sessionAllow: { kind: "exec", scope: "pnpm" } })} onAnswer={answer} />);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Deny", "Allow once", "Allow like this for this session", "Allow everything this session…"]);
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
     expect(answer).toHaveBeenCalledTimes(1);
     expect(answer).toHaveBeenCalledWith("allowOnce");
@@ -566,30 +593,30 @@ describe("<PermissionCard> allow always in this session", () => {
 
   it("offers the session allow only when the request carries allow_run, after Allow once; Deny comes first", () => {
     const { unmount } = render(() => <PermissionCard item={offered({ sessionAllow: { kind: "exec", scope: "git status" } })} onAnswer={() => {}} />);
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Deny", "Allow once", "Allow always in this session"]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Deny", "Allow once", "Allow like this for this session"]);
     // A new request still puts the focus on Allow once, not on the first button.
     expect(screen.getByRole("button", { name: "Allow once" }).hasAttribute("data-primary")).toBe(true);
     expect(screen.getByRole("button", { name: "Deny" }).hasAttribute("data-primary")).toBe(false);
     unmount();
     render(() => <PermissionCard item={perm()} onAnswer={() => {}} />);
-    expect(screen.queryByRole("button", { name: "Allow always in this session" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow like this for this session" })).toBeNull();
   });
 
   it("states exactly what the button allows, always visible, and ties it to the button", () => {
     render(() => <PermissionCard item={offered({ sessionAllow: { kind: "exec", scope: "git status" } })} onAnswer={() => {}} />);
     const scope = document.querySelector(".perm__scope") as HTMLElement;
-    expect(scope.textContent).toBe("Always in this session: allows git status commands with any arguments inside this run's folders, except options that run other programs. Never saved to disk.");
+    expect(scope.textContent).toBe("Like this for this session: allows git status commands with any arguments inside this run's folders, except options that run other programs. Ends when you press Stop; never saved to disk.");
     expect(scope.querySelector("code")?.textContent).toBe("git status");
-    const button = screen.getByRole("button", { name: "Allow always in this session" });
+    const button = screen.getByRole("button", { name: "Allow like this for this session" });
     expect(button.getAttribute("aria-describedby")).toBe(scope.id);
     expect(button.title).toBe(scope.textContent);
   });
 
   it("words the sentence for each kind of allow", () => {
-    expect(scopeSentence({ kind: "net", scope: "api.example.com" }).text).toBe("Always in this session: allows requests to api.example.com. Never saved to disk.");
-    expect(scopeSentence({ kind: "mcp", scope: "fs.read_file" }).text).toBe("Always in this session: allows fs.read_file. Never saved to disk.");
+    expect(scopeSentence({ kind: "net", scope: "api.example.com" }).text).toBe("Like this for this session: allows requests to api.example.com. Ends when you press Stop; never saved to disk.");
+    expect(scopeSentence({ kind: "mcp", scope: "fs.read_file" }).text).toBe("Like this for this session: allows fs.read_file. Ends when you press Stop; never saved to disk.");
     const write = scopeSentence({ kind: "write", scope: "" });
-    expect(write.text).toMatch(/^Always in this session: allows file edits inside this run's folders\./);
+    expect(write.text).toMatch(/^Like this for this session: allows file edits inside this run's folders\./);
     expect(write.text).toMatch(/package\.json, CI, hooks/);
     // A write names no scope, so the card has nothing to set in code type.
     expect(write.scope).toBeUndefined();
@@ -598,7 +625,7 @@ describe("<PermissionCard> allow always in this session", () => {
   it("answers allowRun and never gives the session allow a shortcut", () => {
     const answer = vi.fn();
     render(() => <PermissionCard item={offered({ sessionAllow: { kind: "net", scope: "example.com" }, intent: { class: "net", url: "https://example.com", summary: "Fetch example.com" } })} onAnswer={answer} />);
-    const allowRun = screen.getByRole("button", { name: "Allow always in this session" });
+    const allowRun = screen.getByRole("button", { name: "Allow like this for this session" });
     fireEvent.click(allowRun);
     expect(answer).toHaveBeenCalledWith("allowRun");
     // Escape still means deny, and nothing else is bound.
@@ -641,7 +668,7 @@ describe("<PermissionCard> allow always in this session", () => {
   it("stays pending and says why when the host refused the answer", () => {
     render(() => <PermissionCard item={offered({ sessionAllow: { kind: "write", scope: "" }, error: { code: "writeLease" } })} onAnswer={() => {}} />);
     expect(screen.getByRole("alert").textContent).toBe("This repository already has as many runs changing it as are allowed. Wait for one to finish, pick Ask, or change the limits under Settings > Roles > Runs at the same time.");
-    expect(screen.getByRole("button", { name: "Allow always in this session" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow like this for this session" })).toBeTruthy();
   });
 
   it("falls back to the host's own message for a code it has no wording for", () => {
@@ -650,7 +677,7 @@ describe("<PermissionCard> allow always in this session", () => {
   });
 
   it("words the resolution of a session allow, a saved allow and a withdrawn card", () => {
-    expect(resolvedWording({ outcome: "allow", by: "user", decision: "allowRun" })).toBe("Allowed always in this session by you");
+    expect(resolvedWording({ outcome: "allow", by: "user", decision: "allowRun" })).toBe("Allowed like this for this session by you");
     expect(resolvedWording({ outcome: "allow", by: "saved" })).toBe("Allowed by a saved rule");
     expect(resolvedWording({ outcome: "deny", by: "user", withdrawn: true })).toBe("Withdrawn: the rules changed while this was waiting");
     render(() => <PermissionCard item={perm({ outcome: "deny", by: "user", withdrawn: true, intent: { class: "exec", summary: "rm -rf build" } })} onAnswer={() => {}} />);
@@ -946,5 +973,64 @@ describe("keys typed for the composer never answer a card, whatever has the focu
     vi.advanceTimersByTime(5000);
     expect(document.activeElement).toBe(draft);
     stop();
+  });
+});
+
+describe("<PermissionCard> ask more, block less", () => {
+  const like = { kind: "exec", head: ["curl", "net:http://localhost:3000"], dir: "/work/admin" };
+  const card = (over: Partial<PermissionItem> = {}) =>
+    perm({
+      intent: { class: "exec", rawCommand: "curl http://localhost:3000/health", summary: "curl http://localhost:3000/health" },
+      options: ["allowOnce", "allowRun", "allowEverything", "deny"],
+      confirm: { kind: "command", rule: "exec.auto.network", scope: "exec.auto.network: curl http://localhost:3000/health", repo: "/work/admin", like },
+      ...over,
+    });
+
+  it("asks about a refusal of the run's rules with the command, why, and what like this covers", () => {
+    render(() => <PermissionCard item={card()} onAnswer={() => {}} />);
+    expect(screen.getByLabelText("Command to run").textContent).toBe("curl http://localhost:3000/health");
+    expect(screen.getByTestId("stop-why").textContent).toMatch(/uses the network in a way the run does not allow on its own/);
+    expect(screen.getByTestId("stop-like").textContent).toBe("“Like this” covers: curl http://localhost:3000 in /work/admin");
+    // Deny first and focused, then once, like this, everything
+    expect(within(screen.getByTestId("stop-actions")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Deny, tell the agent no", "Allow once", "Allow like this for this session", "Allow everything this session…"]);
+  });
+
+  it("answers like this at once, and everything only after the second click", () => {
+    const answer = vi.fn();
+    render(() => <PermissionCard item={card()} onAnswer={answer} />);
+    fireEvent.click(screen.getByRole("button", { name: "Allow like this for this session" }));
+    expect(answer).toHaveBeenLastCalledWith("allowRun");
+    cleanup();
+    const second = vi.fn();
+    render(() => <PermissionCard item={card()} onAnswer={second} />);
+    fireEvent.click(screen.getByTestId("perm-all"));
+    expect(second).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, allow everything this session" }));
+    expect(second).toHaveBeenCalledWith("allowEverything", { confirmBroad: true });
+  });
+
+  it("offers no like-this button for a card that can be allowed once only", () => {
+    render(() => <PermissionCard item={card({ options: ["allowOnce", "allowEverything", "deny"], confirm: { kind: "command", rule: "exec.auto.unjudgeable", scope: "exec.auto.unjudgeable: kill $(lsof -t -i:3000)", repo: "/work/admin", onceOnly: true } })} onAnswer={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Allow like this for this session" })).toBeNull();
+    expect(screen.getByTestId("stop-why").textContent).toMatch(/cannot be checked in advance/);
+  });
+
+  it("names the role of a capped role and says the role's setting is not changed", () => {
+    render(() => (
+      <PermissionCard
+        item={card({ intent: { class: "write", tool: "Write", paths: ["/work/admin/a.ts"], summary: "Write a.ts", actor: { agentId: "s1", role: "helper" } }, confirm: { kind: "roleCap", rule: "role.read-only", scope: "role.read-only: helper: Write a.ts", repo: "/work/admin", role: "helper", like: { kind: "rolecap", head: ["write"], dir: "/work/admin", role: "helper" } } })}
+        onAnswer={() => {}}
+      />
+    ));
+    expect(screen.getByTestId("stop-ask").textContent).toMatch(/The role helper may not do this\. Allow it anyway\?/);
+    expect(screen.getByTestId("stop-why").textContent).toMatch(/Allowing overrides the role for this scope only; the role's setting is not changed/);
+  });
+
+  it("words what was allowed: once, like this, a standing grant, everything", () => {
+    const c = card().confirm!;
+    expect(stopDoneWording({ confirm: c, outcome: "allow", grant: "once", by: "user" })).toBe("You allowed a command once: curl http://localhost:3000/health");
+    expect(stopDoneWording({ confirm: c, outcome: "allow", grant: "like", by: "user" })).toBe("You allowed commands like this for this session: curl http://localhost:3000/health");
+    expect(stopDoneWording({ confirm: c, outcome: "allow", grant: "like", by: "saved" })).toBe("Ran curl http://localhost:3000/health under “like this”");
+    expect(stopDoneWording({ confirm: c, outcome: "allow", grant: "all", by: "saved" })).toBe("Allowed under “everything this session”: curl http://localhost:3000/health");
   });
 });

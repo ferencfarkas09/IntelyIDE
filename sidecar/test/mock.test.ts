@@ -282,7 +282,7 @@ describe('the mock honours the five modes', () => {
 
   it('offers allow_run (with the offer) only when the decision carries a sessionAllow', async () => {
     const offer = { kind: 'exec', scope: 'touch twice' } as const;
-    for (const [d, want] of [[{ decision: 'ask', by: 'roleDeny', sessionAllow: offer }, ['allow_once', 'allow_run', 'deny']], [{ decision: 'ask', by: 'roleDeny' }, ['allow_once', 'deny']]] as const) {
+    for (const [d, want] of [[{ decision: 'ask', by: 'roleDeny', sessionAllow: offer }, ['allow_once', 'allow_run', 'allow_all', 'deny']], [{ decision: 'ask', by: 'roleDeny' }, ['allow_once', 'allow_all', 'deny']]] as const) {
       const { s, out, guard } = await openAs('ask', 'bash-twice', { decide: async () => d as PolicyDecision });
       await turn(s, guard);
       await until(() => requests(out).length > 0);

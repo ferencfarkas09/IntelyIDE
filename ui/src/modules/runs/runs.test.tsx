@@ -88,11 +88,11 @@ describe("Needs-you inbox", () => {
     startAgentStore(createMockIpc("agent-permission", { delayScale: 0 }));
     await until(() => inbox().length === 1, "first request");
     render(() => <NeedsYouInbox />);
-    expect(screen.getByText(/Always in this session: allows file edits inside this run's folders/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Allow always in this session" }));
+    expect(screen.getByText(/Like this for this session: allows file edits inside this run's folders/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Allow like this for this session" }));
     await until(() => inbox().length === 1 && inbox()[0].key !== "", "second request");
     // The command of the second request cannot be allowed for the session: the card offers Allow once only.
-    expect(screen.queryByRole("button", { name: "Allow always in this session" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow like this for this session" })).toBeNull();
     expect(screen.getByText(/can only be allowed once/)).toBeTruthy();
   });
 

@@ -367,6 +367,8 @@ struct Undo {
     mode: Option<PermissionMode>,
     /// The grant of a confirmable stop that was pushed into the run's context.
     stop_grant: Option<StopGrant>,
+    /// "Allow everything for this session" was switched on by this answer.
+    accept_all: bool,
 }
 
 #[derive(Clone)]
@@ -1002,7 +1004,12 @@ impl AgentHost {
             run.ctx.strict_jail = new != PermissionMode::Bypass;
             run.meta.permission = new;
             run.rules_epoch += 1;
+            // a mode switch ends "Allow everything": the person picked how the run asks again
+            let was_all = std::mem::replace(&mut run.ctx.accept_all, false);
             let meta = run.meta.clone();
+            if was_all {
+                inner.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: false }]);
+            }
             if sc.is_none() {
                 // no session behind it (idle reaper, stopped): one event records it, the next open_session reads meta.permission
                 inner.synthesize(&mut st, agent_id, vec![mode_info(new, ModeChangeReason::User)]);
@@ -1130,9 +1137,17 @@ impl AgentHost {
             if confirm_card.is_some() && !extra.on_computer && allowing {
                 return Err(err("answerOnComputer", "this stop is allowed only by a click in the main window of the IDE on your computer: open the IDE there (a phone cannot answer it)"));
             }
+            // "Allow everything for this session" is given on this computer only, and only after its second click
+            if decision == PermissionDecision::AllowEverything && !extra.on_computer {
+                return Err(err("answerOnComputer", "allowing everything for the session is done in the main window of the IDE on your computer"));
+            }
+            if decision == PermissionDecision::AllowEverything && !extra.confirm_broad {
+                return Err(err("confirmationRequired", "allowing everything for the session needs a second confirmation: the agent can then run, write, fetch and read secret files of the run without asking, until you press Stop"));
+            }
             let wanted = match decision {
                 PermissionDecision::AllowOnce => PermissionOption::AllowOnce,
                 PermissionDecision::AllowRun => PermissionOption::AllowRun,
+                PermissionDecision::AllowEverything => PermissionOption::AllowAll,
                 PermissionDecision::Deny => PermissionOption::Deny,
                 PermissionDecision::AllowAlways => return Err(err("optionNotOffered", "saved rules per role and repository are not available yet")),
             };
@@ -1177,7 +1192,20 @@ impl AgentHost {
                 let repo_id = run.meta.repos.first().map(|r| r.id.clone());
                 let mut body_mode = None;
                 let mut grant_scope = None;
-                if let (Some(card), true) = (&confirm_card, allowing) {
+                if decision == PermissionDecision::AllowEverything {
+                    if run.meta.location.is_some() {
+                        return Err(err("notOnServer", "a stop is not lifted for a run on a server yet"));
+                    }
+                    if run.ctx.mode == PermissionMode::ReadOnly {
+                        return Err(err("optionNotOffered", "plan mode does not allow everything"));
+                    }
+                    // the yes reaches this card too: its own question is answered by the flag (the rules judge the call again with it)
+                    if !run.ctx.accept_all {
+                        run.ctx.accept_all = true;
+                        undo.accept_all = true;
+                    }
+                    grant_scope = Some(StopGrantScope::All);
+                } else if let (Some(card), true) = (&confirm_card, allowing) {
                     if run.meta.location.is_some() {
                         return Err(err("notOnServer", "a stop is not lifted for a run on a server yet"));
                     }
@@ -1233,6 +1261,7 @@ impl AgentHost {
                         run.ctx.strict_jail = target != PermissionMode::Bypass;
                         run.meta.permission = target;
                         run.rules_epoch += 1;
+                        run.ctx.accept_all = false;
                         undo.mode = Some(current);
                         run.mode_busy = true;
                     }
@@ -1298,6 +1327,9 @@ impl AgentHost {
                             if let Some(g) = &undo.stop_grant {
                                 run.ctx.stop_grants.retain(|x| x != g);
                             }
+                            if undo.accept_all {
+                                run.ctx.accept_all = false;
+                            }
                             if let Some(old) = undo.mode {
                                 run.ctx.mode = old;
                                 run.ctx.strict_jail = old != PermissionMode::Bypass;
@@ -1319,9 +1351,26 @@ impl AgentHost {
                     }
                     return Err(err("sidecarUnavailable", "the agent process did not take the answer"));
                 }
+                if undo.accept_all {
+                    let mut st = lock(&inner.state);
+                    inner.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: true }]);
+                }
                 Ok(())
             }
         }
+    }
+
+    /// The revoke on the run header: "Allow everything for this session" ends now (the "once" and "like this" answers stay until Stop). Any
+    /// window may take the yes back. `Ok(false)` = it was not on.
+    pub fn revoke_accept_all(&self, agent_id: &str) -> Result<bool, EngineError> {
+        let inner = &self.inner;
+        let mut st = lock(&inner.state);
+        let run = st.agents.get_mut(agent_id).ok_or_else(|| unknown_agent(agent_id))?;
+        let was = std::mem::replace(&mut run.ctx.accept_all, false);
+        if was {
+            inner.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: false }]);
+        }
+        Ok(was)
     }
 
     /// The answer to a card, given in the IDE's main window on this computer: the only way a card of a confirmable stop is lifted. Plain
@@ -2176,22 +2225,30 @@ impl Inner {
         let base = if card.kind == ConfirmKind::CliPrompt { cli_prompt_intent(intent, &card.scope) } else { intent.clone() };
         // (judged as the real tool call: the grants of the earlier cards of the same call apply, so the next stop of a command is the one that is offered)
         let fresh = rejudge(&run.ctx, agent_id, tool_id, &run.meta.provider, &base);
+        let like_card = matches!(card.kind, ConfirmKind::Command | ConfirmKind::Tool | ConfirmKind::RoleCap);
+        let run_scope = if like_card { StopGrantScope::Like } else { StopGrantScope::Run };
         // another answer got there first (a grant for the run now lifts this very stop): the click is a yes and there is nothing left to grant
         if fresh.decision == Decision::Allow && matches!(decision, PermissionDecision::AllowOnce | PermissionDecision::AllowRun) {
-            return Ok((None, if decision == PermissionDecision::AllowOnce { StopGrantScope::Once } else { StopGrantScope::Run }));
+            return Ok((None, if decision == PermissionDecision::AllowOnce { StopGrantScope::Once } else { run_scope }));
         }
-        let offer = fresh.confirm.filter(|_| fresh.decision == Decision::Deny && fresh.by == DecidedBy::HardStop);
+        // (a refusal the person may be asked about: a hard stop of tier 2, or a refusal of Automatic, a tool, a capped role)
+        let offer = fresh.confirm.filter(|_| fresh.decision == Decision::Deny);
         // the thing the person saw must be the thing that is granted: a file swapped for a link, or a name that now leads elsewhere, is a new question
-        let Some(offer) = offer.filter(|o| o.kind == card.kind && o.scope == card.scope) else {
+        let Some(offer) = offer.filter(|o| o.kind == card.kind && o.scope == card.scope && o.like == card.like) else {
             return Err(err("rulesMoved", "the rules no longer offer to allow this; the request was refused. Ask again if it still applies"));
         };
-        if decision == PermissionDecision::AllowRun && offer.once_only && offer.kind != ConfirmKind::CliPrompt {
+        if decision == PermissionDecision::AllowRun && like_card && offer.like.is_none() {
+            return Err(err("optionNotOffered", "this card can be allowed once only: what makes another call alike cannot be said safely for it"));
+        }
+        if decision == PermissionDecision::AllowRun && offer.once_only && !like_card && offer.kind != ConfirmKind::CliPrompt {
             return Err(err("runWideNotAllowed", "allowing all secret files is not offered when the run's folder is the home folder or above it; allow this one file once"));
         }
         let (grant, scope) = match decision {
-            PermissionDecision::AllowOnce => (StopGrant { kind: offer.kind, scope: offer.scope.clone(), tool_id: Some(tool_id.to_string()) }, StopGrantScope::Once),
+            PermissionDecision::AllowOnce => (StopGrant { kind: offer.kind, scope: offer.scope.clone(), tool_id: Some(tool_id.to_string()), like: None }, StopGrantScope::Once),
+            // "like this for this session": the pattern the rules derived (never the card's own text)
+            PermissionDecision::AllowRun if like_card => (StopGrant { kind: offer.kind, scope: String::new(), tool_id: None, like: offer.like.clone() }, StopGrantScope::Like),
             // "for this run": every secret of the kind inside the run's folders (the card says so), but a CLI prompt only for this exact reason
-            PermissionDecision::AllowRun => (StopGrant { kind: offer.kind, scope: if offer.kind == ConfirmKind::CliPrompt { offer.scope.clone() } else { ALL_OF_KIND.to_string() }, tool_id: None }, StopGrantScope::Run),
+            PermissionDecision::AllowRun => (StopGrant { kind: offer.kind, scope: if offer.kind == ConfirmKind::CliPrompt { offer.scope.clone() } else { ALL_OF_KIND.to_string() }, tool_id: None, like: None }, StopGrantScope::Run),
             _ => return Err(err("invalidAnswer", "nothing to grant for that answer")),
         };
         // "once" grants name a tool call and are useless after it; the list keeps the newest few
@@ -2547,10 +2604,13 @@ impl Inner {
         let (sc, lease, tracker) = {
             let mut st = lock(&self.state);
             let Ok(sc) = self.live_sidecar(&st, agent_id) else { return Ok(()) };
+            // Stop ends what the person allowed for the session (once, like this, for this run, everything): the next one asks again. An ordinary
+            // follow-up message in the same live session keeps it; a hard cancel, an idle reclaim and a closed session clear it too (`Run::end_session`).
+            let was_all = st.agents.get_mut(agent_id).ok_or_else(|| unknown_agent(agent_id))?.clear_session_grants();
+            if was_all {
+                self.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: false }]);
+            }
             let run = st.agents.get_mut(agent_id).ok_or_else(|| unknown_agent(agent_id))?;
-            // Stop ends what the person allowed for the run (a grant of a confirmable stop): the next secret asks again. An ordinary follow-up
-            // message in the same live session keeps it; a hard cancel, an idle reclaim and a closed session clear it too (`Run::end_session`).
-            run.ctx.stop_grants.clear();
             // Stop must reach whatever is still waiting on the person (an approval card) even when no turn is open any more.
             let waiting = !run.state.perms.is_empty() || !run.state.questions.is_empty();
             if (!run.state.turn_open && !waiting) || run.cancel.is_some() {

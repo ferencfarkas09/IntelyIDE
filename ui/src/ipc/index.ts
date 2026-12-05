@@ -87,6 +87,8 @@ export interface Ipc extends IpcNamespaces {
   agentSend(agentId: string, text: string, attachments?: AgentAttachment[], files?: FileSelection): Promise<void>;
   /** Ends the turn with `turn.end(cancelled)`. */
   agentInterrupt(agentId: string): Promise<void>;
+  /** The revoke on the run header: "Allow everything for this session" ends now. Resolves `true` when it was on. */
+  agentRevokeAcceptAll(agentId: string): Promise<boolean>;
   /**
    * Adds a note to the turn that is running: for the subagent started by the `Agent` call `parentToolId`, or for the lead when it is absent.
    * The agent reads it with its next tool call; `note` events report queued, delivered or dropped. Resolves with the note id; rejects with

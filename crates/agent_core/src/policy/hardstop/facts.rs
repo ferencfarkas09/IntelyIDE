@@ -942,8 +942,9 @@ fn looks_remote(t: &str) -> bool {
     t.split_once(':').is_some_and(|(host, _)| !host.is_empty() && !host.contains('/'))
 }
 
-/// `ps` flags that print the environment on macOS: an `e` or `E` in a flag cluster, with or without a leading dash (`ps eww`,
-/// `ps auxe`, `ps -E`, `ps -ef`, `ps -eo ...`); the values of `-p`, `-o`, `-u` ... are not flags.
+/// `ps` flags that print the environment: an `E` in a dashed flag cluster (`ps -E`, `ps -eE`), or an `e` or `E` in a BSD-style cluster
+/// without a dash (`ps eww`, `ps auxe`). A dashed `-e` lists every process on macOS and Linux (`ps -ef`, `ps -eo pid,comm`) and is not one.
+/// The values of `-p`, `-o`, `-u` ... are not flags.
 fn ps_prints_environment(rest: &[Word]) -> bool {
     const VALUE_FLAGS: &[char] = &['p', 'o', 'u', 'U', 'g', 'G', 't', 'C', 'O', 's', 'D'];
     let mut skip_next = false;
@@ -959,7 +960,8 @@ fn ps_prints_environment(rest: &[Word]) -> bool {
         }
         if let Some(group) = t.strip_prefix('-').filter(|g| !g.is_empty() && !g.starts_with('-')) {
             for (i, c) in group.char_indices() {
-                if c == 'e' || c == 'E' {
+                // a dashed `-e` lists every process (macOS: identical to `-A`; Linux: all processes); `-E` adds the environment
+                if c == 'E' {
                     return true;
                 }
                 if VALUE_FLAGS.contains(&c) {

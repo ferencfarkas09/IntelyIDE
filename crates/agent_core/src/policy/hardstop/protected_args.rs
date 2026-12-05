@@ -13,7 +13,7 @@ use super::{base_name, paths, Walker, Word};
 const READERS: &[&str] = &[
     "cat", "head", "tail", "less", "more", "ls", "wc", "grep", "egrep", "fgrep", "rg", "diff", "cmp", "file", "stat", "tree", "du", "bat", "echo", "printf",
     "realpath", "dirname", "basename", "readlink", "shasum", "md5", "md5sum", "sha256sum", "cksum", "hexdump", "od", "strings", "nl", "pwd", "which", "test", "[",
-    "true", "false", "cd", "pushd", "popd", "cut", "tr", "tac", "rev", "column", "uname", "whoami",
+    "true", "false", "cd", "pushd", "popd", "cut", "tr", "tac", "rev", "column", "uname", "whoami", "jq",
 ];
 
 /// Programs that run a script given as an argument; their code-like arguments are scanned token by token.
@@ -133,6 +133,9 @@ impl<'a> Walker<'a> {
         let p = paths::resolve(&self.cwd, cand, self.jail.home.as_deref());
         match if mention { self.jail.mention_protected_reason(&p) } else { self.jail.protected_reason(&p) } {
             Some(why) => {
+                if self.lockfile_op(why, &p, cand) {
+                    return false;
+                }
                 let name = if base.is_empty() { base_name(cand) } else { base.to_string() };
                 let hint = if why == ".env*" && self.jail.file_tool_hint_ok("fs.protected-arg", &p, true) { USE_EDIT_TOOL } else { "" };
                 self.stop("fs.protected-arg", &format!("{name} names {why} ({cand}); only the human edits it{hint}"));

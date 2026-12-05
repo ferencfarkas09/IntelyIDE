@@ -278,7 +278,8 @@ describe("permission modes (spec 4.6, 4.7)", () => {
     const req = sample.find((e) => e.kind === "permission.request" && e.sessionAllow);
     if (req?.kind !== "permission.request") throw new Error("no sample with a sessionAllow");
     expect(req.options).toEqual(["allow_once", "allow_run", "deny"]);
-    expect(req.sessionAllow).toEqual({ kind: "exec", scope: "git status" });
+    expect(req.sessionAllow).toMatchObject({ kind: "exec", scope: "git status" });
+    expect(req.sessionAllow?.like ?? null).toBeNull();
     expect(parseAgentEvent(req)).toEqual(req);
   });
 

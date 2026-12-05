@@ -103,6 +103,12 @@ export class ToolGate {
   private overrideTold = new Set<string>();
   /** Tool calls the hook sent to `canUseTool` for a tier-2 card, and those whose card was answered yes: a call in the first set and not the second that ran anyway is a breach. */
   private askedByHook = new Map<string, string>();
+  /**
+   * Tool calls a person let through (a card answered yes, or a standing grant of the session lifted a refusal): the Claude CLI's own prompts
+   * for such a call are answered as in Bypass (only its sensitive-file prompt stays refused), because the person already said yes to what the
+   * CLI asks about (a path outside the run's folders, a substitution). Bounded like the other per-call sets.
+   */
+  private liftedByPerson = new Set<string>();
   private confirmedTools = new Set<string>();
   /** agent_id -> agent_type of the sub-agents in flight (SubagentStart adds, SubagentStop removes). */
   private agentTypes = new Map<string, string>();
@@ -321,6 +327,7 @@ export class ToolGate {
       }
     }
     d = this.unattendedGuard(d);
+    if (d.decision === 'allow' && d.usedGrants?.length) this.markLifted(toolId);
     // (an Ask too: in Ask mode a lifted stop is followed by the mode's own question, and the lift is still logged)
     if ((d.decision === 'allow' || d.decision === 'ask') && d.usedGrants?.length) this.auditOverrides(toolId, intent, d);
     this.decisions.set(toolId, { d, epoch, intent });
@@ -387,7 +394,7 @@ export class ToolGate {
     const d = await this.decide(toolId, input.tool_name, input.tool_input, actor);
     // A tier-2 stop (a secret file of the project, ...) is not refused here: the CLI is made to ask, and `canUseTool` puts the card to the
     // person. The refusal stays the verdict unless the person allows it, and every path that does not reach `canUseTool` stays a refusal.
-    if (d.decision === 'deny' && d.confirm && d.by === 'hardStop') {
+    if (d.decision === 'deny' && d.confirm) {
       this.askedByHook.set(toolId, input.tool_name);
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' } };
     }
@@ -423,10 +430,11 @@ export class ToolGate {
     }
     const actor = this.actorFor(o.agentID, o.agentID ? this.agentTypes.get(o.agentID) : undefined, toolId);
     let d = await this.decide(toolId, toolName, input, actor);
-    if (d.decision === 'deny' && d.confirm && d.by === 'hardStop') {
+    if (d.decision === 'deny' && d.confirm) {
       const asked = await this.confirmStops(toolId, toolName, input, o.signal, actor, d);
       if ('refused' in asked) return asked.refused;
       d = asked.d;
+      if (d.decision !== 'deny') this.markLifted(toolId);
     }
     if (d.decision === 'deny') {
       this.audit(toolId, toolName, input, d, actor);
@@ -458,8 +466,10 @@ export class ToolGate {
    * names the reason, and say so once per session and reason. Ask, Edit and Plan are untouched: a person answers there.
    */
   private async refuseCliPrompt(toolId: string, toolName: string, input: Record<string, unknown>, o: Parameters<CanUseTool>[2], actor?: Actor): Promise<{ behavior: 'deny'; message: string } | null> {
-    const mode = this.o.mode();
-    if (!isUnattended(mode)) return null;
+    const runMode = this.o.mode();
+    if (!isUnattended(runMode)) return null;
+    // a call a person let through: the CLI's prompts about it are answered as in Bypass (its sensitive-file prompt stays a refusal)
+    const mode = this.liftedByPerson.has(toolId) ? 'bypass' : runMode;
     const verdict = judgeCliPrompt({ mode, reason: o.decisionReason, blockedPath: o.blockedPath, intentPaths: this.decisions.get(toolId)?.intent.paths ?? undefined, cwd: this.o.cwd, runDirs: this.o.runDirs, command: toolName === 'Bash' && typeof input.command === 'string' ? input.command : undefined });
     if (!verdict) return null;
     // The CLI's own prompt is a tier-2 stop unless its reason is on the never list (Rust decides: `cli.prompt-denied`). A grant the person gave
@@ -471,7 +481,7 @@ export class ToolGate {
       if (ask.usedGrants?.length) this.auditOverrides(toolId, base, ask);
       return null;
     }
-    if (ask.decision === 'deny' && ask.confirm && ask.by === 'hardStop') {
+    if (ask.decision === 'deny' && ask.confirm) {
       const answered = await this.askConfirm(toolId, base, o.signal, ask, 0);
       if (answered.outcome === 'allow') return null;
       this.o.denied.add(toolId);
@@ -485,6 +495,11 @@ export class ToolGate {
     const refused: PolicyDecision = { decision: 'deny', by: 'hardStop', reason: message, rule: 'cli.prompt-denied' };
     this.audit(toolId, toolName, input, refused, actor);
     return { behavior: 'deny', message: this.denyText(refused) };
+  }
+
+  private markLifted(toolId: string): void {
+    this.liftedByPerson.add(toolId);
+    if (this.liftedByPerson.size > 512) this.liftedByPerson.delete(this.liftedByPerson.keys().next().value as string);
   }
 
   /** A question to Rust that is not the tool call itself (the CLI-prompt pseudo tool): fails closed like `decide`. */
@@ -518,7 +533,7 @@ export class ToolGate {
   private async confirmStops(toolId: string, toolName: string, input: Record<string, unknown>, signal: AbortSignal, actor: Actor | undefined, first: PolicyDecision): Promise<{ d: PolicyDecision } | { refused: { behavior: 'deny'; message: string } }> {
     let d = first;
     const base = intentFor(toolName, input, undefined, actor);
-    for (let round = 0; round < MAX_CONFIRM_ROUNDS && d.decision === 'deny' && d.confirm && d.by === 'hardStop'; round++) {
+    for (let round = 0; round < MAX_CONFIRM_ROUNDS && d.decision === 'deny' && d.confirm; round++) {
       const a = await this.askConfirm(toolId, base, signal, d, round);
       if (a.outcome !== 'allow') {
         this.o.denied.add(toolId);

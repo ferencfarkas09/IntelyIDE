@@ -10,6 +10,7 @@
     "tool.result",
     "permission.request",
     "permission.resolved",
+    "permission.grants",
     "question.request",
     "plan",
     "note",
@@ -104,6 +105,18 @@
       {
         "rule": "fs.protected",
         "variant": "a `.env` file inside a folder of the run, edited with the Edit, Write, MultiEdit or NotebookEdit tool"
+      },
+      {
+        "rule": "fs.protected",
+        "variant": "a lockfile inside a folder of the run deleted with `rm` or `unlink` (the package manager writes it again)"
+      },
+      {
+        "rule": "fs.protected-arg",
+        "variant": "a lockfile inside a folder of the run restored with `git checkout` or `git restore`"
+      },
+      {
+        "rule": "fs.outside-jail",
+        "variant": "a file tool's write outside the run's folders, where a card can be raised"
       },
       {
         "rule": "cli.prompt-denied",

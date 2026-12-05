@@ -292,3 +292,17 @@ describe("<RunHeader> compact pane", () => {
     expect(screen.getByRole("note").getAttribute("aria-label")).toMatch(/^Enforcement: /);
   });
 });
+
+describe("<RunHeader> accepting everything", () => {
+  it("shows the chip only while everything is allowed, and the revoke takes it back", async () => {
+    const { unmount } = show(row({}));
+    expect(screen.queryByTestId("accept-all-chip")).toBeNull();
+    unmount();
+    const spy = vi.spyOn(ipc, "agentRevokeAcceptAll").mockResolvedValue(true);
+    show(row({ acceptAll: true, status: "running", permission: "automatic" }));
+    const chip = screen.getByTestId("accept-all-chip");
+    expect(chip.textContent).toContain("Accepting everything this session");
+    fireEvent.click(screen.getByRole("button", { name: "Stop accepting everything" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("a1"));
+  });
+});

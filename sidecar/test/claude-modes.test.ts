@@ -256,7 +256,7 @@ describe('setPermission, the live switch (S-4)', () => {
     mode = 'ask'; await s.setPermission('ask');
     void can('Bash', { command: 'make' }, 'sw2');
     await tick();
-    expect(kinds(out, 'permission.request').filter((e) => e.reqId === 'perm-sw2').at(-1)).toMatchObject({ options: ['allow_once', 'deny'] });
+    expect(kinds(out, 'permission.request').filter((e) => e.reqId === 'perm-sw2').at(-1)).toMatchObject({ options: ['allow_once', 'allow_all', 'deny'] });
     await s.close();
   });
 

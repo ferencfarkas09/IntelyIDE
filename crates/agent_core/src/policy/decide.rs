@@ -11,10 +11,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::confirm::{ConfirmOffer, StopGrant, UsedGrant};
-use super::autoallow::{automatic_refusal, is_low_risk_read, is_private_host, net_auto_check, url_host};
+use super::askable::{exec_like, file_like, lockfile_like, mentions_secret, name_like, net_like};
+use super::confirm::{ConfirmKind, ConfirmOffer, LikePattern, StopGrant, UsedGrant};
+use super::autoallow::{automatic_refusals, is_low_risk_read, is_private_host, net_auto_check, url_host};
 use super::fsview::{self, FsView};
-use super::hardstop::{analyze, analyze_argv, raw_text_stop, Analysis};
+use super::hardstop::{analyze_argv_split, analyze_split, raw_text_stop, Analysis};
 use super::intent::{mcp_candidate, Actor, PolicyRequest, ToolClass, ToolIntent, MCP_RESOURCE_TOOLS};
 use super::paths::{canonical_lossy, Jail};
 use super::session_allow::{exec_offer, saved_exec_allows};
@@ -38,6 +39,8 @@ wire_enums! {
         Write,
         /// A run may message one other run: the scope is that run's id.
         Peer,
+        /// "Allow like this for this session": the offer's `like` pattern (a command head in a folder, a folder outside the run's folders).
+        Like,
     }
 }
 
@@ -74,8 +77,14 @@ wire_types! {
     #[serde(rename_all = "camelCase")]
     pub struct SessionAllowOffer {
         pub kind: SessionAllowKind,
-        /// exec: the argv prefix joined by one space (`git status`); net: the host; mcp: `server.tool`; write: empty.
+        /// exec: the argv prefix joined by one space (`git status`); net: the host; mcp: `server.tool`; write: empty; like: the pattern's
+        /// head words joined by one space.
         pub scope: String,
+        /// The kind `like`: the exact pattern (the card shows it; the host derives its own at the click).
+        #[serde(default)]
+        #[cfg_attr(not(feature = "specta"), serde(skip_serializing_if = "Option::is_none"))]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub like: Option<LikePattern>,
     }
 }
 
@@ -91,6 +100,8 @@ pub enum SavedAllow {
     WriteInside,
     /// The run may send peer messages to this one run (`peer_send`), saved for this run only.
     PeerSend { target: String },
+    /// "Allow like this for this session" on an ordinary card: a later call whose pattern this one covers (`LikePattern::covers`).
+    Like { pattern: LikePattern },
 }
 
 /// What the broker knows about one agent: its role and where it may work. Held by Rust, never sent over the wire.
@@ -168,6 +179,11 @@ pub struct PolicyContext {
     /// "use the Read tool" (otherwise the refusal text is the one without a card).
     #[serde(default)]
     pub stops_askable: bool,
+    /// "Allow everything for this session": every card and every question of the run is answered yes, except the hard stops (tier 1) and a
+    /// secret card that is offered "once" only. Put here by the host on a second click in the IDE's main window; cleared by Stop, the end of
+    /// the session, a mode switch and the revoke on the run header. Never read from a tool input, never persisted.
+    #[serde(default)]
+    pub accept_all: bool,
     /// The file system the run's files live on: `None` = this machine. For a run on a remote server it answers from the server (see
     /// `policy::fsview`); `decide` judges every path, glob and script against it. Not part of the wire form.
     #[serde(skip)]
@@ -176,7 +192,7 @@ pub struct PolicyContext {
 
 impl std::fmt::Debug for PolicyContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { mode, cwd, add_dirs, home, role_deny, subagents, mcp_servers, saved, state_dir, strict_jail, scratch_dirs, delegates, delegation_cap, delegation_used, saved_by_role, plan_dir, mcp_tools, mcp_code_paths, peer_mode, ultracode, stop_grants, stops_askable, fs } = self;
+        let Self { mode, cwd, add_dirs, home, role_deny, subagents, mcp_servers, saved, state_dir, strict_jail, scratch_dirs, delegates, delegation_cap, delegation_used, saved_by_role, plan_dir, mcp_tools, mcp_code_paths, peer_mode, ultracode, stop_grants, stops_askable, accept_all, fs } = self;
         f.debug_struct("PolicyContext")
             .field("mode", mode)
             .field("cwd", cwd)
@@ -200,6 +216,7 @@ impl std::fmt::Debug for PolicyContext {
             .field("ultracode", ultracode)
             .field("stop_grants", stop_grants)
             .field("stops_askable", stops_askable)
+            .field("accept_all", accept_all)
             .field("fs", &fs.as_ref().map(|_| "FsView"))
             .finish()
     }
@@ -207,14 +224,14 @@ impl std::fmt::Debug for PolicyContext {
 
 impl PartialEq for PolicyContext {
     fn eq(&self, other: &Self) -> bool {
-        let Self { mode, cwd, add_dirs, home, role_deny, subagents, mcp_servers, saved, state_dir, strict_jail, scratch_dirs, delegates, delegation_cap, delegation_used, saved_by_role, plan_dir, mcp_tools, mcp_code_paths, peer_mode, ultracode, stop_grants, stops_askable, fs } = self;
-        let Self { mode: o_mode, cwd: o_cwd, add_dirs: o_add_dirs, home: o_home, role_deny: o_role_deny, subagents: o_subagents, mcp_servers: o_mcp_servers, saved: o_saved, state_dir: o_state_dir, strict_jail: o_strict_jail, scratch_dirs: o_scratch_dirs, delegates: o_delegates, delegation_cap: o_delegation_cap, delegation_used: o_delegation_used, saved_by_role: o_saved_by_role, plan_dir: o_plan_dir, mcp_tools: o_mcp_tools, mcp_code_paths: o_mcp_code_paths, peer_mode: o_peer_mode, ultracode: o_ultracode, stop_grants: o_stop_grants, stops_askable: o_stops_askable, fs: o_fs } = other;
+        let Self { mode, cwd, add_dirs, home, role_deny, subagents, mcp_servers, saved, state_dir, strict_jail, scratch_dirs, delegates, delegation_cap, delegation_used, saved_by_role, plan_dir, mcp_tools, mcp_code_paths, peer_mode, ultracode, stop_grants, stops_askable, accept_all, fs } = self;
+        let Self { mode: o_mode, cwd: o_cwd, add_dirs: o_add_dirs, home: o_home, role_deny: o_role_deny, subagents: o_subagents, mcp_servers: o_mcp_servers, saved: o_saved, state_dir: o_state_dir, strict_jail: o_strict_jail, scratch_dirs: o_scratch_dirs, delegates: o_delegates, delegation_cap: o_delegation_cap, delegation_used: o_delegation_used, saved_by_role: o_saved_by_role, plan_dir: o_plan_dir, mcp_tools: o_mcp_tools, mcp_code_paths: o_mcp_code_paths, peer_mode: o_peer_mode, ultracode: o_ultracode, stop_grants: o_stop_grants, stops_askable: o_stops_askable, accept_all: o_accept_all, fs: o_fs } = other;
         let same_fs = match (fs, o_fs) {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         };
-        same_fs && mode == o_mode && cwd == o_cwd && add_dirs == o_add_dirs && home == o_home && role_deny == o_role_deny && subagents == o_subagents && mcp_servers == o_mcp_servers && saved == o_saved && state_dir == o_state_dir && strict_jail == o_strict_jail && scratch_dirs == o_scratch_dirs && delegates == o_delegates && delegation_cap == o_delegation_cap && delegation_used == o_delegation_used && saved_by_role == o_saved_by_role && plan_dir == o_plan_dir && mcp_tools == o_mcp_tools && mcp_code_paths == o_mcp_code_paths && peer_mode == o_peer_mode && ultracode == o_ultracode && stop_grants == o_stop_grants && stops_askable == o_stops_askable
+        same_fs && mode == o_mode && cwd == o_cwd && add_dirs == o_add_dirs && home == o_home && role_deny == o_role_deny && subagents == o_subagents && mcp_servers == o_mcp_servers && saved == o_saved && state_dir == o_state_dir && strict_jail == o_strict_jail && scratch_dirs == o_scratch_dirs && delegates == o_delegates && delegation_cap == o_delegation_cap && delegation_used == o_delegation_used && saved_by_role == o_saved_by_role && plan_dir == o_plan_dir && mcp_tools == o_mcp_tools && mcp_code_paths == o_mcp_code_paths && peer_mode == o_peer_mode && ultracode == o_ultracode && stop_grants == o_stop_grants && stops_askable == o_stops_askable && accept_all == o_accept_all
     }
 }
 
@@ -287,7 +304,7 @@ impl<'de> Deserialize<'de> for DelegationCounter {
 
 impl PolicyContext {
     pub fn new(mode: PermissionMode, cwd: impl Into<PathBuf>) -> Self {
-        Self { mode, cwd: cwd.into(), add_dirs: Vec::new(), home: None, role_deny: Vec::new(), subagents: Vec::new(), mcp_servers: Vec::new(), saved: Vec::new(), state_dir: None, strict_jail: false, scratch_dirs: Vec::new(), delegates: None, delegation_cap: DEFAULT_DELEGATION_CAP, delegation_used: DelegationCounter::default(), saved_by_role: BTreeMap::new(), plan_dir: None, mcp_tools: BTreeMap::new(), mcp_code_paths: Vec::new(), peer_mode: PeerMode::Ask, ultracode: false, stop_grants: Vec::new(), stops_askable: false, fs: None }
+        Self { mode, cwd: cwd.into(), add_dirs: Vec::new(), home: None, role_deny: Vec::new(), subagents: Vec::new(), mcp_servers: Vec::new(), saved: Vec::new(), state_dir: None, strict_jail: false, scratch_dirs: Vec::new(), delegates: None, delegation_cap: DEFAULT_DELEGATION_CAP, delegation_used: DelegationCounter::default(), saved_by_role: BTreeMap::new(), plan_dir: None, mcp_tools: BTreeMap::new(), mcp_code_paths: Vec::new(), peer_mode: PeerMode::Ask, ultracode: false, stop_grants: Vec::new(), stops_askable: false, accept_all: false, fs: None }
     }
 
     /// Judges the run's paths against `fs` (a remote server's files) instead of this machine's.
@@ -457,6 +474,7 @@ pub fn session_allow_for(ctx: &PolicyContext, intent: &ToolIntent) -> Option<(Sa
             }
             SessionAllowKind::Write => SavedAllow::WriteInside,
             SessionAllowKind::Peer => SavedAllow::PeerSend { target: offer.scope.clone() },
+            SessionAllowKind::Like => SavedAllow::Like { pattern: offer.like.clone()? },
         };
         Some((saved, offer))
     })
@@ -476,7 +494,9 @@ pub fn decide_with(ctx: &PolicyContext, req: &PolicyRequest, strict_background: 
     // every look at a file (symlinks, globs, scripts) goes to the run's own file system, on the thread that does the judging
     fsview::with_fs(ctx.fs.clone(), || {
         let (d, eff_mode) = judge(ctx, &req.intent, &req.tool_id, &req.provider, strict_background);
+        let d = accept_all_asks(ctx, &req.intent, &req.provider, eff_mode, d);
         let d = settle_unattended(ctx, eff_mode, d);
+        let d = capped_role(ctx, req, strict_background, d);
         // A look that could not be answered (the server did not reply, a listing was cut off) is not "the file is not there": a hard stop
         // may have been hidden by it. What the rules said about a tree seen in part is not trusted; a denial stands as it is.
         if d.decision != Decision::Deny && fsview::failed() {
@@ -486,6 +506,105 @@ pub fn decide_with(ctx: &PolicyContext, req: &PolicyRequest, strict_background: 
     })
 }
 
+/// "Allow everything for this session" answers an ordinary question (an `Ask` of Ask or Accept edits mode) with yes. Never in Plan, never for
+/// a read-only role (a ceiling, not a question), never for a message to another run (it has its own rule) or for leaving plan mode.
+fn accept_all_asks(ctx: &PolicyContext, intent: &ToolIntent, provider: &str, eff_mode: PermissionMode, d: PolicyDecision) -> PolicyDecision {
+    let rule = d.rule.clone().unwrap_or_default();
+    if d.decision != Decision::Ask || !ctx.accept_all || !matches!(provider, "claude" | "mock") || ctx.mode == PermissionMode::ReadOnly || eff_mode == PermissionMode::ReadOnly || rule.starts_with("peer.") || rule == "other.exit-plan" {
+        return d;
+    }
+    // a command that names a secret file stays a question (`curl -d @.env ...` asks in Ask mode on main and keeps asking)
+    if intent.class == ToolClass::Exec {
+        let raw = intent.raw_command.clone().or_else(|| intent.argv.as_ref().map(|a| a.join(" "))).unwrap_or_default();
+        let jail = Jail::new(&ctx.cwd, &ctx.add_dirs, ctx.home.as_deref()).with_state_dir(ctx.state_dir.as_deref());
+        if mentions_secret(&raw, &jail) {
+            return d;
+        }
+    }
+    let kind = if intent.class == ToolClass::Exec { ConfirmKind::Command } else { ConfirmKind::Tool };
+    let offer = ConfirmOffer { kind, rule: rule.clone(), scope: d.reason.clone(), repo: canonical_lossy(&ctx.cwd).to_string_lossy().into_owned(), once_only: true, like: None, role: intent.actor.as_ref().map(|a| a.role.clone()) };
+    let mut used = d.used_grants.clone();
+    used.push(UsedGrant { offer, via: crate::events::types::StopGrantScope::All });
+    PolicyDecision { decision: Decision::Allow, by: DecidedBy::Saved, reason: format!("a person allowed everything for this session ({})", d.reason), used_grants: used, session_allow: None, ..d }
+}
+
+/// The refusals a read-only ceiling gives a call.
+const READ_ONLY_RULES: &[&str] = &["role.read-only", "delegate.read-only", "other.read-only"];
+
+/// A helper agent whose role is a repository role file without a set permission (`capped`) is held read-only in an unattended run. The
+/// owner's decision: a person may override that ceiling on a card, for one call, "like this" or with "Allow everything"; the role's
+/// setting is never edited. The call is judged again as if the role were not capped (hard stops first, as always); only when that judgement
+/// would allow it, or would itself ask, is the ceiling put to the person. Everything else keeps the read-only refusal.
+fn capped_role(ctx: &PolicyContext, req: &PolicyRequest, strict_background: bool, d: PolicyDecision) -> PolicyDecision {
+    let claude = matches!(req.provider.as_str(), "claude" | "mock");
+    let Some(actor) = req.intent.actor.as_ref() else { return d };
+    let capped = ctx.delegates.as_ref().and_then(|m| m.get(&actor.role)).is_some_and(|r| r.capped && r.mode != PermissionMode::ReadOnly);
+    if !claude || !capped || !ctx.mode.is_unattended() || d.decision != Decision::Deny || d.by != DecidedBy::RoleDeny || !d.rule.as_deref().is_some_and(|r| READ_ONLY_RULES.contains(&r)) {
+        return d;
+    }
+    let mut lifted = ctx.clone();
+    if let Some(r) = lifted.delegates.as_mut().and_then(|m| m.get_mut(&actor.role)) {
+        r.capped = false;
+    }
+    let (d2, m2) = judge(&lifted, &req.intent, &req.tool_id, &req.provider, strict_background);
+    let d2 = settle_unattended(&lifted, m2, d2);
+    let jail = Jail::new(&ctx.cwd, &ctx.add_dirs, ctx.home.as_deref())
+        .with_state_dir(ctx.state_dir.as_deref())
+        .with_mcp_code_paths(&ctx.mcp_code_paths)
+        .with_scratch(&ctx.scratch_dirs)
+        .with_grants(&ctx.stop_grants, &req.tool_id, ctx.stops_askable, true)
+        .with_accept_all(ctx.accept_all);
+    let like = role_cap_like(&req.intent, &jail, &actor.role);
+    let rule = d.rule.clone().unwrap_or_default();
+    let offer = ConfirmOffer {
+        kind: ConfirmKind::RoleCap,
+        rule: rule.clone(),
+        scope: format!("{rule}: {}: {}", actor.role, req.intent.summary),
+        repo: canonical_lossy(&ctx.cwd).to_string_lossy().into_owned(),
+        once_only: like.is_none(),
+        like,
+        role: Some(actor.role.clone()),
+    };
+    if jail.lift(&offer) {
+        let mut used = jail.take_used();
+        used.extend(d2.used_grants.iter().cloned());
+        return PolicyDecision { used_grants: if d2.decision == Decision::Deny { Vec::new() } else { used }, ..d2 };
+    }
+    if (d2.decision == Decision::Allow || d2.confirm.is_some()) && jail.askable() {
+        return PolicyDecision { confirm: Some(offer), ..d };
+    }
+    d
+}
+
+/// The "like this" pattern of a capped role's call: the role, and what the call is (a command head in a folder, a file tool's write in a
+/// run folder, a tool by name).
+fn role_cap_like(intent: &ToolIntent, jail: &Jail, role: &str) -> Option<LikePattern> {
+    let (head, dir) = match intent.class {
+        ToolClass::Exec => {
+            let a = match (&intent.raw_command, &intent.argv) {
+                (Some(raw), _) => analyze_split(raw, jail),
+                (None, Some(argv)) if !argv.is_empty() => analyze_argv_split(argv, jail),
+                _ => return None,
+            };
+            if a.hard_stop.is_some() || !a.lockfile_ops.is_empty() {
+                return None;
+            }
+            let p = exec_like(&a, jail, None)?;
+            (std::iter::once("exec".to_string()).chain(p.head).collect(), p.dir)
+        }
+        ToolClass::Write => {
+            let paths: Vec<PathBuf> = intent.paths.iter().map(|p| canonical_lossy(&jail.resolve(p))).collect();
+            let root = jail.root_of(paths.first()?)?.to_path_buf();
+            if !paths.iter().all(|p| p.starts_with(&root)) {
+                return None;
+            }
+            (vec!["write".to_string()], Some(root.to_string_lossy().into_owned()))
+        }
+        _ => (vec![format!("{:?}", intent.class).to_ascii_lowercase(), intent.tool.clone()?], None),
+    };
+    Some(LikePattern { kind: "rolecap".into(), head, dir, role: Some(role.to_string()) })
+}
+
 /// The verdict of the class rules and the mode the call was judged in.
 fn judge(ctx: &PolicyContext, intent: &ToolIntent, tool_id: &str, provider: &str, strict_background: bool) -> (PolicyDecision, PermissionMode) {
     // grants and offers exist for the Claude adapter only (its tools are the four file tools of the card): a raw intent that merely NAMES one of
@@ -493,7 +612,7 @@ fn judge(ctx: &PolicyContext, intent: &ToolIntent, tool_id: &str, provider: &str
     // (the mock adapter stands in for Claude in the demo and in the end-to-end tests, and runs no real tool)
     let claude = matches!(provider, "claude" | "mock");
     let grants: &[StopGrant] = if claude { &ctx.stop_grants } else { &[] };
-    let jail = Jail::new(&ctx.cwd, &ctx.add_dirs, ctx.home.as_deref()).with_state_dir(ctx.state_dir.as_deref()).with_mcp_code_paths(&ctx.mcp_code_paths).with_scratch(&ctx.scratch_dirs).with_grants(grants, tool_id, ctx.stops_askable && claude, claude);
+    let jail = Jail::new(&ctx.cwd, &ctx.add_dirs, ctx.home.as_deref()).with_state_dir(ctx.state_dir.as_deref()).with_mcp_code_paths(&ctx.mcp_code_paths).with_scratch(&ctx.scratch_dirs).with_grants(grants, tool_id, ctx.stops_askable && claude, claude).with_accept_all(ctx.accept_all && ctx.mode != PermissionMode::ReadOnly);
     let eff = effective(ctx, intent, strict_background);
     // what a shell refusal may say: the file tools it names must be usable by THIS caller (its role lists them, and an edit is not read-only)
     let tool_ok = |name: &str| denied_by_role_list(&eff, &ToolIntent::from_claude_tool(name, &serde_json::json!({ "file_path": "x" }))).is_none();
@@ -505,9 +624,9 @@ fn judge(ctx: &PolicyContext, intent: &ToolIntent, tool_id: &str, provider: &str
         ToolClass::Exec => decide_exec(&eff, intent, &jail),
         ToolClass::Write => decide_write(&eff, intent, &jail),
         ToolClass::Read => decide_read(&eff, intent, &jail),
-        ToolClass::Net => decide_net(&eff, intent),
+        ToolClass::Net => decide_net(&eff, intent, &jail),
         ToolClass::Mcp => decide_mcp(&eff, intent, &jail),
-        ToolClass::Other => decide_other(&eff, intent),
+        ToolClass::Other => decide_other(&eff, intent, &jail),
     };
     let used = jail.take_used();
     let d = if d.decision != Decision::Deny && !used.is_empty() { PolicyDecision { used_grants: used, ..d } } else { d };
@@ -560,6 +679,30 @@ fn ask_with_offer(rule: &str, reason: impl Into<String>, offer: Option<SessionAl
     PolicyDecision { session_allow: offer, ..ask(rule, reason) }
 }
 
+/// The role of the agent this call is judged for (absent = the lead): a "like this" pattern never reaches another role.
+fn role_of<'a>(eff: &Eff<'a>) -> Option<&'a str> {
+    eff.actor.map(|a| a.role.as_str())
+}
+
+/// A refusal a person may be asked about ("ask more, block less"): lifted when a person allowed it (once for this exact scope, a "like this"
+/// pattern that covers `like`, or "Allow everything"), otherwise the refusal with a card offer when a card can be raised, otherwise the
+/// refusal as it was. Never in Plan or for a read-only call (no write is offered there), never for another adapter. Every hard stop of the
+/// call was checked before this is reached.
+fn ask_or_refuse(eff: &Eff, jail: &Jail, refusal: PolicyDecision, kind: ConfirmKind, scope: String, like: Option<LikePattern>) -> PolicyDecision {
+    if eff.mode == PermissionMode::ReadOnly || !jail.grants_apply() {
+        return refusal;
+    }
+    let rule = refusal.rule.clone().unwrap_or_default();
+    let offer = ConfirmOffer { kind, rule: rule.clone(), scope, repo: canonical_lossy(&eff.ctx.cwd).to_string_lossy().into_owned(), once_only: like.is_none(), like, role: None };
+    if jail.lift(&offer) {
+        return verdict(Decision::Allow, DecidedBy::Saved, &rule, format!("a person allowed this: {}", refusal.reason));
+    }
+    if !jail.askable() {
+        return refusal;
+    }
+    PolicyDecision { confirm: Some(offer), ..refusal }
+}
+
 /// Where a plan notes file may live: the lead's `plan_dir` (spec GZ-3), canonical. `None` for a delegate or without a plan dir.
 fn plan_dir_of(eff: &Eff) -> Option<PathBuf> {
     if eff.actor.is_some() {
@@ -579,9 +722,14 @@ fn read_only_exec_reason(eff: &Eff, jail: &Jail) -> String {
 
 fn decide_exec(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
     let analysis: Option<Analysis> = match (&intent.raw_command, &intent.argv) {
-        (Some(raw), _) => Some(analyze(raw, jail)),
-        (None, Some(argv)) if !argv.is_empty() => Some(analyze_argv(argv, jail)),
+        (Some(raw), _) => Some(analyze_split(raw, jail)),
+        (None, Some(argv)) if !argv.is_empty() => Some(analyze_argv_split(argv, jail)),
         _ => None,
+    };
+    let command_text = match (&intent.raw_command, &intent.argv) {
+        (Some(raw), _) => raw.clone(),
+        (None, Some(argv)) => argv.join(" "),
+        _ => String::new(),
     };
     // A shell command is never lifted by a grant and never carries an offer: every form that names a secret file of the project stays refused
     // (the reason tells the agent to use the Read tool, where the person is asked). Only the file tools are a question (tier 2).
@@ -598,6 +746,25 @@ fn decide_exec(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
         if let Some(why) = raw_text_stop(&raw, jail) {
             return hard_stop("exec.raw-text", why);
         }
+    }
+    // A lockfile deleted or restored (tier 2): the only stop of the command left, every other one was checked above. A card in every mode
+    // but Plan; after a yes the mode's own rules still judge the rest of the command (Automatic may have its own question about it).
+    let mut asked = false;
+    if let Some(a) = analysis.as_ref().filter(|a| !a.lockfile_ops.is_empty()) {
+        let op = &a.lockfile_ops[0];
+        let rule = if op.program.starts_with("git") { "fs.protected-arg" } else { "fs.protected" };
+        let stop = hard_stop(rule, format!("{} names a lockfile ({}); the package manager writes it (commit, push and stage-all are done by the human in the IDE)", op.program, op.shown));
+        let scope = format!("{rule}: {}", a.lockfile_ops.iter().map(|o| format!("{} {}", o.program, o.path.display())).collect::<Vec<_>>().join(", "));
+        // (a role that may not run the command at all gets the hard stop, never a card: hard stop first, then the role; a command that names a
+        // secret file is never put to a person: the shell is not asked about a file)
+        if denied_by_role_list(eff, intent).is_some() || mentions_secret(&command_text, jail) {
+            return stop;
+        }
+        let d = ask_or_refuse(eff, jail, stop, ConfirmKind::Command, scope, lockfile_like(&a.lockfile_ops, jail, role_of(eff)));
+        if d.decision == Decision::Deny {
+            return d;
+        }
+        asked = true;
     }
     if let Some(d) = denied_by_role_list(eff, intent) {
         return d;
@@ -617,17 +784,32 @@ fn decide_exec(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
                 role_deny("role.read-only", read_only_exec_reason(eff, jail))
             }
         }
-        PermissionMode::Automatic => match automatic_refusal(&a, jail) {
-            Some(r) => role_deny(r.rule, r.reason),
-            None => allow("exec.auto", "this run works without asking; the command analysed cleanly and stays inside the run's folders"),
-        },
+        PermissionMode::Automatic => {
+            let refusals = automatic_refusals(&a, jail);
+            let Some(first) = refusals.first() else {
+                return allow("exec.auto", "this run works without asking; the command analysed cleanly and stays inside the run's folders");
+            };
+            // One card for every reason Automatic has: "once" is this exact command; "like this" only where the command can be read
+            // (never for a command that cannot be judged in advance, piped interpreter code or a risky script).
+            let unreadable = refusals.iter().any(|r| matches!(r.rule, "exec.auto.unjudgeable" | "exec.auto.inline-code" | "exec.auto.script-risk"));
+            let like = if unreadable { None } else { exec_like(&a, jail, role_of(eff)) };
+            let rules: Vec<&str> = refusals.iter().map(|r| r.rule).collect();
+            let scope = format!("{}: {command_text}", rules.join(","));
+            // a command that names a secret file (`curl -d @.env ...`) keeps the refusal: no card, no grant lifts it
+            if mentions_secret(&command_text, jail) {
+                return role_deny(first.rule, first.reason.clone());
+            }
+            ask_or_refuse(eff, jail, role_deny(first.rule, first.reason.clone()), ConfirmKind::Command, scope, like)
+        }
         PermissionMode::Bypass => allow("exec.bypass", "this run has no prompts and no folder boundary; hard stops still apply"),
-        PermissionMode::Ask | PermissionMode::Edit => decide_exec_attended(eff, &a, jail),
+        // a person just answered a card about this exact command: the mode's own question would be a second one
+        PermissionMode::Ask | PermissionMode::Edit if asked => verdict(Decision::Allow, DecidedBy::Saved, "fs.protected", "a person allowed this lockfile on a card"),
+        PermissionMode::Ask | PermissionMode::Edit => decide_exec_attended(eff, &a, jail, &command_text),
     }
 }
 
 /// Ask and Edit: the rules of the attended modes (unchanged in meaning; saved prefixes now need the whole command to be clean).
-fn decide_exec_attended(eff: &Eff, a: &Analysis, jail: &Jail) -> PolicyDecision {
+fn decide_exec_attended(eff: &Eff, a: &Analysis, jail: &Jail, command_text: &str) -> PolicyDecision {
     let scripts = if a.scripts.is_empty() { String::new() } else { format!(" [runs: {}]", a.scripts.join(" | ")) };
     if !a.issues.is_empty() {
         return ask("exec.unparseable", format!("cannot be judged statically: {}{scripts}", a.issues.join(", ")));
@@ -639,9 +821,18 @@ fn decide_exec_attended(eff: &Eff, a: &Analysis, jail: &Jail) -> PolicyDecision 
             format!("writes {}, which executes code when you commit, push, install, lint, test or build", a.exec_surface_writes.join(", ")),
         );
     }
+    // "Allow like this for this session": the same head in the same folder (a script's text is scanned for hard stops on every call)
+    let like = if mentions_secret(command_text, jail) { None } else { exec_like(a, jail, role_of(eff)) };
+    if let Some(p) = &like {
+        if eff.saved.iter().any(|s| matches!(s, SavedAllow::Like { pattern } if pattern.covers(p))) {
+            return verdict(Decision::Allow, DecidedBy::Saved, "exec.saved", "matches a command you allowed like this for the session");
+        }
+    }
+    let like_offer = like.map(|p| SessionAllowOffer { kind: SessionAllowKind::Like, scope: p.head.join(" "), like: Some(p) });
     if !a.scripts.is_empty() {
-        // The script text can change after a "yes", so it is never a saved allow; the card shows what it runs.
-        return ask("exec.script", format!("runs a script that contains no git write or protected path{scripts}"));
+        // The script text can change after a "yes": a saved prefix never covers it; a "like this" pattern does, and the text is scanned for
+        // hard stops again on every call. The card shows what it runs.
+        return ask_with_offer("exec.script", format!("runs a script that contains no git write or protected path{scripts}"), like_offer);
     }
     if saved_exec_allows(eff.saved, a, jail) {
         return verdict(Decision::Allow, DecidedBy::Saved, "exec.saved", "matches a saved command prefix");
@@ -649,7 +840,7 @@ fn decide_exec_attended(eff: &Eff, a: &Analysis, jail: &Jail) -> PolicyDecision 
     if eff.mode == PermissionMode::Edit && is_low_risk_read(a, jail) {
         return allow("exec.low-risk-read", "read-only command on workspace files");
     }
-    let offer = exec_offer(a, jail).map(|prefix| SessionAllowOffer { kind: SessionAllowKind::Exec, scope: prefix.join(" ") });
+    let offer = exec_offer(a, jail).map(|prefix| SessionAllowOffer { kind: SessionAllowKind::Exec, scope: prefix.join(" "), like: None }).or(like_offer);
     ask_with_offer("exec.ask", "commands need approval unless saved", offer)
 }
 
@@ -682,10 +873,16 @@ fn decide_write(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
     // Bypass has no folder boundary whatever `strict_jail` says; every other mode keeps it.
     let strict = eff.ctx.strict_jail && eff.ctx.mode != PermissionMode::Bypass;
     let inside = |p: &PathBuf| jail.contains(p) || (eff.mode == PermissionMode::Automatic && jail.in_scratch(p));
-    if strict {
-        if let Some(outside) = resolved.iter().find(|p| !inside(p)) {
-            return hard_stop("fs.outside-jail", format!("{} is outside the repositories of this run; agents write only inside them", outside.display()));
+    let file_tool = matches!(intent.tool.as_deref(), Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit"));
+    let outside: Vec<PathBuf> = resolved.iter().filter(|p| !inside(p)).cloned().collect();
+    if strict && !outside.is_empty() {
+        let stop = hard_stop("fs.outside-jail", format!("{} is outside the repositories of this run; agents write only inside them", outside[0].display()));
+        // a card for the file tools of the Claude adapter (tier 2): the person chooses the folder
+        if !file_tool || denied_by_role_list(eff, intent).is_some() {
+            return stop;
         }
+        let scope = format!("fs.outside-jail: {}", outside.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+        return ask_or_refuse(eff, jail, stop, ConfirmKind::Tool, scope, file_like(true, &outside, jail, role_of(eff)));
     }
     if let Some(d) = denied_by_role_list(eff, intent) {
         return d;
@@ -699,11 +896,15 @@ fn decide_write(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
             _ => ask("write.no-path", "no target path to judge"),
         };
     }
-    if let Some(outside) = resolved.iter().find(|p| !inside(p)) {
+    if let Some(first) = outside.first() {
         return match eff.mode {
-            PermissionMode::Automatic => role_deny("write.auto.outside", format!("{} is outside the run's folders; Automatic edits only inside them. The run's folders are: {}. Write inside one of them, or ask the user to switch to Bypass or to add the folder", outside.display(), jail.folders_hint())),
+            PermissionMode::Automatic => {
+                let refusal = role_deny("write.auto.outside", format!("{} is outside the run's folders; Automatic edits only inside them. The run's folders are: {}. Write inside one of them, or ask the user to switch to Bypass or to add the folder", first.display(), jail.folders_hint()));
+                let scope = format!("write.auto.outside: {}", outside.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+                ask_or_refuse(eff, jail, refusal, ConfirmKind::Tool, scope, file_like(true, &outside, jail, role_of(eff)))
+            }
             PermissionMode::Bypass => allow("write.bypass", "this run has no folder boundary"),
-            _ => ask("write.outside", format!("{} is outside the working directories", outside.display())),
+            _ => ask("write.outside", format!("{} is outside the working directories", first.display())),
         };
     }
     match eff.mode {
@@ -720,7 +921,7 @@ fn decide_write(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
     if eff.mode == PermissionMode::Edit {
         return allow("write.inside", "edit role writing inside the working directory");
     }
-    ask_with_offer("write.ask", "this role asks before every write", Some(SessionAllowOffer { kind: SessionAllowKind::Write, scope: String::new() }))
+    ask_with_offer("write.ask", "this role asks before every write", Some(SessionAllowOffer { kind: SessionAllowKind::Write, scope: String::new(), like: None }))
 }
 
 fn decide_read(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
@@ -756,18 +957,30 @@ fn decide_read(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
     if let Some(d) = denied_by_role_list(eff, intent) {
         return d;
     }
-    if let Some(outside) = resolved.iter().find(|p| !(jail.contains(p) || (eff.mode == PermissionMode::Automatic && jail.in_scratch(p)))) {
+    let outside_all: Vec<PathBuf> = resolved.iter().filter(|p| !(jail.contains(p) || (eff.mode == PermissionMode::Automatic && jail.in_scratch(p)))).cloned().collect();
+    if let Some(outside) = outside_all.first() {
+        let like = file_like(false, &outside_all, jail, role_of(eff));
         return match eff.mode {
-            PermissionMode::Automatic => role_deny("read.auto.outside", format!("{} is outside the run's folders; Automatic reads only inside them. The run's folders are: {}. Search each repository separately, or ask the user to switch to Bypass or to add the folder", outside.display(), jail.folders_hint())),
+            PermissionMode::Automatic => {
+                let refusal = role_deny("read.auto.outside", format!("{} is outside the run's folders; Automatic reads only inside them. The run's folders are: {}. Search each repository separately, or ask the user to switch to Bypass or to add the folder", outside.display(), jail.folders_hint()));
+                let scope = format!("read.auto.outside: {}", outside_all.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+                ask_or_refuse(eff, jail, refusal, ConfirmKind::Tool, scope, like)
+            }
             PermissionMode::Bypass => allow("read.bypass", "this run has no folder boundary"),
             _ if eff.mode == PermissionMode::ReadOnly => ask("read.outside", format!("{} is outside the working directories. The run's folders are: {}. Search each repository separately", outside.display(), jail.folders_hint())),
-            _ => ask("read.outside", format!("{} is outside the working directories", outside.display())),
+            _ => {
+                if like.as_ref().is_some_and(|p| eff.saved.iter().any(|s| matches!(s, SavedAllow::Like { pattern } if pattern.covers(p)))) {
+                    return verdict(Decision::Allow, DecidedBy::Saved, "read.saved", "reads in this folder are allowed like this for the session");
+                }
+                let offer = like.map(|p| SessionAllowOffer { kind: SessionAllowKind::Like, scope: p.dir.clone().unwrap_or_default(), like: Some(p) });
+                ask_with_offer("read.outside", format!("{} is outside the working directories", outside.display()), offer)
+            }
         };
     }
     allow("read.inside", "read inside the working directories")
 }
 
-fn decide_net(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
+fn decide_net(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
     if let Some(d) = denied_by_role_list(eff, intent) {
         return d;
     }
@@ -782,7 +995,17 @@ fn decide_net(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
         return if eff.ctx.mode == PermissionMode::Bypass { allow("net.bypass", "this run has no prompts") } else { decide_net_auto(intent) };
     }
     match eff.mode {
-        PermissionMode::Automatic => return decide_net_auto(intent),
+        PermissionMode::Automatic => {
+            let d = decide_net_auto(intent);
+            if d.decision != Decision::Deny {
+                return d;
+            }
+            let url = intent.url.clone().unwrap_or_default();
+            let rule = d.rule.clone().unwrap_or_default();
+            // an exfil-shaped URL is asked about once, never "like this"
+            let like = (rule != "net.auto.exfil-shape" && url_host(&url).is_some()).then(|| net_like(&url, role_of(eff)));
+            return ask_or_refuse(eff, jail, d, ConfirmKind::Tool, format!("{rule}: {url}"), like);
+        }
         PermissionMode::Bypass => return allow("net.bypass", "this run has no prompts"),
         _ => {}
     }
@@ -797,7 +1020,7 @@ fn decide_net(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
         return verdict(Decision::Allow, DecidedBy::Saved, "net.saved", format!("{host} is saved for this role"));
     }
     // Never offered for a private host, an IP literal or a bare name (spec 2.7).
-    let offer = (!read_only && !is_private_host(&host)).then(|| SessionAllowOffer { kind: SessionAllowKind::Net, scope: host.clone() });
+    let offer = (!read_only && !is_private_host(&host)).then(|| SessionAllowOffer { kind: SessionAllowKind::Net, scope: host.clone(), like: None });
     ask_with_offer("net.ask", format!("first request to {host}"), offer)
 }
 
@@ -882,7 +1105,7 @@ fn decide_mcp(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
             if eff.saved.iter().any(|s| matches!(s, SavedAllow::McpTool { server: s, tool: t } if s == server && t == tool)) {
                 return verdict(Decision::Allow, DecidedBy::Saved, "mcp.saved", format!("{server}.{tool} is saved for this session"));
             }
-            ask_with_offer("mcp.ask", format!("{server}.{tool} needs approval"), Some(SessionAllowOffer { kind: SessionAllowKind::Mcp, scope: format!("{server}.{tool}") }))
+            ask_with_offer("mcp.ask", format!("{server}.{tool} needs approval"), Some(SessionAllowOffer { kind: SessionAllowKind::Mcp, scope: format!("{server}.{tool}"), like: None }))
         }
         PermissionMode::Automatic => allow("mcp.auto", format!("{server}.{tool}: this run works without asking")),
         PermissionMode::Bypass => allow("mcp.bypass", format!("{server}.{tool}: this run has no prompts")),
@@ -923,7 +1146,7 @@ fn decide_peer(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
             if !target.is_empty() && eff.saved.iter().any(|s| matches!(s, SavedAllow::PeerSend { target: t } if *t == target)) {
                 return verdict(Decision::Allow, DecidedBy::Saved, "peer.saved", format!("messages to run {target} are allowed for this run"));
             }
-            let offer = (!target.is_empty()).then(|| SessionAllowOffer { kind: SessionAllowKind::Peer, scope: target.clone() });
+            let offer = (!target.is_empty()).then(|| SessionAllowOffer { kind: SessionAllowKind::Peer, scope: target.clone(), like: None });
             ask_with_offer("peer.ask", format!("let this run message run {target}?"), offer)
         }
         _ => role_deny("peer.unknown", "unknown peer tool"),
@@ -934,7 +1157,7 @@ fn decide_peer(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
 const MCP_MAX_ARG_CANDIDATES: usize = 256;
 
 /// The `Agent`/`Task` tool: neutralises its dangerous inputs and, when delegation is active, admits only the roles of this run.
-fn decide_spawn(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
+fn decide_spawn(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
     let name = intent.tool.as_deref().unwrap_or("Agent");
     // A worktree or remote environment: never, in any run.
     if intent.isolation.as_deref().is_some_and(|i| !i.is_empty()) {
@@ -959,7 +1182,12 @@ fn decide_spawn(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
         return match intent.subagent_type.as_deref() {
             Some(t) if eff.ctx.subagents.iter().any(|s| s == t || s == "*") => allow("other.subagent", format!("role may spawn {t}")),
             _ => match eff.mode {
-                PermissionMode::Automatic => role_deny("other.subagent", "this subagent type is not listed for this role; ask the user to switch to Bypass or list it in the role"),
+                PermissionMode::Automatic => {
+                    let t = intent.subagent_type.clone().unwrap_or_default();
+                    let refusal = role_deny("other.subagent", "this subagent type is not listed for this role; ask the user to switch to Bypass or list it in the role");
+                    let like = (!t.is_empty()).then(|| name_like("subagent", &t, role_of(eff)));
+                    ask_or_refuse(eff, jail, refusal, ConfirmKind::Tool, format!("other.subagent: {t}"), like)
+                }
                 PermissionMode::Bypass => allow("other.bypass", "this run has no prompts"),
                 _ => ask("other.subagent", "subagent type is not listed for this role"),
             },
@@ -1033,6 +1261,13 @@ fn decide_cli_prompt(eff: &Eff, intent: &ToolIntent, tool_id: &str) -> PolicyDec
     if !super::confirm::cli_reason_confirmable(&reason) {
         return hard_stop("cli.prompt-denied", format!("the Claude CLI raised a prompt that is never answered for the person ({reason})"));
     }
+    // "Allow everything for this session" answers every CLI prompt that a card could be raised for
+    if eff.ctx.accept_all && eff.ctx.mode != PermissionMode::ReadOnly {
+        let offer = ConfirmOffer { kind: ConfirmKind::CliPrompt, rule: "cli.prompt-denied".into(), scope: reason.clone(), repo: canonical_lossy(&eff.ctx.cwd).to_string_lossy().into_owned(), once_only: false, like: None, role: None };
+        let mut d = verdict(Decision::Allow, DecidedBy::Saved, "cli.prompt-granted", "a person allowed everything for this session");
+        d.used_grants = vec![UsedGrant { offer, via: crate::events::types::StopGrantScope::All }];
+        return d;
+    }
     // (a CLI prompt is granted by its exact reason only; a wildcard grant never covers one)
     let covering = eff.ctx.stop_grants.iter().find(|g| g.scope != super::confirm::ALL_OF_KIND && g.covers(super::confirm::ConfirmKind::CliPrompt, &reason, tool_id));
     if let Some(g) = covering {
@@ -1040,17 +1275,17 @@ fn decide_cli_prompt(eff: &Eff, intent: &ToolIntent, tool_id: &str) -> PolicyDec
         let mut d = verdict(Decision::Allow, DecidedBy::Saved, "cli.prompt-granted", "a person allowed this kind of Claude CLI prompt");
         // (a "once" grant was logged with its card)
         if g.tool_id.is_none() {
-            let offer = ConfirmOffer { kind: super::confirm::ConfirmKind::CliPrompt, rule: "cli.prompt-denied".into(), scope: reason.clone(), repo: canonical_lossy(&eff.ctx.cwd).to_string_lossy().into_owned(), once_only: false };
+            let offer = ConfirmOffer { kind: super::confirm::ConfirmKind::CliPrompt, rule: "cli.prompt-denied".into(), scope: reason.clone(), repo: canonical_lossy(&eff.ctx.cwd).to_string_lossy().into_owned(), once_only: false, like: None, role: None };
             d.used_grants = vec![UsedGrant { offer, via }];
         }
         return d;
     }
     // (the canonical folder of the run)
-    let offer = ConfirmOffer { kind: super::confirm::ConfirmKind::CliPrompt, rule: "cli.prompt-denied".into(), scope: reason.clone(), repo: canonical_lossy(&eff.ctx.cwd).to_string_lossy().into_owned(), once_only: false };
+    let offer = ConfirmOffer { kind: super::confirm::ConfirmKind::CliPrompt, rule: "cli.prompt-denied".into(), scope: reason.clone(), repo: canonical_lossy(&eff.ctx.cwd).to_string_lossy().into_owned(), once_only: false, like: None, role: None };
     hard_stop_offer(eff, "cli.prompt-denied", format!("the Claude CLI raised its own prompt ({reason}), which this run cannot answer on its own"), Some(offer), false)
 }
 
-fn decide_other(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
+fn decide_other(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
     use PermissionMode::*;
     let Some(name) = intent.tool.as_deref() else {
         return match eff.mode {
@@ -1059,7 +1294,7 @@ fn decide_other(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
         };
     };
     if matches!(name, "Task" | "Agent") {
-        return decide_spawn(eff, intent);
+        return decide_spawn(eff, intent, jail);
     }
     // another place to run is a hard stop for a workflow as it is for `Agent`, ultracode or not, in every mode
     if let Some(w) = intent.workflow_check.as_ref().filter(|w| name == "Workflow" && w.kind == "isolation") {
@@ -1095,11 +1330,22 @@ fn decide_other(eff: &Eff, intent: &ToolIntent) -> PolicyDecision {
         n if OTHER_STATE_CHANGE.contains(&n) => match eff.mode {
             ReadOnly => role_deny("other.read-only", format!("{name} changes state, which a read-only role may not do")),
             Ask | Edit => ask("other.unknown", format!("unknown tool {name}")),
-            Automatic | Bypass => role_deny("other.state-change", format!("{name} creates state outside the run or sends something off this machine, which no unattended mode allows; ask the user to do it or switch to Ask")),
+            Automatic | Bypass => {
+                let refusal = role_deny("other.state-change", format!("{name} creates state outside the run or sends something off this machine, which no unattended mode allows; ask the user to do it or switch to Ask"));
+                // a worktree is another place to work and a remote trigger runs elsewhere: never a card (isolation)
+                if matches!(name, "EnterWorktree" | "ExitWorktree" | "RemoteTrigger") {
+                    refusal
+                } else {
+                    ask_or_refuse(eff, jail, refusal, ConfirmKind::Tool, format!("other.state-change: {name}"), Some(name_like("tool", name, role_of(eff))))
+                }
+            }
         },
         _ => match eff.mode {
             ReadOnly | Ask | Edit => ask("other.unknown", format!("unknown tool {name}")),
-            Automatic => role_deny("other.auto.unknown-tool", format!("{name} is not a tool this version knows, so Automatic cannot judge it; ask the user to switch to Bypass or to Ask")),
+            Automatic => {
+                let refusal = role_deny("other.auto.unknown-tool", format!("{name} is not a tool this version knows, so Automatic cannot judge it; ask the user to switch to Bypass or to Ask"));
+                ask_or_refuse(eff, jail, refusal, ConfirmKind::Tool, format!("other.auto.unknown-tool: {name}"), Some(name_like("tool", name, role_of(eff))))
+            }
             Bypass => allow("other.bypass", format!("{name}: this run has no prompts")),
         },
     }

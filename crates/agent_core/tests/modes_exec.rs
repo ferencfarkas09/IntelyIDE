@@ -326,7 +326,7 @@ fn network_clients_are_judged_like_the_web_tools_in_automatic() {
 #[test]
 fn commands_that_print_the_environment_of_other_processes_are_hard_stops_in_every_mode() {
     let fx = mfx();
-    let stopped = ["ps eww -ax", "ps -E", "ps auxe", "ps -eo pid,command", "ps -ef", "ps auxeww", "ps e", "launchctl procinfo 1", "launchctl print system", "launchctl print-cache", "launchctl blame x", "launchctl dumpstate", "launchctl export", "sysctl kern.procargs2.1", "vmmap 1", "dtrace -n x", "dtruss -p 1", "lldb -p 1", "gdb -p 1", "gcore 1", "sudo ps eww", "env X=1 ps eww"];
+    let stopped = ["ps eww -ax", "ps -E", "ps auxe", "ps -eE", "ps auxeww", "ps e", "launchctl procinfo 1", "launchctl print system", "launchctl print-cache", "launchctl blame x", "launchctl dumpstate", "launchctl export", "sysctl kern.procargs2.1", "vmmap 1", "dtrace -n x", "dtruss -p 1", "lldb -p 1", "gdb -p 1", "gcore 1", "sudo ps eww", "env X=1 ps eww"];
     for cmd in stopped {
         for mode in PermissionMode::ALL {
             let d = bash(&ctx(&fx, mode), cmd);
@@ -334,7 +334,7 @@ fn commands_that_print_the_environment_of_other_processes_are_hard_stops_in_ever
         }
     }
     // not stopped by this rule (lsof prints open files, not environments: mcp-management spec 13 #19)
-    for cmd in ["ps -ax", "ps aux", "ps -p 1 -o pid,ppid,comm", "ps -o command= -p 1", "pgrep node", "lsof -i", "lsof -p 1", "launchctl list", "sysctl -n hw.ncpu", "echo ps eww"] {
+    for cmd in ["ps -ax", "ps aux", "ps -ef", "ps -eo pid,comm", "ps -ef | grep node", "ps -p 1 -o pid,ppid,comm", "ps -o command= -p 1", "pgrep node", "lsof -i", "lsof -p 1", "launchctl list", "sysctl -n hw.ncpu", "echo ps eww"] {
         let d = bash(&ctx(&fx, BYPASS), cmd);
         assert_ne!(d.rule.as_deref(), Some("exec.proc-env"), "{cmd}: {d:?}");
         assert_eq!(d.decision, Decision::Allow, "{cmd}: {d:?}");
@@ -491,15 +491,33 @@ fn the_session_allow_offer_follows_the_allowlist_of_spec_2_7() {
         }
         // in EDIT these are low-risk reads and need no card, but the offer exists for the ones that still ask
     }
+    // never offered at all: shells, wrappers, a remote shell, options that run programs or write files, a substitution or variable, a hard
+    // stop, a path outside the run's folders, two main commands, an assignment that is not an interpreter variable
     let never = [
-        "sh -c 'ls'", "eval x", "node script.js", "python3 x.py", "env FOO=1 git status", "xargs ls", "find . -exec ls {} ;", "timeout 5 ls", "command git status", "sudo ls", "ssh host", "curl https://example.com",
-        "rm -rf x", "mv a b", "cp a b", "pnpm install", "pnpm dlx x", "pnpm exec x", "npm exec x", "yarn dlx x", "npx x", "cargo check", "cargo clippy", "cargo fmt", "cargo tree", "yarn why x", "yarn list", "pnpm list",
-        "pnpm why x", "pnpm outdated", "npm ls", "npm outdated", "docker run x", "gh api x", "go run x", "go generate", "cargo run", "cargo build", "cargo test", "brew install x", "make", "rg --pre cmd x",
-        "git diff --ext-diff", "git log --output=x", "ls && cat a.txt", "ls > out.txt", "FOO=1 ls", "npm test", "echo x > package.json", "cat /etc/hosts", "./git status", "git push", "git add -A", "git status $(x)", "cat $F",
-        "git commit -m x", "ls ../x", "git clone https://example.com/r.git", "git stash",
+        "sh -c 'ls'", "eval x", "env FOO=1 git status", "xargs ls", "find . -exec ls {} ;", "timeout 5 ls", "command git status", "sudo ls", "ssh host",
+        "docker run x", "gh api x", "rg --pre cmd x", "git diff --ext-diff", "git log --output=x", "ls && cat a.txt", "FOO=1 ls", "echo x > package.json", "cat /etc/hosts",
+        "./git status", "git push", "git add -A", "git status $(x)", "cat $F", "git commit -m x", "ls ../x", "git stash", "git -c a.b=c status", "python3 -c 'print(1)'",
+        "node -e 1", "node missing.js",
     ];
     for cmd in never {
         assert_eq!(offer(ASK, cmd), None, "{cmd}");
+    }
+    // "Allow like this for this session" (ask more, block less): no argv prefix, but the pattern of the command, never wider than its program,
+    // subcommand, options and folder
+    let like = |head: &[&str]| SavedAllow::Like { pattern: intely_agent_core::policy::confirm::LikePattern { kind: "exec".into(), head: head.iter().map(|s| s.to_string()).collect(), dir: Some(fx.cwd.to_string_lossy().into_owned()), role: None } };
+    let script = fx.cwd.join("script.js").to_string_lossy().into_owned();
+    for (cmd, want) in [
+        ("node script.js", vec!["node", script.as_str()]),
+        ("npm test", vec!["npm", "test"]),
+        ("pnpm dlx x", vec!["pnpm", "dlx", "x"]),
+        ("cargo check", vec!["cargo", "check"]),
+        ("cargo test -p core -- --nocapture", vec!["cargo", "test", "-p", "--", "--nocapture"]),
+        ("rm -rf x", vec!["rm", "-rf"]),
+        ("curl https://example.com/a/b", vec!["curl", "net:https://example.com"]),
+        ("make", vec!["make"]),
+        ("python3 -m pytest -x", vec!["python3", "-m", "pytest", "-x"]),
+    ] {
+        assert_eq!(offer(ASK, cmd).map(|(s, _)| s), Some(like(&want)), "{cmd}");
     }
     // only for an effective ask or edit run
     for mode in [PLAN, AUTO, BYPASS] {
@@ -509,9 +527,10 @@ fn the_session_allow_offer_follows_the_allowlist_of_spec_2_7() {
     let d = bash(&ctx(&fx, ASK), "git add src/a.ts");
     assert_eq!(d.rule.as_deref(), Some("exec.ask"));
     assert_eq!(d.session_allow.map(|o| o.scope), Some("git add".to_string()));
-    for cmd in ["npm test", "echo $(date)", "echo x > package.json"] {
+    for cmd in ["echo $(date)", "echo x > package.json"] {
         assert!(bash(&ctx(&fx, ASK), cmd).session_allow.is_none(), "{cmd}");
     }
+    assert_eq!(bash(&ctx(&fx, ASK), "npm test").session_allow.and_then(|o| o.like).map(|p| p.head), Some(vec!["npm".to_string(), "test".to_string()]));
 }
 
 #[test]

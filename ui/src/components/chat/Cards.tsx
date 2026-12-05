@@ -1,5 +1,5 @@
 import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
-import type { ConfirmOffer } from "../../store/agent-types";
+import type { ConfirmOffer, LikePattern } from "../../store/agent-types";
 import type { ErrorItem, PermissionItem, PlanCardItem, QuestionItem, ThinkingItem, TurnItem } from "../../store/agent-reducer";
 import { thoughtSeconds } from "../../store/toolGroups";
 import type { DelegateInfo, PermissionDecision, QuestionAnswer, SessionAllowKind, SessionAllowOffer, StopReason } from "../../store/agent-types";
@@ -16,7 +16,8 @@ const DECISIONS: { id: PermissionDecision; label: MessageKey; variant: "primary"
   { id: "allowOnce", label: "chat.decision.allowOnce", variant: "primary", title: "chat.decision.allowOnceTip" },
   // The session allow: what exactly it allows is the sentence above the buttons (`scopeSentence`), which is also this button's tooltip.
   { id: "allowRun", label: "modes.allowSession", variant: "secondary", title: "modes.allowSession" },
-  { id: "allowAlways", label: "chat.decision.allowAlways", variant: "secondary", title: "chat.decision.allowAlwaysTip" },
+  // "Allow everything for this session": a second click on a warning first (the host refuses it without that confirmation)
+  { id: "allowEverything", label: "modes.allowEverything", variant: "secondary", title: "modes.allowEverythingTip" },
 ];
 
 const focused = new Set<string>();
@@ -457,21 +458,66 @@ export function MoreBelow(props: { state: ReturnType<typeof createCardState> }) 
 /** The last folder name of a path (the file a secret card is about, the repository it belongs to). */
 const lastSegment = (p: string): string => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
-/** What a tier-2 card is about, in the words of the sentence: the file name for a file, the exact CLI reason for a prompt. */
-export const stopWhat = (c: ConfirmOffer): string => (c.kind === "cliPrompt" ? c.scope : lastSegment(c.scope));
-const stopVerb = (c: ConfirmOffer) => (c.kind === "secretFile" ? "read" : c.kind === "secretEdit" ? "edit" : "cli");
+/** The part of a card's scope after its rule ids (`exec.auto.network: curl ...` -> `curl ...`). */
+const afterRule = (scope: string): string => {
+  const i = scope.indexOf(": ");
+  return i < 0 ? scope : scope.slice(i + 2);
+};
+
+/** What a card is about, in the words of the sentence: the file name for a file, the exact CLI reason for a prompt, the command or the tool
+ * for a refusal a person may lift, the role for a capped role. */
+export const stopWhat = (c: ConfirmOffer): string => {
+  switch (c.kind) {
+    case "cliPrompt":
+      return c.scope;
+    case "command":
+    case "tool":
+      return afterRule(c.scope);
+    case "roleCap":
+      return c.role ?? "";
+    default:
+      return lastSegment(c.scope);
+  }
+};
+const STOP_VERB = { secretFile: "read", secretEdit: "edit", cliPrompt: "cli", command: "cmd", tool: "tool", roleCap: "role" } as const satisfies Record<ConfirmOffer["kind"], string>;
+const stopVerb = (c: ConfirmOffer) => STOP_VERB[c.kind];
+/** The kinds of "ask more, block less": a refusal of a rule, not a secret file or a CLI prompt. */
+export const isAskableKind = (k: ConfirmOffer["kind"]): boolean => k === "command" || k === "tool" || k === "roleCap";
+
+/** Why a refusal of this rule is put to the person: one sentence per family of rules. */
+export function ruleFamily(rule: string): "outside" | "network" | "unjudgeable" | "destructive" | "env" | "lockfile" | "tool" | "unknownTool" | "subagent" | "role" {
+  if (/outside/.test(rule)) return "outside";
+  if (rule.startsWith("net.") || rule === "exec.auto.network") return "network";
+  if (rule === "exec.auto.destructive") return "destructive";
+  if (rule === "exec.auto.env-override") return "env";
+  if (rule.startsWith("fs.protected")) return "lockfile";
+  if (rule === "other.state-change") return "tool";
+  if (rule === "other.auto.unknown-tool") return "unknownTool";
+  if (rule === "other.subagent") return "subagent";
+  if (rule.startsWith("exec.auto.")) return "unjudgeable";
+  return "role";
+}
+
+/** A "like this" pattern in words: what must be the same, and in which folder. */
+export function likeText(p: LikePattern): string {
+  const head = p.head.map((h) => h.replace(/^net:/, "").replace(/^env:/, "")).join(" ");
+  return p.dir ? t("stops.like.in", { what: head || t(`stops.like.kind.${p.kind}` as MessageKey), dir: p.dir }) : head;
+}
 
 /** "You allowed reading .env once": the log line for a tier-2 card that was allowed, whether a card or a standing grant did it. */
 export function stopDoneWording(p: { confirm?: ConfirmOffer; outcome?: string; grant?: string | null; by?: string }): string | undefined {
   if (!p.confirm || p.outcome !== "allow" || !p.grant) return undefined;
-  // A standing run-wide grant that let one more file or prompt through: name what was used, "under the run-wide permission".
-  if (p.grant === "run" && p.by === "saved") return t(`stops.done.${stopVerb(p.confirm)}.used` as MessageKey, { what: stopWhat(p.confirm) });
+  // "Allow everything for this session" let this one through (a card, or a question of the mode)
+  if (p.grant === "all" && p.by === "saved") return t("stops.done.all.used", { what: stopWhat(p.confirm) });
+  if (p.grant === "all") return t("stops.done.all.given");
+  // A standing grant ("for this run", "like this") that let one more call through: name what was used.
+  if ((p.grant === "run" || p.grant === "like") && p.by === "saved") return t(`stops.done.${stopVerb(p.confirm)}.used` as MessageKey, { what: stopWhat(p.confirm) });
   // The card the person answered: a run-wide answer names the kind, never a file that was not on a card.
   if (p.grant === "run" && p.confirm.kind !== "cliPrompt") return t(`stops.done.${stopVerb(p.confirm)}.run` as MessageKey);
   return t(`stops.done.${stopVerb(p.confirm)}.${p.grant}` as MessageKey, { what: stopWhat(p.confirm) });
 }
 
-const DECISION_BY_YOU = { allowOnce: "chat.resolved.allowOnce", allowRun: "modes.resolved.allowSession", allowAlways: "chat.resolved.allowAlways", deny: "chat.resolved.denyYou" } as const satisfies Record<PermissionDecision, MessageKey>;
+const DECISION_BY_YOU = { allowOnce: "chat.resolved.allowOnce", allowRun: "modes.resolved.allowSession", allowAlways: "chat.resolved.allowAlways", allowEverything: "modes.resolved.allowEverything", deny: "chat.resolved.denyYou" } as const satisfies Record<PermissionDecision, MessageKey>;
 /** One sentence for a resolved request, worded by who decided. */
 export function resolvedWording(p: Pick<PermissionItem, "outcome" | "by" | "decision" | "withdrawn"> & Partial<Pick<PermissionItem, "refusal">>): string {
   if (p.outcome === "cancelled") return t("chat.resolved.cancelled");
@@ -510,13 +556,15 @@ export function agentWording(command: string | undefined, summary: string): stri
   return !said || cmd.startsWith(said) || said.includes(cmd) ? undefined : plain(summary);
 }
 
-const SCOPE_KEY = { exec: "modes.sessionAllow.exec", net: "modes.sessionAllow.net", mcp: "modes.sessionAllow.mcp", write: "modes.sessionAllow.write", peer: "modes.sessionAllow.peer" } as const satisfies Record<SessionAllowKind, MessageKey>;
+const SCOPE_KEY = { exec: "modes.sessionAllow.exec", net: "modes.sessionAllow.net", mcp: "modes.sessionAllow.mcp", write: "modes.sessionAllow.write", peer: "modes.sessionAllow.peer", like: "modes.sessionAllow.like" } as const satisfies Record<SessionAllowKind, MessageKey>;
 const SCOPE_MARK = "\u0001";
 
 /** What "allow always in this session" allows, as a sentence; the scope sits apart so the card can set it in code type. */
 export function scopeSentence(offer: SessionAllowOffer): { before: string; scope?: string; after?: string; text: string } {
   const [before, after] = t(SCOPE_KEY[offer.kind], { scope: SCOPE_MARK }).split(SCOPE_MARK);
-  return { before, ...(after === undefined ? {} : { scope: offer.scope, after }), text: t(SCOPE_KEY[offer.kind], { scope: offer.scope }) };
+  // a "like this" pattern is shown as the pattern, in words (program, subcommand and options in a folder)
+  const shown = offer.kind === "like" && offer.like ? likeText(offer.like) : offer.scope;
+  return { before, ...(after === undefined ? {} : { scope: shown, after }), text: t(SCOPE_KEY[offer.kind], { scope: shown }) };
 }
 
 /** The tool of a run that asks to message another run of the same person; the target travels in `argv`. */
@@ -552,19 +600,22 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
   };
   // ---- tier 2: a stop the person may lift (secret file of the project, Claude CLI prompt) ----
   const stop = () => props.item.confirm;
-  const [confirming, setConfirming] = createSignal(false);
+  /** The second click: "run" for every secret file of the run, "all" for everything in this session. */
+  const [confirming, setConfirming] = createSignal<"" | "run" | "all">("");
   const [note, setNote] = createSignal("");
   const stopOffers = (id: PermissionDecision) => props.item.options.includes(id);
   /** A secret needs a second click for the run-wide choice (it covers every secret file of the run); a CLI reason does not. */
   const runIsBroad = () => stop()?.kind === "secretFile" || stop()?.kind === "secretEdit";
-  /** The buttons of a stop, in the order of the row: Deny (the filled, focused default), Allow once, the run-wide choice. */
-  const stopDecisions = () => (["deny", "allowOnce", "allowRun"] as const).filter(stopOffers);
-  /** Into the second step and back: the focus goes to Cancel, and back to Deny; never to a button that allows. */
-  const toStep = (on: boolean) => {
+  /** The buttons of a stop, in the order of the row: Deny (the filled, focused default), Allow once, like this / the run-wide choice, everything. */
+  const stopDecisions = () => (["deny", "allowOnce", "allowRun", "allowEverything"] as const).filter(stopOffers);
+  /** Into the second step and back: the focus goes to Cancel, and back to Deny (or the first allow); never to a button that allows. */
+  const toStep = (on: "" | "run" | "all") => {
     setConfirming(on);
     queueMicrotask(() => focusInCard(card, card?.querySelector<HTMLElement>(on ? "[data-stop-cancel]" : "[data-primary]")));
   };
-  const askRun = () => (runIsBroad() ? toStep(true) : answer("allowRun"));
+  const askRun = () => (runIsBroad() ? toStep("run") : answer("allowRun"));
+  /** The yes of the second step. */
+  const confirmYes = () => (confirming() === "all" ? answer("allowEverything", { confirmBroad: true }) : answer("allowRun", { confirmBroad: true }));
   const denyStop = (toComposer = false) => answer("deny", note().trim() ? { feedback: note().trim() } : undefined, toComposer);
   /** The button a new request puts the focus on: Deny on a stop; else the first allow that is offered (Deny when nothing else is). */
   const primary = () => (stop() ? "deny" : (offered().find((d) => d.id !== "deny") ?? offered()[0])?.id);
@@ -577,7 +628,8 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
     const run = peerTarget();
     return command() ?? (run ? t("peer.card.ask", { run }) : summary());
   };
-  const stopLabel = (d: "deny" | "allowOnce" | "allowRun", c: ConfirmOffer) => (d === "deny" ? t("stops.deny") : d === "allowOnce" ? t("stops.once") : t(`stops.run.${c.kind}` as MessageKey));
+  const stopLabel = (d: "deny" | "allowOnce" | "allowRun" | "allowEverything", c: ConfirmOffer) =>
+    d === "deny" ? t("stops.deny") : d === "allowOnce" ? t("stops.once") : d === "allowEverything" ? t("modes.allowEverything") : isAskableKind(c.kind) ? t("stops.run.like") : t(`stops.run.${c.kind}` as MessageKey);
   const confirmId = () => `perm-confirm-${props.item.reqId}`;
   return (
     <Show
@@ -628,7 +680,7 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
             // Escape on the second confirmation backs out of it; it never allows anything
             e.preventDefault();
             e.stopPropagation();
-            toStep(false);
+            toStep("");
           } else if (offered().some((d) => d.id === "deny")) {
             e.preventDefault();
             e.stopPropagation();
@@ -680,13 +732,9 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
           <Show
             when={!confirming()}
             fallback={
-              <Show when={stop()}>
-                {(c) => (
-                  <p class="perm__note perm__confirm-q" id={confirmId()} data-testid="stop-confirm">
-                    {t(`stops.confirm.q.${c().kind}` as MessageKey)}
-                  </p>
-                )}
-              </Show>
+              <p class="perm__note perm__confirm-q" id={confirmId()} data-testid="stop-confirm" data-step={confirming()}>
+                {confirming() === "all" ? t("modes.everything.q") : stop() ? t(`stops.confirm.q.${stop()!.kind}` as MessageKey) : ""}
+              </p>
             }
           >
             {/* the line in the top was cut (a long path, a long command): all of it is here, where it can be scrolled and selected */}
@@ -698,15 +746,27 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
             <Show when={stop()}>
               {(c) => (
                 <>
-                  <p class="perm__note" data-testid="stop-why">{t(`stops.why.${c().kind}` as MessageKey)}</p>
-                  <Show when={c().kind !== "cliPrompt"}>
+                  <p class="perm__note" data-testid="stop-why">
+                    {isAskableKind(c().kind) ? t(`stops.why.family.${c().kind === "roleCap" ? "role" : ruleFamily(c().rule)}` as MessageKey, { role: c().role ?? "" }) : t(`stops.why.${c().kind}` as MessageKey)}
+                  </p>
+                  <Show when={c().kind === "secretFile" || c().kind === "secretEdit"}>
                     <p class="perm__code perm__stop-path ui-mono ui-selectable" title={c().scope} data-testid="stop-path">{c().scope}</p>
                   </Show>
-                  <Show when={c().kind === "cliPrompt" && command()}>
+                  <Show when={c().kind !== "secretFile" && c().kind !== "secretEdit" && command()}>
                     {(cmd) => <pre class="perm__code perm__code--cmd ui-mono ui-selectable" aria-label={t("chat.perm.command")}>{cmd()}</pre>}
                   </Show>
-                  <Show when={c().kind !== "cliPrompt" && stopOffers("allowRun")}>
+                  <Show when={c().kind === "tool" || (c().kind === "roleCap" && !command())}>
+                    <p class="perm__code perm__stop-path ui-mono ui-selectable" title={afterRule(c().scope)} data-testid="stop-path">{afterRule(c().scope)}</p>
+                  </Show>
+                  <Show when={(c().kind === "secretFile" || c().kind === "secretEdit") && stopOffers("allowRun")}>
                     <p class="perm__note" data-testid="stop-reach">{t(`stops.reach.${c().kind}` as MessageKey)}</p>
+                  </Show>
+                  <Show when={c().like}>
+                    {(p) => (
+                      <p class="perm__scope" data-testid="stop-like">
+                        {t("stops.like.covers")} <code title={JSON.stringify(p())}>{likeText(p())}</code>
+                      </p>
+                    )}
                   </Show>
                   <Show when={!stopOffers("allowOnce") && stopOffers("deny")}>
                     <p class="perm__note" role="note" data-testid="stop-phone">{t("stops.phone")}</p>
@@ -756,10 +816,12 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
         <div class="perm__foot">
           <MoreBelow state={state} />
           <Switch>
-            <Match when={stop() && confirming() ? stop() : undefined}>
+            <Match when={confirming()}>
               <div class="perm__actions" role="alertdialog" aria-labelledby={confirmId()}>
-                <Button size="xl" variant="secondary" data-stop-cancel="" onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || toStep(false)}>{t("stops.confirm.cancel")}</Button>
-                <Button size="xl" variant="secondary" data-testid="stop-confirm-yes" aria-describedby={confirmId()} onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || answer("allowRun", { confirmBroad: true })}>{t("stops.confirm.yes")}</Button>
+                <Button size="xl" variant="secondary" data-stop-cancel="" onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || toStep("")}>{t("stops.confirm.cancel")}</Button>
+                <Button size="xl" variant="secondary" data-testid="stop-confirm-yes" aria-describedby={confirmId()} onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || confirmYes()}>
+                  {confirming() === "all" ? t("modes.everything.yes") : t("stops.confirm.yes")}
+                </Button>
               </div>
             </Match>
             <Match when={stop()}>
@@ -772,9 +834,9 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
                         variant={d === "deny" ? "primary" : "secondary"}
                         class={d === "deny" ? "perm__deny" : undefined}
                         data-primary={d === "deny" ? "" : undefined}
-                        data-testid={d === "allowRun" ? "stop-run" : undefined}
-                        title={d === "deny" ? t("stops.denyTip") : undefined}
-                        onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || (d === "deny" ? denyStop() : d === "allowOnce" ? answer("allowOnce") : askRun())}
+                        data-testid={d === "allowRun" ? "stop-run" : d === "allowEverything" ? "perm-all" : undefined}
+                        title={d === "deny" ? t("stops.denyTip") : d === "allowEverything" ? t("modes.allowEverythingTip") : undefined}
+                        onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || (d === "deny" ? denyStop() : d === "allowOnce" ? answer("allowOnce") : d === "allowEverything" ? toStep("all") : askRun())}
                       >
                         {stopLabel(d, c())}
                       </Button>
@@ -794,7 +856,8 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
                       data-primary={d.id === primary() ? "" : undefined}
                       title={d.id === "deny" ? t("chat.withEsc", { tip: t(d.title) }) : d.id === "allowRun" && scope() ? scope()!.text : t(d.title)}
                       aria-describedby={d.id === "allowRun" && scope() ? scopeId() : undefined}
-                      onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || answer(d.id)}
+                      data-testid={d.id === "allowEverything" ? "perm-all" : undefined}
+                      onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || (d.id === "allowEverything" ? toStep("all") : answer(d.id))}
                     >
                       {t(d.label)}
                     </Button>

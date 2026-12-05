@@ -105,11 +105,16 @@ export type AutoQueue = {
 
 /**
  *  What a permission card can answer. Only the options of the pending `permission.request` are accepted.
- *  `AllowOnce` and `Deny` are always possible; `AllowRun` (the card's "allow always in this session") only when the
+ *  `AllowOnce` and `Deny` are always possible; `AllowEverything` when the request offers `allow_all`; `AllowRun` (the card's "allow like this for this session") only when the
  *  request offered it and the host can derive a session allow; `AllowAlways` (role + repo, persisted) is still never
  *  offered and is rejected with `optionNotOffered`.
  */
-export type PermissionDecision = "allowOnce" | "allowRun" | "allowAlways" | "deny";
+export type PermissionDecision = "allowOnce" | "allowRun" | "allowAlways" | 
+/**
+ *  "Allow everything for this session": lifts every card and question of the run except the hard stops (tier 1), until Stop, the
+ *  end of the session, a mode switch or the revoke. Only on this computer, with `confirmBroad`.
+ */
+"allowEverything" | "deny";
 
 /**  Answer to a `question.request`: the labels of the chosen options (the option label is its identity). */
 export type QuestionAnswer = {
