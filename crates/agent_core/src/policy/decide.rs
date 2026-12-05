@@ -430,7 +430,14 @@ fn effective<'a>(ctx: &'a PolicyContext, intent: &'a ToolIntent, strict_backgrou
         delegating: ctx.delegates.is_some(),
         strict_background,
     };
-    let (Some(map), Some(actor)) = (ctx.delegates.as_ref(), intent.actor.as_ref()) else { return base };
+    // A helper that carries an actor while the run has no role map (a workflow agent of an ultracode run) is a helper, not the lead: the
+    // lead's "like this" grants (pattern role = none) never cover it. Its mode and lists are the run's, as before.
+    let (Some(map), Some(actor)) = (ctx.delegates.as_ref(), intent.actor.as_ref()) else {
+        return Eff {
+            actor: intent.actor.as_ref(),
+            ..base
+        };
+    };
     let Some(rule) = map.get(&actor.role) else {
         // Unknown names and `?` (the sidecar could not name the agent) land here: fail closed, in every mode.
         return Eff { unknown_actor: Some(actor), actor: Some(actor), mode: PermissionMode::ReadOnly, ..base };
@@ -510,7 +517,18 @@ pub fn decide_with(ctx: &PolicyContext, req: &PolicyRequest, strict_background: 
 /// a read-only role (a ceiling, not a question), never for a message to another run (it has its own rule) or for leaving plan mode.
 fn accept_all_asks(ctx: &PolicyContext, intent: &ToolIntent, provider: &str, eff_mode: PermissionMode, d: PolicyDecision) -> PolicyDecision {
     let rule = d.rule.clone().unwrap_or_default();
-    if d.decision != Decision::Ask || !ctx.accept_all || !matches!(provider, "claude" | "mock") || ctx.mode == PermissionMode::ReadOnly || eff_mode == PermissionMode::ReadOnly || rule.starts_with("peer.") || rule == "other.exit-plan" {
+    if d.decision != Decision::Ask
+        || !ctx.accept_all
+        || !matches!(provider, "claude" | "mock")
+        || ctx.mode == PermissionMode::ReadOnly
+        || eff_mode == PermissionMode::ReadOnly
+        || rule.starts_with("peer.")
+        || rule == "other.exit-plan"
+        || matches!(
+            intent.tool.as_deref(),
+            Some("EnterWorktree" | "ExitWorktree" | "RemoteTrigger")
+        )
+    {
         return d;
     }
     // a command that names a secret file stays a question (`curl -d @.env ...` asks in Ask mode on main and keeps asking)
@@ -684,6 +702,33 @@ fn role_of<'a>(eff: &Eff<'a>) -> Option<&'a str> {
     eff.actor.map(|a| a.role.as_str())
 }
 
+/// An allow by a "like this" answer given on an ordinary Ask card (`SavedAllow::Like`): the same standing-grant record the stops of tier 2 leave,
+/// so the run log shows the request/resolved pair (`grant: like`, the pattern in the offer) for these calls too.
+fn saved_like_allow(
+    eff: &Eff,
+    kind: ConfirmKind,
+    rule: &str,
+    reason: &str,
+    pattern: &LikePattern,
+) -> PolicyDecision {
+    let offer = ConfirmOffer {
+        kind,
+        rule: rule.to_string(),
+        scope: pattern.head.join(" "),
+        repo: canonical_lossy(&eff.ctx.cwd).to_string_lossy().into_owned(),
+        once_only: false,
+        like: Some(pattern.clone()),
+        role: pattern.role.clone(),
+    };
+    PolicyDecision {
+        used_grants: vec![UsedGrant {
+            offer,
+            via: crate::events::types::StopGrantScope::Like,
+        }],
+        ..verdict(Decision::Allow, DecidedBy::Saved, rule, reason)
+    }
+}
+
 /// A refusal a person may be asked about ("ask more, block less"): lifted when a person allowed it (once for this exact scope, a "like this"
 /// pattern that covers `like`, or "Allow everything"), otherwise the refusal with a card offer when a card can be raised, otherwise the
 /// refusal as it was. Never in Plan or for a read-only call (no write is offered there), never for another adapter. Every hard stop of the
@@ -736,14 +781,24 @@ fn decide_exec(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
     if let Some(stop) = analysis.as_ref().and_then(|a| a.hard_stop.as_ref()) {
         return hard_stop(&stop.rule, format!("{} (commit, push and stage-all are done by the human in the IDE)", stop.reason));
     }
-    // Bypass has no static check for what the analyser cannot judge; the raw text is searched instead (spec 2.3.1 `exec.raw-text`).
-    if eff.mode == PermissionMode::Bypass && analysis.as_ref().is_some_and(|a| !a.issues.is_empty()) {
-        let raw = match (&intent.raw_command, &intent.argv) {
-            (Some(raw), _) => raw.clone(),
-            (None, Some(argv)) => argv.join(" "),
-            _ => String::new(),
-        };
-        if let Some(why) = raw_text_stop(&raw, jail) {
+    // Bypass has no static check for what the analyser cannot judge; the raw text is searched instead (spec 2.3.1 `exec.raw-text`). The same
+    // scan runs where a standing yes could lift the command (Automatic always, Ask and Accept edits once "Allow everything" or a grant is
+    // held): a command that cannot be read and whose text names a hard limit is tier 1, so no card is raised for it in Automatic and no
+    // answer ("once", "everything") can lift it. Otherwise "Allow
+    // everything" would be weaker than Bypass for exactly the commands nobody can read.
+    let scan_text = match eff.mode {
+        PermissionMode::Bypass => true,
+        PermissionMode::ReadOnly => false,
+        // Automatic raises a card for what it cannot read, and a card can be answered with a grant: no card for a text that names a hard limit
+        PermissionMode::Automatic => jail.grants_apply(),
+        // Ask and Accept edits ask about it as always (the person sees the whole command and answers once); only a standing yes or a grant
+        // that is held could lift it for a call nobody looked at
+        PermissionMode::Ask | PermissionMode::Edit => {
+            jail.accepts_all() || (jail.grants_apply() && !eff.ctx.stop_grants.is_empty())
+        }
+    };
+    if scan_text && analysis.as_ref().is_some_and(|a| !a.issues.is_empty()) {
+        if let Some(why) = raw_text_stop(&command_text, jail) {
             return hard_stop("exec.raw-text", why);
         }
     }
@@ -760,11 +815,21 @@ fn decide_exec(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
         if denied_by_role_list(eff, intent).is_some() || mentions_secret(&command_text, jail) {
             return stop;
         }
-        let d = ask_or_refuse(eff, jail, stop, ConfirmKind::Command, scope, lockfile_like(&a.lockfile_ops, jail, role_of(eff)));
+        let d = ask_or_refuse(
+            eff,
+            jail,
+            stop,
+            ConfirmKind::Command,
+            scope.clone(),
+            lockfile_like(&a.lockfile_ops, jail, role_of(eff)),
+        );
         if d.decision == Decision::Deny {
             return d;
         }
-        asked = true;
+        // Only a "once" grant bound to this very tool call means the person saw the WHOLE command. A "like this" pattern covers the lockfile
+        // part only (`rm package-lock.json`), and "Allow everything" is a standing answer: the rest of the command is judged as if
+        // no lockfile were in it (the raw-text scan above has run already).
+        asked = jail.once_granted(ConfirmKind::Command, &scope);
     }
     if let Some(d) = denied_by_role_list(eff, intent) {
         return d;
@@ -803,8 +868,15 @@ fn decide_exec(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
         }
         PermissionMode::Bypass => allow("exec.bypass", "this run has no prompts and no folder boundary; hard stops still apply"),
         // a person just answered a card about this exact command: the mode's own question would be a second one
-        PermissionMode::Ask | PermissionMode::Edit if asked => verdict(Decision::Allow, DecidedBy::Saved, "fs.protected", "a person allowed this lockfile on a card"),
-        PermissionMode::Ask | PermissionMode::Edit => decide_exec_attended(eff, &a, jail, &command_text),
+        PermissionMode::Ask | PermissionMode::Edit if asked => verdict(
+            Decision::Allow,
+            DecidedBy::Saved,
+            "fs.protected",
+            "a person allowed this command on a card",
+        ),
+        PermissionMode::Ask | PermissionMode::Edit => {
+            decide_exec_attended(eff, &a, jail, &command_text)
+        }
     }
 }
 
@@ -824,8 +896,18 @@ fn decide_exec_attended(eff: &Eff, a: &Analysis, jail: &Jail, command_text: &str
     // "Allow like this for this session": the same head in the same folder (a script's text is scanned for hard stops on every call)
     let like = if mentions_secret(command_text, jail) { None } else { exec_like(a, jail, role_of(eff)) };
     if let Some(p) = &like {
-        if eff.saved.iter().any(|s| matches!(s, SavedAllow::Like { pattern } if pattern.covers(p))) {
-            return verdict(Decision::Allow, DecidedBy::Saved, "exec.saved", "matches a command you allowed like this for the session");
+        if eff
+            .saved
+            .iter()
+            .any(|s| matches!(s, SavedAllow::Like { pattern } if pattern.covers(p)))
+        {
+            return saved_like_allow(
+                eff,
+                ConfirmKind::Command,
+                "exec.saved",
+                "matches a command you allowed like this for the session",
+                p,
+            );
         }
     }
     let like_offer = like.map(|p| SessionAllowOffer { kind: SessionAllowKind::Like, scope: p.head.join(" "), like: Some(p) });
@@ -970,7 +1052,7 @@ fn decide_read(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
             _ if eff.mode == PermissionMode::ReadOnly => ask("read.outside", format!("{} is outside the working directories. The run's folders are: {}. Search each repository separately", outside.display(), jail.folders_hint())),
             _ => {
                 if like.as_ref().is_some_and(|p| eff.saved.iter().any(|s| matches!(s, SavedAllow::Like { pattern } if pattern.covers(p)))) {
-                    return verdict(Decision::Allow, DecidedBy::Saved, "read.saved", "reads in this folder are allowed like this for the session");
+                    return saved_like_allow(eff, ConfirmKind::Tool, "read.saved", "reads in this folder are allowed like this for the session", like.as_ref().expect("checked above"));
                 }
                 let offer = like.map(|p| SessionAllowOffer { kind: SessionAllowKind::Like, scope: p.dir.clone().unwrap_or_default(), like: Some(p) });
                 ask_with_offer("read.outside", format!("{} is outside the working directories", outside.display()), offer)

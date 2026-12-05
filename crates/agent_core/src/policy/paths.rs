@@ -734,6 +734,17 @@ impl Jail {
         false
     }
 
+    /// A "once" grant bound to this very tool call covers exactly this `scope`: the person saw the whole command.
+    pub fn once_granted(&self, kind: ConfirmKind, scope: &str) -> bool {
+        self.grants_on
+            && self.grants.iter().any(|g| {
+                g.like.is_none()
+                    && g.kind == kind
+                    && g.scope == scope
+                    && g.tool_id.as_deref() == Some(self.tool_id.as_str())
+            })
+    }
+
     /// A card can be raised for this call (a local run with a window, the Claude adapter).
     pub fn askable(&self) -> bool {
         self.askable && self.grants_on

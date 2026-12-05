@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "../../i18n";
 import type { PermissionItem } from "../../store/agent-reducer";
 import { installDomStubs } from "../../store/testing-u2";
-import { PermissionCard, stopDoneWording } from "./Cards";
+import { KEY_GUARD_MS, PermissionCard, stopDoneWording } from "./Cards";
 import { modeErrorText } from "./modes";
 
 installDomStubs();
@@ -128,7 +128,11 @@ describe("tier-2 card", () => {
     fireEvent.click(btn("Cancel"));
     expect(on).not.toHaveBeenCalled();
     fireEvent.click(btn("Allow all secret files in this run"));
+    fireEvent.click(btn("Yes, allow for this run"), { detail: 2 });
+    expect(on).not.toHaveBeenCalled();
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + KEY_GUARD_MS + 1);
     fireEvent.click(btn("Yes, allow for this run"));
+    later.mockRestore();
     expect(on).toHaveBeenCalledTimes(1);
     expect(on).toHaveBeenCalledWith("allowRun", { confirmBroad: true });
   });

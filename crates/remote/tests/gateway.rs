@@ -312,7 +312,7 @@ fn step_up_rejects_a_wrong_challenge_origin_rp_and_a_forged_signature() {
 }
 
 #[test]
-fn allow_always_is_never_remote_and_allow_for_run_needs_step_up() {
+fn allow_always_is_never_remote_and_like_this_or_everything_is_desktop_only() {
     let mut env = Env::new();
     let mut phone = env.pair("p", Capability::Reply);
     env.connect(&mut phone);
@@ -321,7 +321,13 @@ fn allow_always_is_never_remote_and_allow_for_run_needs_step_up() {
     let m = env.send(&mut phone, answer("a1", "r1", PermissionDecision::AllowAlways, h.clone(), None));
     assert_eq!(Env::ack_of(&m, "a1"), Some((false, Some("notRemote".into()))));
     let m = env.send(&mut phone, answer("a2", "r1", PermissionDecision::AllowRun, h.clone(), None));
-    assert_eq!(Env::ack_of(&m, "a2"), Some((false, Some("stepUpRequired".into()))));
+    // (like this is given on the computer: refused before any step-up, audited as desktop-only, never as forged)
+    assert_eq!(Env::ack_of(&m, "a2"), Some((false, Some("desktopOnly".into()))));
+    let m = env.send(&mut phone, answer("a2b", "r1", PermissionDecision::AllowEverything, h.clone(), None));
+    assert_eq!(Env::ack_of(&m, "a2b"), Some((false, Some("desktopOnly".into()))));
+    let events = audit_events(&env);
+    assert!(events.iter().filter(|e| *e == "answer.desktop-only").count() >= 2 && !events.iter().any(|e| e == "answer.forged"), "{events:?}");
+    assert!(env.hub.permission_answers.lock().unwrap().is_empty());
     // deny is always a plain tap
     let m = env.send(&mut phone, answer("a3", "r1", PermissionDecision::Deny, h, None));
     assert_eq!(Env::ack_of(&m, "a3"), Some((true, None)));

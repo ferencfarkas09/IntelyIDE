@@ -704,7 +704,16 @@ fn unknown_strings_are_refused_in_automatic_and_judged_by_their_text_in_bypass()
     let fx = fx();
     for cmd in UNKNOWN {
         let d = bash(&ctx(&fx, PermissionMode::Automatic), cmd);
-        assert_eq!((d.decision, d.by, d.rule.as_deref()), (Decision::Deny, DecidedBy::RoleDeny, Some("exec.auto.unjudgeable")), "{cmd:?}: {d:?}");
+        // (one whose text names a git write is a hard stop of the text scan instead: Automatic raises no card for it, as Bypass refuses it)
+        let ok = (d.decision, d.by, d.rule.as_deref())
+            == (
+                Decision::Deny,
+                DecidedBy::RoleDeny,
+                Some("exec.auto.unjudgeable"),
+            )
+            || (d.decision, d.by, d.rule.as_deref())
+                == (Decision::Deny, DecidedBy::HardStop, Some("exec.raw-text"));
+        assert!(ok, "{cmd:?}: {d:?}");
         // Bypass has no static check: it allows what its raw-text scan finds nothing in, and the scan can still stop it
         let d = bash(&ctx(&fx, PermissionMode::Bypass), cmd);
         assert!(d.decision == Decision::Allow || d.by == DecidedBy::HardStop, "{cmd:?}: {d:?}");
