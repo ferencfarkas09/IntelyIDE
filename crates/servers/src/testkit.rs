@@ -126,6 +126,31 @@ exec sh -c "$*"
         Self { dir, home, stubs, ssh, cfg: test_cfg(), root }
     }
 
+    /// Makes the "server" run as an unprivileged user (uid 65534) when the tests run as root, so that permission bits really bite
+    /// (root ignores a 0555 folder). Call it after the fixture is laid out. `true` = commands on the "server" now run without root's powers
+    /// (always the case when the tests do not run as root); `false` = could not switch, so a test that needs it must say so and return.
+    pub fn as_plain_user(&self) -> bool {
+        // SAFETY: geteuid has no preconditions
+        if unsafe { libc::geteuid() } != 0 {
+            return true;
+        }
+        let ok = |c: &mut std::process::Command| c.status().map(|s| s.success()).unwrap_or(false);
+        let r = &self.root;
+        if !ok(std::process::Command::new("chown").args(["-R", "65534:65534"]).arg(r))
+            || !ok(std::process::Command::new("chmod").arg("755").arg(r))
+        {
+            return false;
+        }
+        let script = std::fs::read_to_string(&self.ssh.bin).unwrap();
+        let swapped = script.replace("exec sh -c \"$*\"", "exec setpriv --reuid=65534 --regid=65534 --clear-groups sh -c \"$*\"");
+        if swapped == script {
+            return false;
+        }
+        std::fs::write(&self.ssh.bin, swapped).unwrap();
+        // does it work (setpriv present, the folders readable)?
+        ok(std::process::Command::new(&self.ssh.bin).args(["x@y.test", "test", "-O", &self.home.to_string_lossy()]))
+    }
+
     /// Everything the fake `ssh` was started with: arguments, environment, and what it asked askpass.
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.root.join("ssh.log")).unwrap_or_default()

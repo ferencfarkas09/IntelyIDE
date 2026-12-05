@@ -179,7 +179,8 @@ export const pathSource = (r: Pick<RepoState, "mapped">): PathSource => (r.mappe
 
 /** Folders that are too broad or private to be a repository: the home folder, `/`, a top-level folder, system folders, `~/.ssh` and its kin. */
 const SYSTEM_ROOTS = ["/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/bin", "/sbin"];
-const HOME_PRIVATE = [".ssh", ".config", ".local", ".intely"];
+const HOME_PRIVATE = [".ssh", ".config", ".local", ".intely", ".claude", ".claude.json", "Library/Application Support/IntelyIDE"];
+const inPrivate = (rel: string) => HOME_PRIVATE.some((p) => rel === p || rel.startsWith(`${p}/`));
 
 /** `.` components, `//` and a trailing `/` removed (text only), like the backend's clean-up. */
 export function canonicalPath(raw: string): string {
@@ -197,7 +198,7 @@ export function validateRepoPath(raw: string): "servers.repos.pathInvalid" | und
   if (p.length === 0 || p.length > 1024 || !(p.startsWith("/") || p.startsWith("~/")) || /[\u0000-\u001f\u007f]/.test(p) || p.split("/").includes("..")) return bad;
   const c = canonicalPath(p);
   if (c === "~" || c === "/") return bad;
-  if (c.startsWith("~/")) return HOME_PRIVATE.includes(c.slice(2).split("/")[0]) ? bad : undefined;
+  if (c.startsWith("~/")) return inPrivate(c.slice(2)) ? bad : undefined;
   if (c.split("/").filter(Boolean).length < 2) return bad;
   return SYSTEM_ROOTS.some((r) => c === r || c.startsWith(`${r}/`)) ? bad : undefined;
 }
