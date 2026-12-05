@@ -125,8 +125,7 @@ fn the_password_store_of_an_ssh_is_not_reachable_from_outside_the_servers_crate(
             continue;
         }
         let t = fs::read_to_string(&f).unwrap_or_default();
-        for l in t.lines().filter(|l| l.contains("Credentials") && l.contains(&call)) {
-            panic!("{rel} reads a saved password through Credentials: {l}");
-        }
+        let hit = t.lines().find(|l| l.contains("Credentials") && l.contains(&call));
+        assert!(hit.is_none(), "{rel} reads a saved password through Credentials: {hit:?}");
     }
 }
