@@ -1,7 +1,8 @@
 // Fails the build on: external URLs outside the allow-list, <img> without alt,
 // and (with --prod) any REPLACE_ME / REPO-NAME placeholder left in dist/.
 // Also checks the signed update feeds (data/update/ and their verbatim copy in dist/update/).
-// Options: --prev-update-dir <dir> (previous published feeds: seq must not go back).
+// Options: --require-release-match (with --prod: data/release.json must be the version the page's "New in x.y" is written for),
+//          --prev-update-dir <dir> (previous published feeds: seq must not go back).
 // Env (tests only): SITE_DATA_DIR, SITE_DIST_DIR.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, posix } from 'node:path';
@@ -54,6 +55,16 @@ for (const file of walk(dist)) {
     for (const marker of ['REPLACE_ME', 'REPO-NAME']) {
       if (text.includes(marker)) problems.push(`${name}: placeholder ${marker} left in production build`);
     }
+  }
+}
+
+// The "New in x.y" section of the IntelyIDE page is written for one minor version. In production it must match the version of the
+// download in data/release.json (npm run deploy passes --require-release-match), so a stale release.json cannot ship next to the copy of a newer release (or the other way round).
+if (prod && process.argv.includes('--require-release-match')) {
+  const since = (await import('../src/content/en.mjs')).default.whatsNew?.since;
+  const rel = existsSync(join(dataDir, 'release.json')) ? JSON.parse(readFileSync(join(dataDir, 'release.json'), 'utf8')) : null;
+  if (since && rel && !String(rel.version).startsWith(`${since}.`)) {
+    problems.push(`data/release.json is version ${rel.version} but the page says "New in ${since}": run pnpm release:build for the finished disk image first`);
   }
 }
 
