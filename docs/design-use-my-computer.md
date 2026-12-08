@@ -1,6 +1,6 @@
 # Design: let a run use my Chrome, Terminal and screen (draft for review)
 
-Status: Phase 1 design. Base: `main` at 21d0842 (1.16.0). Nothing in this note is implemented. `docs/safety.md` stays the binding document; this note is the evidence, the feasibility verdicts and the proposed rules. Applies to the pins `@anthropic-ai/claude-agent-sdk` 0.3.287 (`sidecar/sdk-pin`) and `@anthropic-ai/claude-code` 2.1.332 (`sidecar/claude-pin`).
+Status: Phase 1 design, **Phase 2 implemented for Chrome and the Agent terminal (see section 12)**; the whole-screen part is a documented gap. Base: `main` at 21d0842 (1.16.0). `docs/safety.md` stays the binding document; this note is the evidence, the feasibility verdicts and the proposed rules. Applies to the pins `@anthropic-ai/claude-agent-sdk` 0.3.287 (`sidecar/sdk-pin`) and `@anthropic-ai/claude-code` 2.1.332 (`sidecar/claude-pin`).
 
 Owner request: "use my Chrome, Terminal and PC when I want it, like the Claude app". Decisions already taken: all three, each only when switched on; reuse Claude's own pieces where they are reachable; off by default; a per-run switch; cards for every new thing; Bypass skips the cards of an already switched-on capability but never the switch; never on server runs, sandbox, phone relay, loop script steps or helpers unless the lead grant covers them.
 
@@ -12,7 +12,7 @@ Owner request: "use my Chrome, Terminal and PC when I want it, like the Claude a
 | **My screen** (computer use) | **Blocked on the pinned path** | The official CLI doc says: "In the CLI, computer use requires macOS 14 or later and an interactive session" and "Computer use is not available in non-interactive mode with the `-p` flag". The SDK runs the CLI in exactly that non-interactive stream mode. The CLI binary does contain `mcp__computer-use__` names, but they are turned on by the interactive `/mcp` dialog ("Turn on computer use?"), not by a flag or a setting, and an init report of `claude -p` with and without `--chrome` lists no computer-use tool (checked). The desktop app's computer use is a separate product that the SDK/CLI path cannot reach. Not faked. Options in section 9. |
 | **Terminal** | **Feasible, but IDE-owned, not reused** | Claude has no terminal-window tool to reuse. We add an in-process MCP server (the pattern of `peer_list` / `peer_send`, `sidecar/src/adapters/claude-sdk/peer-tools.ts`) whose tools type into a visible terminal tab of the IDE (`crates/term`), after Rust judged the text with the exec policy. A real Terminal.app window is not proposed (section 6.3). |
 
-Recommendation: ship Chrome and Terminal behind the extras toggle `computer.use`; keep the screen as a documented gap with refusing policy rows already in place (so a future path cannot appear unjudged). Because the owner said that a core part that is impossible stops Phase 2 and gets reported, **Phase 2 waits for the owner's choice** (section 9).
+Recommendation: ship Chrome and Terminal behind the extras toggle `computer.use`; keep the screen as a documented gap with refusing policy rows already in place (so a future path cannot appear unjudged). The owner decided (section 9, "Decisions"): build Chrome and the Agent terminal now, keep the screen as a documented gap.
 
 ## 2. Evidence
 
@@ -145,6 +145,21 @@ Not implemented; the owner decided not to fake it. The refusing rows `computer.s
 
 Open questions: (1) may Bypass also skip the four page-content cards of 4.1? (default: no); (2) is the IDE's own terminal tab an acceptable "real visible terminal" (default: yes, Terminal.app not offered)? (3) is the sensitive list in 4 right, and may the person extend it in Settings? (default: yes, extend only, never shorten tier 1); (4) Phase 2 now for Chrome and Terminal while the screen stays a documented gap? (default: yes, if you confirm).
 
+### Decisions (given by the owner for Phase 2)
+
+1. Build Chrome (`claude-in-chrome`, `extraArgs {chrome: null}` on the pinned CLI) and the Terminal now, as a dedicated visible IDE terminal tab (not Terminal.app). Whole-PC screen control stays a documented gap; the screen tool names stay refused so they can never reach the generic MCP allow rule.
+2. In Bypass on a local run the four "what is on the page" cards (sensitive sites, unknown origin, file upload, recording) always ask. Ordinary pages and commands follow Bypass (the cards of an already switched-on surface are skipped); the per-run switch itself is required, defaults to off and carries a strong warning.
+3. The IDE terminal tab is acceptable.
+4. The sensitive list of section 4 is used; the person may extend it in Settings, never shorten the tier-1 part.
+
+### The screen: what would unlock it later
+
+* The SDK or the `-p` path exposes Anthropic's computer-use tools (today the CLI says "Computer use is not available in non-interactive mode with the `-p` flag"), with a way for the host to answer its per-app approvals; or
+* an IDE-owned `intely-screen` MCP server (option 2 above) that gets its own design, native code for each platform, the platform's screen-recording and accessibility permissions and its own per-app approvals, and a review of its own; or
+* an interactive Claude session driven by the IDE (not the SDK) whose tool calls can still be sent through the broker.
+
+Until one of these exists the names `mcp__computer-use__*` and `mcp__remote-devices__computer_*` are refused in every mode (`computer.screen.unreachable`), the Settings page says so, and no switch is shown. A test (`the_screen_names_never_reach_the_generic_mcp_rule`) pins it.
+
 ## 10. Audit, chip, kill switch, privacy
 
 * **Audit lines** (run log, one pair per call): `computer.request { surface, tool, origin|program, rule, scope }`, `computer.resolved { grant: once|like|all|bypass|deny, pattern }`, `computer.switch { surface, on|off, by: person }`, `computer.revoke { reason: chip|stop|mode|resume|end }`. Page text, screenshots, typed secrets and terminal output are never in the log; the command and the URL are, redacted like Bash.
@@ -155,3 +170,14 @@ Open questions: (1) may Bypass also skip the four page-content cards of 4.1? (de
 ## 11. Phase 2 plan (if confirmed), with the tests an adversary would try
 
 Extras toggle `computer.use` (default off; `ui/src/modules/versions/{index,toggle}.ts` pattern; en + hu), Settings page, New-run switches, header chip, cards, `policy/computer.rs` with the ids above, host `RunComputer` state and epoch, sidecar `gate.ts` branch and `intent.ts` class, `extraArgs` and `intely-terminal` wiring, isolation-check allowance for exactly `claude-in-chrome` when the switch is on, docs (`safety.md`, `privacy.md`), CHANGELOG, demo-data screenshots light and dark. Tests: agent_core differential corpus (every tier-1 line denies in all five modes under every grant incl. Bypass and the new switches), `computer.stale` Stop-race tests, host fakes for the epoch/revoke, sidecar vitest for the gate (names, `browser_batch` split, unknown tool, tab-origin tracking), ui card tests (focus rule, key guard, Deny first). Honest limits: the real extension, real Chrome and a real subscription sign-in cannot be tested in CI or in this container; the live check is a manual script for the owner.
+
+## 12. As built (Phase 2)
+
+Where the implementation differs from, or settles, the proposal above.
+
+* **Rules**: `crates/agent_core/src/policy/computer.rs` (pure, tested in `crates/agent_core/tests/computer_policy.rs`), entered from `decide_mcp` before the generic MCP rules. A new `ConfirmKind::Computer`; the grant check is `Jail::computer_lift`, which ignores "allow everything for this session" (`accept_all`). "Everything for this run" on a card is the host's per-surface flag (`all_chrome`, `all_terminal`), offered only on `chrome.origin` and `term.session`.
+* **Epoch** (`PolicyContext::computer.epoch`): the sidecar stamps every call with the epoch of its session. A revoke (the chip, Stop, any mode change) bumps it before anything else, clears the surface's grants and flags and, if the session holds the Chrome flag or the terminal server, marks the run for a restart without them: at once when the run is idle, otherwise at its next message. A resume, the idle reaper and an app restart begin with both switches off; only a restart the host makes itself keeps the other surface on.
+* **Terminal**: the sidecar's in-process `intely-terminal` server forwards to the host (`terminal/run|read|interrupt`); the host judges again (epoch, a plain single line, an idle shell read from the pty by the host itself, no Stop under way) and then asks the `AgentTerminal` port. The shell state in a policy request is overwritten by the host's own reading, never taken from the sidecar. The text goes through the same `decide_exec` as a Bash call of the run in the run's own mode.
+* **Chrome**: the page a call acts on comes from the tab bookkeeping of the sidecar (`TabTracker`, filled from the results of the tab tools; a click, a form fill or a script makes the tab's address unknown until it is read again, and an unknown address is the once-only `chrome.unknown-origin` card). This is best effort and is stated in `docs/safety.md`.
+* **Not built, and why**: a switch for the screen (gap above); a lead grant that names a helper for these tools (helpers are refused with `computer.context`; nothing lets a role ask); loop script steps carrying the switch (a loop never sets it). Page content, screenshots and terminal output are never written by the IDE; the audit lines are the host's `permission.grants` event with the switches, and the cards' own request and resolved events.
+* **Needs the owner's machine**: the real extension, Chrome and a claude.ai sign-in (manual checklist in the pull request), and the Tauri side that implements `AgentTerminal` on `crates/term` and the two commands `agent_computer_set` and `agent_computer_revoke`.

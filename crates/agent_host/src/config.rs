@@ -142,6 +142,45 @@ pub type VersionSupplier = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// Whether a window of the IDE is open on this computer right now, i.e. whether a card can be seen and answered here.
 pub type UiSupplier = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// What Settings > Computer use says now (read at every decision, so turning the extra off reaches a run that is already working).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ComputerSettings {
+    /// The extras toggle `computer.use` (default off).
+    pub enabled: bool,
+    /// Hosts the person added to the sensitive list (they can add, never remove a tier-1 entry).
+    pub sensitive_extra: Vec<String>,
+    /// `host:port` of this IDE's own listeners (preview proxy, remote gateway): never opened by the agent.
+    pub ide_hosts: Vec<String>,
+}
+
+pub type ComputerSupplier = Arc<dyn Fn() -> ComputerSettings + Send + Sync>;
+
+/// What the Agent terminal answers after it typed a line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TerminalOut {
+    /// The output that appeared since the line was typed (the port waits a short while for it), raw: the host redacts and caps it.
+    pub output: String,
+    /// The shell is at an idle prompt again.
+    pub idle: bool,
+}
+
+/// The visible terminal tab the agent types into (`crates/term` in the app; a fake in tests). The host owns WHAT may be typed (policy, epoch,
+/// one plain line, idle shell); the port only does it, one tab per run, and shows the person that the agent is typing.
+pub trait AgentTerminal: Send + Sync {
+    /// Opens (or reuses) the run's "Agent terminal" tab in `cwd`: a shell started by the app from a fixed environment with the git shim on `PATH`.
+    fn open(&self, agent_id: &str, title: &str, cwd: &std::path::Path) -> Result<(), String>;
+    /// Whether the shell is at an idle prompt (the foreground process group is the shell); `None` = there is no tab for the run.
+    fn idle(&self, agent_id: &str) -> Option<bool>;
+    /// Types `line` and Enter, waits a short while for the output, and returns what it saw.
+    fn type_line(&self, agent_id: &str, line: &str) -> Result<TerminalOut, String>;
+    /// The last `lines` lines on the tab.
+    fn read(&self, agent_id: &str, lines: usize) -> Result<String, String>;
+    /// Sends Ctrl-C and nothing else.
+    fn interrupt(&self, agent_id: &str) -> Result<(), String>;
+    /// The agent may not type any more (a revoke, Stop, the end of the session); the tab stays for the person to read.
+    fn release(&self, agent_id: &str);
+}
+
 #[derive(Clone)]
 pub struct HostConfig {
     /// `~/Library/Application Support/IntelySwitchIDE`: runs/, shims/, gate.json, enforcement.json.
@@ -203,6 +242,10 @@ pub struct HostConfig {
     /// Whether a window is open to show a card of a confirmable stop. `None` = no window can be asked (tests, a headless host): such a
     /// stop is refused at once, with the reason.
     pub ui_attached: Option<UiSupplier>,
+    /// Settings > Computer use (`None` = the extra does not exist in this build: nothing is offered).
+    pub computer: Option<ComputerSupplier>,
+    /// The Agent terminal tab (`None` = no terminal in this build: the Terminal switch is refused).
+    pub terminal: Option<Arc<dyn AgentTerminal>>,
 }
 
 impl HostConfig {
@@ -237,6 +280,8 @@ impl HostConfig {
             no_unattended: false,
             servers: None,
             ui_attached: None,
+            computer: None,
+            terminal: None,
         }
     }
 

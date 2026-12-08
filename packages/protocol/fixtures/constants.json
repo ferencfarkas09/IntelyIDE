@@ -41,6 +41,17 @@
     "cliPromptTool": "intely:cli-prompt",
     "maxCliReason": 300,
     "tierOne": [
+      "computer.off",
+      "computer.context",
+      "computer.stale",
+      "computer.unknown-tool",
+      "computer.screen.unreachable",
+      "chrome.sensitive-origin",
+      "chrome.password-field",
+      "chrome.form-value",
+      "chrome.file-upload",
+      "term.control",
+      "term.interactive",
       "read.never-read",
       "fs.protected",
       "fs.protected-arg",
@@ -121,6 +132,42 @@
       {
         "rule": "cli.prompt-denied",
         "variant": "a prompt of the Claude CLI that Automatic and Bypass cannot answer"
+      },
+      {
+        "rule": "chrome.origin",
+        "variant": "an origin the person has not allowed yet in this run (Chrome)"
+      },
+      {
+        "rule": "chrome.sensitive-category",
+        "variant": "a banking, payment, government, cloud-console, mail or chat site, or one the person added"
+      },
+      {
+        "rule": "chrome.unknown-origin",
+        "variant": "a call whose page the IDE cannot name"
+      },
+      {
+        "rule": "chrome.js",
+        "variant": "a script run inside a page"
+      },
+      {
+        "rule": "chrome.file-upload",
+        "variant": "a file that is neither protected nor secret, sent to a page"
+      },
+      {
+        "rule": "chrome.network-read",
+        "variant": "the network log of a page"
+      },
+      {
+        "rule": "chrome.record",
+        "variant": "a recording of the browser"
+      },
+      {
+        "rule": "chrome.batch",
+        "variant": "a batch that cannot be split into single actions"
+      },
+      {
+        "rule": "term.session",
+        "variant": "the first use of the Agent terminal in a run"
       }
     ]
   },

@@ -175,5 +175,13 @@
   "stops.done.role.like": "Ebben a sessionben így megengedted ezt a(z) {what} szerepnek",
   "stops.done.role.used": "A(z) {what} szerep az „így” engedéllyel tette meg",
   "stops.done.all.used": "Engedélyezve a „minden ebben a sessionben” engedéllyel: {what}",
-  "stops.done.all.given": "Mindent engedélyeztél ebben a sessionben"
+  "stops.done.all.given": "Mindent engedélyeztél ebben a sessionben",
+  "stops.ask.computer": "{what}",
+  "stops.like.kind.computer": "ez az oldal vagy munkamenet",
+  "stops.confirm.q.computer": "Engedélyezed?",
+  "stops.run.computer": "Engedélyezés ilyenre erre a futásra",
+  "stops.done.computer.once": "Egyszer engedélyezted: {what}",
+  "stops.done.computer.like": "Erre a futásra engedélyezted: {what}",
+  "stops.done.computer.run": "A hétköznapi oldalakat és parancsokat engedélyezted erre a futásra",
+  "stops.done.computer.used": "Engedélyezve: {what} a „erre a futásra” engedély alapján"
 }

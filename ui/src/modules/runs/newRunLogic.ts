@@ -26,6 +26,8 @@ export interface NewRunDraft {
   mcpServers?: string[];
   /** The run picker's choice (model, effort, ultracode), already reduced to what was picked. Absent fields: the role's own. */
   pick?: { model?: string; effort?: Effort; ultracode?: boolean };
+  /** "Let this run use: Chrome / Terminal" (memory only, default off): what was switched on in New run. */
+  computer?: { chrome?: boolean; terminal?: boolean };
 }
 
 /**
@@ -112,6 +114,8 @@ export function startRequest(draft: NewRunDraft, role: Pick<RoleInfo, "provider"
     ...(location ? { location } : {}),
     ...(pick.model ? { model: pick.model } : {}),
     ...(pick.effort ? { effort: pick.effort } : {}),
+    // only a local Claude run, and only what was switched on (a plain run is byte-identical to before)
+    ...(!location && (draft.computer?.chrome || draft.computer?.terminal) && draft.mode !== "auto" && (provider ?? role?.provider) === "claude" ? { computer: { chrome: draft.computer.chrome === true, terminal: draft.computer.terminal === true } } : {}),
   };
   // Auto on Claude names no provider: the host knows the lead is a Claude agent. Ultracode is for a run of one role (the host refuses it for Auto).
   if (draft.mode === "auto") return { role: AUTO_ROLE, repoIds: draft.repoIds, prompt: draft.prompt, ...chosen };

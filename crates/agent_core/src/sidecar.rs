@@ -220,6 +220,18 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub token_habits: Option<bool>,
+        /// What the person switched on for this run: Chrome (the CLI's `--chrome`) and/or the Agent terminal, and the epoch the host stamped on
+        /// this session (a call of an older session is refused by the broker). `None` = nothing, and a request that serialises exactly as before.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub computer: Option<ComputerSession>,
+    }
+
+    #[serde(rename_all = "camelCase")]
+    pub struct ComputerSession {
+        pub chrome: bool,
+        pub terminal: bool,
+        pub epoch: u32,
     }
 
     #[serde(rename_all = "camelCase")]
@@ -359,6 +371,14 @@ wire_types! {
         /// note to the target run, wherever that runs; the sidecar never talks to another run itself.
         #[serde(rename = "peer/send")]
         PeerSend { agent_id: String, run_id: String, text: String },
+        /// Sidecar -> Rust: the run calls `terminal_run` / `terminal_read` / `terminal_interrupt` of the Agent terminal. The host judges again
+        /// (epoch, plain single line, idle shell) and types into its own visible tab; it replies `{status, output?, idle?}` or `{status: "refused", reason}`.
+        #[serde(rename = "terminal/run")]
+        TerminalRun { agent_id: String, epoch: u32, text: String },
+        #[serde(rename = "terminal/read")]
+        TerminalRead { agent_id: String, epoch: u32, lines: u32 },
+        #[serde(rename = "terminal/interrupt")]
+        TerminalInterrupt { agent_id: String, epoch: u32 },
         #[serde(rename = "cancel/request")]
         CancelRequest { agent_id: String, soft_ms: u32, term_ms: u32 },
         /// Sidecar -> Rust, after the turn ended (or the soft deadline passed).
@@ -413,6 +433,9 @@ impl SidecarBody {
             SidecarBody::SessionNote { .. } => "session/note",
             SidecarBody::PeerList { .. } => "peer/list",
             SidecarBody::PeerSend { .. } => "peer/send",
+            SidecarBody::TerminalRun { .. } => "terminal/run",
+            SidecarBody::TerminalRead { .. } => "terminal/read",
+            SidecarBody::TerminalInterrupt { .. } => "terminal/interrupt",
             SidecarBody::CancelRequest { .. } => "cancel/request",
             SidecarBody::CancelDone { .. } => "cancel/done",
             SidecarBody::PermissionAnswer { .. } => "permission/answer",
@@ -491,6 +514,9 @@ pub fn sample_messages() -> Vec<serde_json::Value> {
         json!({"v":1,"id":68,"type":"session/note","body":{"agentId":"a1","noteId":"n3","text":"The API is ready.","from":"run 'Backend' (server build-1)"}}),
         json!({"v":1,"id":69,"type":"peer/list","body":{"agentId":"a1"}}),
         json!({"v":1,"id":70,"type":"peer/send","body":{"agentId":"a1","runId":"a2","text":"The API is ready."}}),
+        json!({"v":1,"id":71,"type":"terminal/run","body":{"agentId":"a1","epoch":3,"text":"ls -la"}}),
+        json!({"v":1,"id":72,"type":"terminal/read","body":{"agentId":"a1","epoch":3,"lines":60}}),
+        json!({"v":1,"id":73,"type":"terminal/interrupt","body":{"agentId":"a1","epoch":3}}),
         json!({"v":1,"id":63,"type":"reply","body":{"ok":true,"servers":[
             {"name":"github","status":"connected","tools":[{"name":"search_issues","description":"Search issues"},{"name":"get_issue"}]},
             {"name":"docs","status":"failed","error":"spawn ENOENT","tools":[]},

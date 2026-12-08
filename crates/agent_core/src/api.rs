@@ -182,6 +182,19 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub ultracode: Option<bool>,
+        /// "Let this run use: Chrome / Terminal" (the New run switches; default off, never remembered, ignored unless Settings > Computer use is on
+        /// and the run is a local Claude run). Absent = both off.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub computer: Option<ComputerPicks>,
+    }
+
+    #[serde(rename_all = "camelCase")]
+    pub struct ComputerPicks {
+        #[serde(default)]
+        pub chrome: bool,
+        #[serde(default)]
+        pub terminal: bool,
     }
 
     /// An `@file` mention of the composer.

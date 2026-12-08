@@ -42,6 +42,7 @@ import { createComposerAttachments } from "../attachments/composer";
 import { promptWithAttachments, takePendingForNewRun } from "../attachments/newRunPrompt";
 import { effortChoice, isClaudeModelId, modelChoices, pickBlocker, pickRequest, restoredPick, ultracodeOffered, type RunPick } from "../runpicker/logic";
 import { runPickerEnabled } from "../runpicker/toggle";
+import { ComputerSwitches, type ComputerPick } from "../computer/RunSwitches";
 import "./runs.css";
 import "./newrun.css";
 
@@ -94,6 +95,8 @@ export function NewRunDialog() {
   // The run picker: what the provider offers (the live list once the CLI answered), the choice, and the one remembered from the last start.
   const [caps, setCaps] = createSignal<RoleProviderCaps[]>([]);
   const [runPick, setRunPick] = createSignal<RunPick>({});
+  /** "Let this run use: Chrome / Terminal": memory only, default off, never remembered (not even from one New run to the next). */
+  const [computerPick, setComputerPick] = createSignal<ComputerPick>({});
   const [pickTouched, setPickTouched] = createSignal(false);
   // The choice remembered from the last start, per provider and role (Auto included): `runs.lastPicks["claude:developer"]`.
   const [savedPicks, setSavedPicks] = createSignal<Record<string, { lastModel?: unknown; lastEffort?: unknown }>>({});
@@ -137,6 +140,7 @@ export function NewRunDialog() {
     permission: permission(),
     ...(McpRunPicker ? { mcpServers: mcpStartIds(mcpValue(), modeProvider()) } : {}),
     ...(pickSent() ? { pick: pickSent() } : {}),
+    ...(computerPick().chrome || computerPick().terminal ? { computer: computerPick() } : {}),
   });
   const att = createComposerAttachments({ key: "newrun", get label() { return t("attach.promptLabel"); }, provider: () => (mode() === "auto" ? autoProvider() : current()?.provider ?? "claude"), caps: () => "files", root: () => document.querySelector<HTMLElement>(".newrun") ?? undefined, priority: 95, active: newRunOpen });
   const choices = createMemo(() => providerChoices(current(), providers(), runnable(), enforcement()));
@@ -713,6 +717,7 @@ export function NewRunDialog() {
               disabled={busy()}
             />
           </Show>
+          <ComputerSwitches value={computerPick()} onChange={setComputerPick} offered={!claudeAuto() && modeProvider() === "claude"} bypass={permission() === "bypass"} disabled={busy()} />
           <Show when={McpRunPicker}>
             <div class="newrun__field newrun__mcp">
               <Dynamic component={McpRunPicker} value={mcpValue()} onChange={setMcpValue} provider={modeProvider()} mode={permission()} workspaceId={activeId()} disabled={busy()} />

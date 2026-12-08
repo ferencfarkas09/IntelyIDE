@@ -734,6 +734,25 @@ impl Jail {
         false
     }
 
+    /// Whether a person lifted this computer card (kind `computer`): a "once" grant for this tool call and this exact scope, or a "like this"
+    /// grant whose pattern covers the offer's. NEVER "Allow everything for this session" (`accept_all`): that yes does not reach the person's
+    /// browser or terminal. A standing grant that lifts it is recorded for the run log.
+    pub fn computer_lift(&self, offer: &ConfirmOffer) -> bool {
+        if !self.grants_on || offer.kind != ConfirmKind::Computer {
+            return false;
+        }
+        if self.grants.iter().any(|g| g.like.is_none() && g.kind == offer.kind && g.scope == offer.scope && g.tool_id.as_deref() == Some(self.tool_id.as_str())) {
+            return true;
+        }
+        if let Some(like) = &offer.like {
+            if self.grants.iter().any(|g| g.covers_like(offer.kind, like)) {
+                self.record(UsedGrant { offer: offer.clone(), via: StopGrantScope::Like });
+                return true;
+            }
+        }
+        false
+    }
+
     /// A "once" grant bound to this very tool call covers exactly this `scope`: the person saw the whole command.
     pub fn once_granted(&self, kind: ConfirmKind, scope: &str) -> bool {
         self.grants_on
