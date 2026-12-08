@@ -64,7 +64,7 @@ function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; o
       when={isExitPlan(p.intent)}
       fallback={<PermissionCard item={p} delegates={agentView(props.agentId)?.delegates} runTitle={(id) => agentRow(id)?.title} onAnswer={(d, extra) => void answerPermission(props.agentId, p.reqId, d, extra).catch(() => {})} />}
     >
-      <PlanApprovalCard item={p} mcp={agentRow(props.agentId)?.mcp} onAnswer={(d, extra) => void answerPermission(props.agentId, p.reqId, d, extra).catch(() => {})} />
+      <PlanApprovalCard item={p} agentId={props.agentId} mcp={agentRow(props.agentId)?.mcp} onAnswer={(d, extra) => void answerPermission(props.agentId, p.reqId, d, extra).catch(() => {})} />
     </Show>
   );
   /** A member of an activity group that is not a call or a thought: a settled request, drawn as its resolved line. */

@@ -4,6 +4,11 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- Plan page: when the agent proposes a plan, **Open plan** (also Ctrl/Cmd+Shift+P on the card) shows it as a page in its own tab: an outline with arrow-key navigation, collapsible sections (Expand all / Collapse all), tables in scrollable regions, code blocks with a copy button, and a Steps checklist whose status (to do, in progress, done, not done) follows the agent's own to-do list and cannot be ticked by hand. Diagrams in ` ```mermaid ` / ` ```flow ` fences (flowcharts) are drawn by a small built-in renderer with hard limits; anything else is shown as code with the reason. Links are buttons: loopback opens at once, any other https host asks first and shows the whole address. You can comment on a section and send the comments as one revision through the card's own "Request changes" (you press Send); an older version stays readable and is marked as replaced. Export as `.md` or a standalone `.html` (no script, no external reference), or print. Plans are read from the run's own record, so a finished run reopens with its plans. A new section Settings > Plan view switches between **Page** (default) and the **Plain card**. English and Hungarian. Nothing leaves your machine; see [docs/privacy.md](docs/privacy.md), [docs/safety.md](docs/safety.md) and [docs/design-plan-page.md](docs/design-plan-page.md).
+- Plan page: a one-line hint that publishing a plan as a claude.ai Artifact is done by asking the agent in Ask mode (its own Artifact tool and its normal card). It stays hidden until the IDE can tell the login type and that the tool exists; there is no Publish button and no upload code. See [docs/design-plan-artifacts.md](docs/design-plan-artifacts.md).
+
 ## [1.16.0] - 2026-12-05
 
 ### Added

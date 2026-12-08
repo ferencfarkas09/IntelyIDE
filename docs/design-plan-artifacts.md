@@ -1,6 +1,6 @@
 # Design: publishing a plan as a claude.ai Artifact (not shipped in 1.17)
 
-Status: **blocked, nothing implemented.** Decision record for the optional "Publish as Artifact" part of the plan page. The full analysis is in [design-plan-page.md](design-plan-page.md#part-2-publish-as-artifact-feasibility-verdict); this page lists what blocks and what the options are.
+Status: **decided: option B (a hint on the plan page, no upload code); option C is a later, separate PR.** Decision record for the optional "Publish as Artifact" part of the plan page. The full analysis is in [design-plan-page.md](design-plan-page.md#part-2-publish-as-artifact-feasibility-verdict); this page lists what blocks and what the options are.
 
 ## What blocks
 
@@ -15,9 +15,9 @@ Status: **blocked, nothing implemented.** Decision record for the optional "Publ
 
 ## Options
 
-- **A (recommended).** Part 1 only. The `.html` export is the way to share a plan.
-- **B.** A, plus one line on the page: publishing is done by asking the agent in Ask mode, where the existing card appears.
-- **C.** A click-minted, single-use grant bound to the hash of one exported file, with a confirmation card, secrets scan, audit line and a tier-1 rule refusing every agent-initiated call. Only after a real-machine check shows the tool works under the SDK; a separate PR, with independent adversarial review (it changes the safety layer and adds outward network use; `docs/privacy.md` would say "when you click Publish, this content is sent to claude.ai through your Claude login").
+- **A.** Part 1 only. The `.html` export is the way to share a plan.
+- **B (chosen by the owner for 1.17).** A, plus one line on the page: publishing is done by asking the agent in Ask mode, where the existing card appears. The line is shown only where the IDE can know it is true (Ask mode, claude.ai login, `Artifact` in the session tool list) and never says it works; the window does not know the last two yet, so it is hidden until the real-machine checks below give a signal (`ui/src/modules/planpage/hint.ts`). No Publish button, no upload code, no settings key.
+- **C.** A click-minted, single-use grant bound to the hash of one exported file, with a confirmation card, secrets scan, audit line and a tier-1 rule refusing every agent-initiated call. Only after a real-machine check shows the tool works under the SDK; a later separate PR (not part of 1.17), with independent adversarial review (it changes the safety layer and adds outward network use; `docs/privacy.md` would say "when you click Publish, this content is sent to claude.ai through your Claude login").
 
 ## Checks to run on a real machine before C
 

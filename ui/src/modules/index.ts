@@ -53,6 +53,7 @@ import { register as roles } from "./roles";
 import { register as run } from "./run";
 import { register as runs } from "./runs";
 import { register as runSummary } from "./runsummary";
+import { register as planPage } from "./planpage";
 import { register as search } from "./search";
 import { register as sendToAgent } from "./sendtoagent";
 import { register as sentry } from "./sentry";
@@ -129,6 +130,7 @@ export const MODULES: readonly FeatureModule[] = [
   { id: "checkpoints", register: checkpoints },
   { id: "autotest", register: autotest },
   { id: "runsummary", register: runSummary },
+  { id: "planpage", register: planPage },
   { id: "loops", register: loops },
 ];
 
