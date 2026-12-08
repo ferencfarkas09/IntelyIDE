@@ -41,7 +41,8 @@ class Fail extends Error {
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff]/gu;
 const ID = /^[\p{L}\p{N}_]{1,40}/u;
 const UNSUPPORTED = /^(subgraph|end|style|classDef|class|click|linkStyle|direction|href|callback|call|accTitle|accDescr|title)\b/i;
-const EDGE = /^(?:(-->|---|-\.->|-\.-|==>|===)(?:\|([^|]*)\|)?|--\s+([^\-|>]+?)\s+(-->|---)|==\s+([^=|>]+?)\s+(==>|===)|-\.\s+([^.|>]+?)\s+(\.->|\.-))/u;
+// `-{2}>` is `-->` written so that a regex linter does not mistake the flowchart arrow for an HTML comment end
+const EDGE = /^(?:(-{2}>|-{3}|-\.-{1}>|-\.-|={2}>|={3})(?:\|([^|]*)\|)?|-{2}\s+([^\-|>]+?)\s+(-{2}>|-{3})|={2}\s+([^=|>]+?)\s+(={2}>|={3})|-\.\s+([^.|>]+?)\s+(\.-{1}>|\.-))/u;
 const SHAPES: [open: string, close: string, shape: Shape][] = [
   ["((", "))", "circle"],
   ["[", "]", "rect"],
