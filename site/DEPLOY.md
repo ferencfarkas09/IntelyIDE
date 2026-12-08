@@ -31,7 +31,7 @@ added to the repository's dependencies.
 ## Before a release
 
 `data/release.json` is the only source of the download facts: version, date, `minMacOS`, asset URLs, sizes and SHA-256
-values. Update it from the finished disk image, then run `npm run deploy`. The production check refuses a placeholder.
+values. Update it from the finished disk image, then run `npm run deploy`. The production check refuses a placeholder, and it refuses a `release.json` whose version does not match the "New in x.y" section of the IntelyIDE page (`whatsNew.since` in `src/content/en.mjs`), so the copy and the download cannot drift apart (`npm run deploy`, `deploy:dry` and `build:prod` pass `--require-release-match` for this).
 
 ## Custom domain (optional)
 
