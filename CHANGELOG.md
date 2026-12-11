@@ -4,7 +4,7 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
-## [1.16.0] - 2026-12-05
+## [1.16.0] - 2026-12-11
 
 ### Added
 
