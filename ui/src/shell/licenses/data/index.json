@@ -2,11 +2,11 @@
   "schema": 1,
   "generator": {
     "tool": "scripts/licenses/gen.mjs",
-    "cargoLockSha256": "f5773f19fc365fe10dab25e980e9bfd29985821b574eea2cbe310ea1ef7bdeee",
+    "cargoLockSha256": "ecf99ac0b5674cefcff40b52dfbb8446ce6f6741246dc17a2ebf91d57a473577",
     "pnpmLockSha256": {
-      "root": "b08e74f51398e5f02391055446f2824f8f6f317fb2f89341345a17cca71800b2",
+      "root": "ef19e2a3e05e8f95743d2671bb5fe1daedd95c56e9b8f0ef41a1b9bd302460fc",
       "remote-web": "628d20ebdaa78e7c2c5791a1bbb5f0f7b9e3fb3df95db00db2b97f814783eff5",
-      "remote-relay": "98815c82702da15faa08ff6343d1ca6f3d4b999909134573db4db2767086a105"
+      "remote-relay": "cc5e10bbaf4eb2467ceda6e000339de15fe784987eefcd1e7af66c26c975f277"
     },
     "platforms": [
       "x86_64-apple-darwin",
@@ -3731,10 +3731,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:ecdsa@0.17.0",
+      "id": "cargo:ecdsa@0.17.1",
       "kind": "cargo",
       "name": "ecdsa",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -3751,7 +3751,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/RustCrypto/signatures/tree/master/ecdsa",
-      "sourceUrl": "https://crates.io/crates/ecdsa/0.17.0",
+      "sourceUrl": "https://crates.io/crates/ecdsa/0.17.1",
       "verdict": "ok"
     },
     {
@@ -3779,10 +3779,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:elliptic-curve@0.14.1",
+      "id": "cargo:elliptic-curve@0.14.3",
       "kind": "cargo",
       "name": "elliptic-curve",
-      "version": "0.14.1",
+      "version": "0.14.3",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -3799,7 +3799,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/RustCrypto/traits",
-      "sourceUrl": "https://crates.io/crates/elliptic-curve/0.14.1",
+      "sourceUrl": "https://crates.io/crates/elliptic-curve/0.14.3",
       "verdict": "ok"
     },
     {
@@ -8374,10 +8374,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:serde@1.0.229",
+      "id": "cargo:serde@1.0.230",
       "kind": "cargo",
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -8392,7 +8392,7 @@
       ],
       "distributed": true,
       "homepage": "https://serde.rs",
-      "sourceUrl": "https://crates.io/crates/serde/1.0.229",
+      "sourceUrl": "https://crates.io/crates/serde/1.0.230",
       "verdict": "ok"
     },
     {
@@ -8440,10 +8440,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:serde_core@1.0.229",
+      "id": "cargo:serde_core@1.0.230",
       "kind": "cargo",
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -8458,14 +8458,14 @@
       ],
       "distributed": true,
       "homepage": "https://serde.rs",
-      "sourceUrl": "https://crates.io/crates/serde_core/1.0.229",
+      "sourceUrl": "https://crates.io/crates/serde_core/1.0.230",
       "verdict": "ok"
     },
     {
-      "id": "cargo:serde_derive@1.0.229",
+      "id": "cargo:serde_derive@1.0.230",
       "kind": "cargo",
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -8480,7 +8480,7 @@
       ],
       "distributed": true,
       "homepage": "https://serde.rs",
-      "sourceUrl": "https://crates.io/crates/serde_derive/1.0.229",
+      "sourceUrl": "https://crates.io/crates/serde_derive/1.0.230",
       "verdict": "ok"
     },
     {
@@ -8506,10 +8506,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:serde_json@1.0.154",
+      "id": "cargo:serde_json@1.0.157",
       "kind": "cargo",
       "name": "serde_json",
-      "version": "1.0.154",
+      "version": "1.0.157",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -8524,7 +8524,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/serde-rs/json",
-      "sourceUrl": "https://crates.io/crates/serde_json/1.0.154",
+      "sourceUrl": "https://crates.io/crates/serde_json/1.0.157",
       "verdict": "ok"
     },
     {
@@ -11501,10 +11501,10 @@
       "verdict": "ok"
     },
     {
-      "id": "npm:zod@4.6.5",
+      "id": "npm:zod@4.6.7",
       "kind": "npm",
       "name": "zod",
-      "version": "4.6.5",
+      "version": "4.6.7",
       "expression": "MIT",
       "chosen": [
         "MIT"
