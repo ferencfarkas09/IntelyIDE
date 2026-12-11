@@ -280,11 +280,11 @@ T_ROOT="$TMP/root-deny" rg --full --only G12
 t_has "G12 fails in CI without cargo-deny" "$(gate_line G12)" "FAIL"
 reset
 T_ROOT="$TMP/root-deny" rg --full --only G12
-t_has "G12 does not fetch locally" "$(cat "$TMP/fake.log")" "deny --locked check --disable-fetch"
+t_has "G12 does not fetch locally" "$(cat "$TMP/fake.log")" "deny --locked --offline check"
 reset
 RG_EXTRA=(CI=true)
 T_ROOT="$TMP/root-deny" rg --full --only G12
-t_hasnt "G12 fetches in CI" "$(grep 'check' "$TMP/fake.log" | tail -1)" "--disable-fetch"
+t_hasnt "G12 fetches in CI" "$(grep 'check' "$TMP/fake.log" | tail -1)" "--offline"
 
 # --- G01 versions and tags ---------------------------------------------------------------------------------------------
 V="$TMP/vroot"
