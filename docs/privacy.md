@@ -115,6 +115,10 @@ Notes on the table:
 
 Programs that IntelyIDE starts (`claude` and other agent CLIs, `git`, `ssh`, `npm`, `wrangler`) have their own network and telemetry behaviour. IntelyIDE sets `WRANGLER_SEND_METRICS=false` for the `wrangler` it starts (`crates/relay_deploy/src/wrangler.rs`) and does not change `claude`'s analytics settings. Fonts are bundled with the app (`@fontsource-variable/inter` and `@fontsource-variable/jetbrains-mono`, see `ui/package.json`); nothing is loaded from a CDN.
 
+## The plan page: nothing leaves your machine
+
+When the agent proposes a plan, Plan view (Settings > Plan view, "Page" by default) shows it as a page: outline, sections, a checklist that follows the run, tables, code blocks and small diagrams. The page reads the plan from the run's own record on this computer (`runs/<agentId>.jsonl`) and draws it itself: no request is made, nothing is uploaded, no font, image, frame or script is loaded (the webview's CSP is unchanged). Diagrams are drawn by IntelyIDE's own small renderer, not by a library that could fetch anything. A link in a plan opens only after you click it; a link to another host asks first and shows the whole address, and only `https` is handed to your browser. **Export** (.md or .html) writes a file through your webview's download; the HTML file has no script and no external reference. Your review comments are kept in memory until you send them as a revision (through the same "Request changes" answer the card always had) and are lost when the window closes. There is no "Publish" button and no upload code: if you ask the agent to publish a plan as a claude.ai Artifact, that is the agent's own Artifact tool and its normal permission card (see [the design note](design-plan-artifacts.md)), not something the page does.
+
 ## Your Chrome and the Agent terminal (Settings > Computer use)
 
 Off by default, and switched on per run, never remembered. When you switch Chrome on for a run, that run acts in your real browser, signed in as you. What leaves this computer then:

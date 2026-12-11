@@ -547,6 +547,17 @@ One click on Fix assigns the issue, starts a run and hands it a prompt built fro
 - **Sentry is asked for the least it needs.** The request allow-list of `crates/sentry/src/client.rs` gains two reads, the people and the teams of the organization (the assign menu, one page each, kept in memory only); everything else is as before: https only, no redirects, the token redacted on every error path, nothing asked until a token and an organization are saved. Changing an issue (assigning it, resolving it) is refused in read-only mode, like a push.
 - **What is stored.** The preferences (who gets the issue, the role, the mode, the repository map, the prompt template) are in `settings.json` under `intelyfix`, no secrets; the link between an issue and its runs is in the webview's local storage, 200 entries at most.
 
+## The plan page: plan text is untrusted data (`modules/planpage`, `docs/design-plan-page.md`)
+
+A plan is written by the model, so the page treats it like any agent output. It adds no permission and changes none of the layers.
+
+- **One sanitiser, not widened.** Every markdown block goes through `renderMarkdown` (marked, then DOMPurify with the existing tag and attribute allow list: no `a`, `img`, `svg`, `iframe`, `style`, `script`, no handlers). Raw HTML in a plan is shown as text. The page then cuts every `class` to the renderer's own (`md-*`, `tok-*`, `language-*`), so a plan cannot dress up as a permission card.
+- **The answer buttons are outside the plan.** Approve and Request changes stay in the approval card, with its 1.15 rules: a key press that lands within 600 ms of the card appearing is swallowed, typing in the composer is never stolen, Automatic is never the default, Bypass is never offered. The page opens only on your click and never takes the focus. Comments only prefill the "Request changes" note; **you** press Send.
+- **Links are buttons.** The target is kept in a map, not in the page. Only `https` and loopback `http` are considered; a user name in front of the host (a look-alike such as `127.0.0.1` followed by an at sign and another host), hidden or bidi characters and other schemes are refused, and any host that is not loopback is confirmed in a dialog that shows the whole address.
+- **Diagrams cannot carry markup.** The in-house renderer builds SVG nodes with `createElementNS` and `textContent`; unsupported syntax (subgraph, style, class, click, init directives) is refused and shown as code, and hard limits (4000 characters, 60 nodes, 120 edges, 80 characters per label, a 120 ms layout budget) bound the work. Real Mermaid was evaluated and refused by the license gate; see the design note.
+- **Export is a UI-only action.** No agent tool maps to it; the file name is fixed, never taken from the plan; the HTML has a `default-src 'none'` policy, no script and no link target.
+- **Nothing is published.** Option B of the design: no upload code. An Artifact published by the agent is still its own tool call: a card in Ask and Accept edits, refused in Automatic and Bypass (`other.state-change`) and in read-only runs.
+
 ## Loops: what a loop can and cannot do (`docs/loops.md`, `crates/loops`, `crates/loops_host`, `modules/loops.rs`)
 
 A loop is a file of steps. It adds no permission of its own.

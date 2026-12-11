@@ -6,7 +6,7 @@
     "LICENSE", "LICENSES/**", "REUSE.toml", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md",
     "SECURITY.md", "SUPPORT.md", "TRADEMARKS.md", "THIRD_PARTY_LICENSES.md",
     "Cargo.toml", "Cargo.lock", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "deny.toml",
-    "assets/brand/**", "docs/screenshots/**", "docs/loops-screenshots/**", "assets/diagrams/**",
+    "assets/brand/**", "docs/screenshots/**", "docs/plan-page/**", "docs/loops-screenshots/**", "assets/diagrams/**",
     "crates/**", "src-tauri/**", "sidecar/**", "ui/**", "packages/**", "remote-relay/**", "remote-web/**", "registry/**",
     "scripts/**", "fixtures/**", "tests/**", "site/**",
     "docs/README.md", "docs/getting-started.md", "docs/architecture.md", "docs/safety.md", "docs/privacy.md",
@@ -19,7 +19,7 @@
     "docs/mobile-health.md",
     "docs/web-tools.md", "docs/node-tools.md",
     "docs/packaging.md", "docs/release-ci-checklist.md", "docs/team.md", "docs/peer-runs.md", "docs/install-linux.md", "docs/install-windows.md", "docs/loops.md",
-    "docs/design-ask-more-block-less.md", "docs/design-use-my-computer.md"
+    "docs/design-ask-more-block-less.md", "docs/design-plan-page.md", "docs/design-plan-artifacts.md", "docs/design-use-my-computer.md"
   ],
   "exclude": [
     "**/node_modules/**", "**/target/**", "**/dist/**", "**/dist-release/**", "**/coverage/**", "**/.DS_Store",
