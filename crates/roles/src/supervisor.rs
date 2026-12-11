@@ -567,7 +567,8 @@ impl Inner {
     }
 
     fn try_start(&self, def: &RoleDef, req: &RunsStartRequest, repos: &[RepoRef]) -> Result<RunRecord, EngineError> {
-        let summary = self.host.start_role(def, AgentStartRequest { role: def.name.clone(), repo_ids: req.repo_ids.clone(), prompt: req.prompt.clone(), mode: req.mode, mcp_servers: None, model: req.model.clone(), effort: req.effort, ultracode: req.ultracode }, repos)?;
+        // `mcp_servers` and `computer` stay off: both are picked per run in the New run dialog, and a queued, tray or script run has none.
+        let summary = self.host.start_role(def, AgentStartRequest { role: def.name.clone(), repo_ids: req.repo_ids.clone(), prompt: req.prompt.clone(), mode: req.mode, mcp_servers: None, model: req.model.clone(), effort: req.effort, ultracode: req.ultracode, computer: None }, repos)?;
         self.await_busy(&summary.agent_id);
         self.records().into_iter().find(|r| r.agent_id == summary.agent_id).ok_or_else(|| err("internal", "the run vanished while starting"))
     }
