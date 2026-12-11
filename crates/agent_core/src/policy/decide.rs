@@ -184,6 +184,10 @@ pub struct PolicyContext {
     /// the session, a mode switch and the revoke on the run header. Never read from a tool input, never persisted.
     #[serde(default)]
     pub accept_all: bool,
+    /// "Let this run use Chrome / the Agent terminal" (`policy::computer`): the switches, the epoch and the grants-for-the-run of the surfaces.
+    /// Put here by the host only; off for every run that does not set it. `accept_all` never lifts a computer card.
+    #[serde(default)]
+    pub computer: super::computer::ComputerState,
     /// The file system the run's files live on: `None` = this machine. For a run on a remote server it answers from the server (see
     /// `policy::fsview`); `decide` judges every path, glob and script against it. Not part of the wire form.
     #[serde(skip)]
@@ -192,7 +196,7 @@ pub struct PolicyContext {
 
 impl std::fmt::Debug for PolicyContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { mode, cwd, add_dirs, home, role_deny, subagents, mcp_servers, saved, state_dir, strict_jail, scratch_dirs, delegates, delegation_cap, delegation_used, saved_by_role, plan_dir, mcp_tools, mcp_code_paths, peer_mode, ultracode, stop_grants, stops_askable, accept_all, fs } = self;
+        let Self { mode, cwd, add_dirs, home, role_deny, subagents, mcp_servers, saved, state_dir, strict_jail, scratch_dirs, delegates, delegation_cap, delegation_used, saved_by_role, plan_dir, mcp_tools, mcp_code_paths, peer_mode, ultracode, stop_grants, stops_askable, accept_all, computer, fs } = self;
         f.debug_struct("PolicyContext")
             .field("mode", mode)
             .field("cwd", cwd)
@@ -217,6 +221,7 @@ impl std::fmt::Debug for PolicyContext {
             .field("stop_grants", stop_grants)
             .field("stops_askable", stops_askable)
             .field("accept_all", accept_all)
+            .field("computer", computer)
             .field("fs", &fs.as_ref().map(|_| "FsView"))
             .finish()
     }
@@ -224,14 +229,14 @@ impl std::fmt::Debug for PolicyContext {
 
 impl PartialEq for PolicyContext {
     fn eq(&self, other: &Self) -> bool {
-        let Self { mode, cwd, add_dirs, home, role_deny, subagents, mcp_servers, saved, state_dir, strict_jail, scratch_dirs, delegates, delegation_cap, delegation_used, saved_by_role, plan_dir, mcp_tools, mcp_code_paths, peer_mode, ultracode, stop_grants, stops_askable, accept_all, fs } = self;
-        let Self { mode: o_mode, cwd: o_cwd, add_dirs: o_add_dirs, home: o_home, role_deny: o_role_deny, subagents: o_subagents, mcp_servers: o_mcp_servers, saved: o_saved, state_dir: o_state_dir, strict_jail: o_strict_jail, scratch_dirs: o_scratch_dirs, delegates: o_delegates, delegation_cap: o_delegation_cap, delegation_used: o_delegation_used, saved_by_role: o_saved_by_role, plan_dir: o_plan_dir, mcp_tools: o_mcp_tools, mcp_code_paths: o_mcp_code_paths, peer_mode: o_peer_mode, ultracode: o_ultracode, stop_grants: o_stop_grants, stops_askable: o_stops_askable, accept_all: o_accept_all, fs: o_fs } = other;
+        let Self { mode, cwd, add_dirs, home, role_deny, subagents, mcp_servers, saved, state_dir, strict_jail, scratch_dirs, delegates, delegation_cap, delegation_used, saved_by_role, plan_dir, mcp_tools, mcp_code_paths, peer_mode, ultracode, stop_grants, stops_askable, accept_all, computer, fs } = self;
+        let Self { mode: o_mode, cwd: o_cwd, add_dirs: o_add_dirs, home: o_home, role_deny: o_role_deny, subagents: o_subagents, mcp_servers: o_mcp_servers, saved: o_saved, state_dir: o_state_dir, strict_jail: o_strict_jail, scratch_dirs: o_scratch_dirs, delegates: o_delegates, delegation_cap: o_delegation_cap, delegation_used: o_delegation_used, saved_by_role: o_saved_by_role, plan_dir: o_plan_dir, mcp_tools: o_mcp_tools, mcp_code_paths: o_mcp_code_paths, peer_mode: o_peer_mode, ultracode: o_ultracode, stop_grants: o_stop_grants, stops_askable: o_stops_askable, accept_all: o_accept_all, computer: o_computer, fs: o_fs } = other;
         let same_fs = match (fs, o_fs) {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         };
-        same_fs && mode == o_mode && cwd == o_cwd && add_dirs == o_add_dirs && home == o_home && role_deny == o_role_deny && subagents == o_subagents && mcp_servers == o_mcp_servers && saved == o_saved && state_dir == o_state_dir && strict_jail == o_strict_jail && scratch_dirs == o_scratch_dirs && delegates == o_delegates && delegation_cap == o_delegation_cap && delegation_used == o_delegation_used && saved_by_role == o_saved_by_role && plan_dir == o_plan_dir && mcp_tools == o_mcp_tools && mcp_code_paths == o_mcp_code_paths && peer_mode == o_peer_mode && ultracode == o_ultracode && stop_grants == o_stop_grants && stops_askable == o_stops_askable && accept_all == o_accept_all
+        same_fs && mode == o_mode && cwd == o_cwd && add_dirs == o_add_dirs && home == o_home && role_deny == o_role_deny && subagents == o_subagents && mcp_servers == o_mcp_servers && saved == o_saved && state_dir == o_state_dir && strict_jail == o_strict_jail && scratch_dirs == o_scratch_dirs && delegates == o_delegates && delegation_cap == o_delegation_cap && delegation_used == o_delegation_used && saved_by_role == o_saved_by_role && plan_dir == o_plan_dir && mcp_tools == o_mcp_tools && mcp_code_paths == o_mcp_code_paths && peer_mode == o_peer_mode && ultracode == o_ultracode && stop_grants == o_stop_grants && stops_askable == o_stops_askable && accept_all == o_accept_all && computer == o_computer
     }
 }
 
@@ -304,7 +309,7 @@ impl<'de> Deserialize<'de> for DelegationCounter {
 
 impl PolicyContext {
     pub fn new(mode: PermissionMode, cwd: impl Into<PathBuf>) -> Self {
-        Self { mode, cwd: cwd.into(), add_dirs: Vec::new(), home: None, role_deny: Vec::new(), subagents: Vec::new(), mcp_servers: Vec::new(), saved: Vec::new(), state_dir: None, strict_jail: false, scratch_dirs: Vec::new(), delegates: None, delegation_cap: DEFAULT_DELEGATION_CAP, delegation_used: DelegationCounter::default(), saved_by_role: BTreeMap::new(), plan_dir: None, mcp_tools: BTreeMap::new(), mcp_code_paths: Vec::new(), peer_mode: PeerMode::Ask, ultracode: false, stop_grants: Vec::new(), stops_askable: false, accept_all: false, fs: None }
+        Self { mode, cwd: cwd.into(), add_dirs: Vec::new(), home: None, role_deny: Vec::new(), subagents: Vec::new(), mcp_servers: Vec::new(), saved: Vec::new(), state_dir: None, strict_jail: false, scratch_dirs: Vec::new(), delegates: None, delegation_cap: DEFAULT_DELEGATION_CAP, delegation_used: DelegationCounter::default(), saved_by_role: BTreeMap::new(), plan_dir: None, mcp_tools: BTreeMap::new(), mcp_code_paths: Vec::new(), peer_mode: PeerMode::Ask, ultracode: false, stop_grants: Vec::new(), stops_askable: false, accept_all: false, computer: super::computer::ComputerState::default(), fs: None }
     }
 
     /// Judges the run's paths against `fs` (a remote server's files) instead of this machine's.
@@ -1123,6 +1128,12 @@ fn decide_mcp(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
     if server == PEER_SERVER {
         return decide_peer(eff, intent);
     }
+    // Chrome, the Agent terminal and the screen names have their own rules, BEFORE the generic MCP set, so a server called like them (one the
+    // user configured, or the screen's) can never be allowed by `mcp.auto` / `mcp.bypass`.
+    let tool_part = tool_name.strip_prefix("mcp__").and_then(|t| t.strip_prefix(server)).and_then(|t| t.strip_prefix("__")).unwrap_or_default();
+    if super::computer::handles(server, tool_part) {
+        return decide_computer_call(eff, intent, jail);
+    }
     let resource_tool = MCP_RESOURCE_TOOLS.contains(&tool_name);
     if resource_tool && server.is_empty() {
         return role_deny("mcp.resource-server", format!("{tool_name} without a server: name the MCP server, nothing is judged on a wildcard"));
@@ -1192,6 +1203,25 @@ fn decide_mcp(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
         PermissionMode::Automatic => allow("mcp.auto", format!("{server}.{tool}: this run works without asking")),
         PermissionMode::Bypass => allow("mcp.bypass", format!("{server}.{tool}: this run has no prompts")),
     }
+}
+
+/// The computer surfaces: the policy of `policy::computer` with this run's rules for a role, a read-only run and the exec judge of a Bash call.
+fn decide_computer_call(eff: &Eff, intent: &ToolIntent, jail: &Jail) -> PolicyDecision {
+    let role_gate = || -> Option<PolicyDecision> {
+        if eff.mode == PermissionMode::ReadOnly {
+            return Some(role_deny("role.read-only", "a read-only run (plan mode) does not use the browser or the terminal"));
+        }
+        denied_by_role_list(eff, intent)
+    };
+    // the terminal's text is judged exactly like a Bash call of this run: the same analysis, the same mode, the same hard stops
+    let exec_judge = |bash: &ToolIntent| {
+        let d = decide_exec(eff, bash, jail);
+        // an unattended run shows no exec card: what Automatic would ask is a refusal there (as for Bash)
+        if d.decision == Decision::Ask && eff.mode.is_unattended() { convert_unattended_ask(eff.mode, d) } else { d }
+    };
+    let d = super::computer::decide_computer(eff.ctx, jail, intent, eff.mode, &role_gate, &exec_judge);
+    // an exec question of an attended run is a card of its own: let it through as asked
+    d
 }
 
 /// The two tools that let a run talk to another run of the same person (docs/peer-runs.md). `peer_list` shows names, never content.

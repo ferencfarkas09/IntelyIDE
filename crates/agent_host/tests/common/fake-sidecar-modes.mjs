@@ -87,6 +87,12 @@ rl.on('line', async (line) => {
     const agentId = m.body.agentId;
     await Promise.all((job.asks ?? []).map(async (a) => { replies[a.toolId] = await ask('policy/decide', { agentId, toolId: a.toolId, provider: 'claude', intent: a.intent }); }));
     if (job.asks?.length) log({ type: 'replies', replies });
+    // the Agent terminal tools: `terminal/run|read|interrupt` requests to the host, replies logged in order
+    if (job.terminal?.length) {
+      const out = [];
+      for (const t of job.terminal) out.push(await ask(t.type, { agentId, ...t.body }));
+      log({ type: 'terminal-replies', replies: out });
+    }
     if (job.events?.length) emit(agentId, job.events);
     return;
   }

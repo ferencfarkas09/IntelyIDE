@@ -11,6 +11,38 @@ export type Actor = {
 	role: string,
 };
 
+/**
+ *  What the sidecar tells the broker about a computer-surface call (it classifies, Rust decides). Never trusted for a verdict: a field
+ *  that is not a plain fact (`epoch`, `origin`, the text) cannot raise a grant.
+ */
+export type ComputerCall = {
+	/**  The epoch the session was started under. */
+	epoch: number,
+	/**  The page or target URL the call acts on, as the sidecar knows it (a navigate URL, or the tracked origin of the tab); absent = unknown. */
+	origin?: string | null,
+	/**  JavaScript, a form value or the terminal text. */
+	text?: string | null,
+	/**  An upload's local path. */
+	path?: string | null,
+	/**  The target field looks like a password, one-time code or card field (`form_input`). */
+	sensitiveField?: boolean,
+	/**  `browser_batch`: its actions, split. Empty for a batch the sidecar could not split. */
+	batch?: ComputerSub[],
+	/**  Terminal: the shell is at an idle prompt (the host fills this from the PTY and judges again right before typing). */
+	idle?: boolean | null,
+	/**  Terminal: the name of the tab and the folder, for the card. */
+	tab?: string | null,
+};
+
+/**  One action of a `browser_batch`. */
+export type ComputerSub = {
+	tool: string,
+	origin?: string | null,
+	text?: string | null,
+	path?: string | null,
+	sensitiveField?: boolean,
+};
+
 /**  What kind of thing a confirmable stop is about. */
 export type ConfirmKind = 
 /**  A secret-looking file inside a folder of the run (`.env`, `*.pem`, ...) that a file tool (Read, Grep) reads. */
@@ -30,7 +62,12 @@ export type ConfirmKind =
  */
 "tool" | 
 /**  A helper agent whose role (a repository role file without a set permission) is held read-only in an unattended run. */
-"roleCap";
+"roleCap" | 
+/**
+ *  The person's Chrome or the Agent terminal (`policy::computer`): an origin, a terminal session, a script in a page, a file upload.
+ *  Never lifted by "allow everything for this session"; a grant of this kind is made only by the answer on a computer card.
+ */
+"computer";
 
 /**  What a person could allow instead of the refusal. Rides on the refusal (`PolicyDecision::confirm`) and on the card. */
 export type ConfirmOffer = {
@@ -173,6 +210,11 @@ export type ToolIntent = {
 	 *  passed every check.
 	 */
 	workflowCheck?: WorkflowCheck | null,
+	/**
+	 *  A call of the computer surfaces (Chrome, the Agent terminal): the facts the sidecar knows about it (see `policy::computer`). Skipped when
+	 *  absent, so every other intent is byte-identical to what it was.
+	 */
+	computer?: ComputerCall | null,
 	summary: string,
 };
 

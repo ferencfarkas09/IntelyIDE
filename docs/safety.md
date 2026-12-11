@@ -210,8 +210,41 @@ The secret-file card says plainly that the content goes to the model provider an
 | `wrangler.pm-exec` | 1: never | | a package-manager run of wrangler |
 | `wrangler.remote` | 1: never | | wrangler run elsewhere |
 | `wrangler.script` | 1: never | | a script that spawns wrangler or reads its credentials |
+| `chrome.origin` | **2: ask** | an origin the person has not allowed yet in this run (Chrome) | the card names the exact origin; the agent acts with the person's own sign-ins there |
+| `chrome.sensitive-category` | **2: ask** | a banking, payment, government, cloud-console, mail or chat site, or one the person added | what is on the page goes to the model provider; once per call, never covered by a run-wide yes, asked in Bypass too |
+| `chrome.unknown-origin` | **2: ask** | a call whose page the IDE cannot name | once per call, asked in Bypass too |
+| `chrome.js` | **2: ask** | a script run inside a page | the card shows the whole code and what a scan found; once per call |
+| `chrome.file-upload` | **2: ask** | a file that is neither protected nor secret, sent to a page | the card names the file and the page; once per call, asked in Bypass too |
+| `chrome.network-read` | **2: ask** | the network log of a page | headers and bodies can hold tokens; once per call |
+| `chrome.record` | **2: ask** | a recording of the browser | everything visible is captured; once per call, asked in Bypass too |
+| `chrome.batch` | **2: ask** | a batch that cannot be split into single actions | once per call |
+| `term.session` | **2: ask** | the first use of the Agent terminal in a run | the card names the tab and the folder |
+| `computer.off` | 1: never |  | the run's switch for that surface (or the extras toggle) is off |
+| `computer.context` | 1: never |  | a server run, a sandbox, the phone, a loop script step, a helper agent or an adapter without cards |
+| `computer.stale` | 1: never |  | the call belongs to an earlier switch-on (Stop, a switch turned off, a mode change, a resume) |
+| `computer.unknown-tool` | 1: never |  | a tool of these servers the policy does not list |
+| `computer.screen.unreachable` | 1: never |  | whole-screen control is not available to the SDK path; the names stay refused |
+| `chrome.sensitive-origin` | 1: never |  | password managers, browser-internal pages, local files, scripts, the Claude sign-in and the IDE's own addresses |
+| `chrome.password-field` | 1: never |  | a password, one-time code or card field is never filled in |
+| `chrome.form-value` | 1: never |  | a form value that names a git write, a secret or an IDE path |
+| `chrome.file-upload` | 1: never |  | a protected or secret file, or a folder, sent to a page |
+| `term.control` | 1: never |  | control characters, several lines or more than 4 KiB typed into the terminal |
+| `term.interactive` | 1: never |  | typing into a program that is not an idle shell |
 
 (`cli.prompt-denied` is raised by the sidecar's gate; the broker answers "may a person allow this reason?" through the pseudo tool `intely:cli-prompt`. A test fails when a rule id exists in the policy sources without a row here.)
+
+## Your Chrome and the Agent terminal (`docs/design-use-my-computer.md`, `crates/agent_core/src/policy/computer.rs`)
+
+A run may use the person's own Chrome (through Claude in Chrome) and a dedicated, visible **Agent terminal** tab of the IDE. Both are **off**: the extras toggle `computer.use` (Settings > Computer use) must be on, and the person switches each surface on **per run** ("Let this run use: Chrome / Terminal"; never remembered, never set by a tool, a project or a phone). **Whole-screen control is a documented gap**: computer use is not available in the non-interactive `-p` mode the SDK uses, so nothing is offered; the names `mcp__computer-use__*` and `mcp__remote-devices__computer_*` are refused in every mode (`computer.screen.unreachable`) so they can never reach the generic MCP rule, which allows a known server in Automatic and Bypass.
+
+- **Tier 1, in every mode, with every grant, Bypass included**: the switch is off (`computer.off`); the run is not a local, attended run of this computer's window (a server run, sandbox, phone, loop script step, a helper agent or another adapter: `computer.context`); the call belongs to an earlier switch-on (`computer.stale`: the epoch moves on Stop, a switch turned off, a mode change and a resume, so an old call or an old "Allow" click is refused); a tool the table does not list (`computer.unknown-tool`); a sensitive origin (`chrome.sensitive-origin`: password managers, `chrome://`, `chrome-extension://`, `file://`, `about:`, `javascript:`, `data:`, `view-source:`, the Claude / Anthropic sign-in and billing pages, the Google sign-in password step, the IDE's own listeners); a password, one-time-code or card field (`chrome.password-field`, best effort: the field's own name); an upload of a protected or secret file or a folder (`chrome.file-upload`); control characters, a second line or more than 4 KiB typed into the terminal (`term.control`); typing into anything that is not an idle shell (`term.interactive`: ssh, sudo, a REPL, an editor, a pager, a password prompt; the agent may read and interrupt). The tier-1 list is code: the person can add hosts to the sensitive list in Settings, never remove one.
+- **The terminal is never weaker than Bash.** The text is judged by the same analysis as a Bash call of the run, in the run's own mode, so `git push`, `git add -A`, catastrophic deletes, secret reads, persistence, package publish, `sudo`, `curl | sh` and `osascript` are refused exactly as there (the git shim and the `INTELY_*` guards are on the terminal's `PATH` too). A role that denies Bash denies the terminal.
+- **Tier 2 (a card, `ConfirmKind::Computer`)**: an origin (once / like this = the exact `scheme://host:port`, never a parent domain / everything for this run), the first use of the terminal (once / for this run), a script in a page (the card shows the whole code and what a scan found), the network log. **Four cards ask in Bypass too**: a sensitive site (banking, payment, government, cloud console, mail and chat, token and key pages of git hosts, look-alike hosts, a `name@host` address, local network addresses, and the person's additions), a call whose page the IDE cannot name, a file upload, and a recording. Those are "once" only; "Allow everything for this run" and "Allow everything for this session" never cover them. A script with a finding (`document.cookie`, storage, `fetch`, `eval`, ...) asks in Bypass as well.
+- **Bypass**, as decided by the owner: ordinary pages and commands follow Bypass (the cards of a switched-on surface are skipped), the per-run switch is still required and defaults to off, and it carries a strong warning at the switch and in the header chip.
+- **"Allow everything for this session" (`accept_all`) does not lift a computer card.** The check is `Jail::computer_lift`, which ignores it.
+- **The run header chip** shows what is on, with a one-click turn-off. Turning a surface off bumps the epoch on the host first (every Chrome or terminal call is refused from that moment) and the sidecar session is then restarted without the flag at the next idle point so the tools are gone.
+- **What leaves the machine** is in `docs/privacy.md`: page text, accessibility trees and screenshots the agent reads, and terminal output it reads, go to the model provider; the Chrome path needs a claude.ai sign-in and the extension. The IDE does not write page content or screenshots to disk.
+- **Honest limits.** The real extension, a real Chrome and a real claude.ai sign-in cannot be tested in CI or in the container this was built in; the owner's manual checklist is in the pull request. The IDE learns the origin of a tab from the results of the tab tools it saw; a click that navigates is not seen until the origin is read again, so the origin layer is best effort and the extension's own per-site prompt remains a second, independent layer. A script is judged by a text scan plus its card, not by what it does. Page text is untrusted: no text of a page can change a verdict, because grants are host state.
 
 ## Running the checks
 

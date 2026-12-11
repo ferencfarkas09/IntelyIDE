@@ -19,7 +19,7 @@
     "docs/mobile-health.md",
     "docs/web-tools.md", "docs/node-tools.md",
     "docs/packaging.md", "docs/release-ci-checklist.md", "docs/team.md", "docs/peer-runs.md", "docs/install-linux.md", "docs/install-windows.md", "docs/loops.md",
-    "docs/design-ask-more-block-less.md", "docs/design-plan-page.md", "docs/design-plan-artifacts.md"
+    "docs/design-ask-more-block-less.md", "docs/design-plan-page.md", "docs/design-plan-artifacts.md", "docs/design-use-my-computer.md"
   ],
   "exclude": [
     "**/node_modules/**", "**/target/**", "**/dist/**", "**/dist-release/**", "**/coverage/**", "**/.DS_Store",

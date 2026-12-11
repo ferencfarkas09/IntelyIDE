@@ -8,11 +8,14 @@ import { offeredOptions, PLAN_MODES, planPayload } from '../../permission-option
 import type { Actor, EventSink, PermissionAnswer, PermissionMode, PolicyClient, PolicyDecision, ProviderId, SessionNote, ToolIntent } from '../../types.js';
 import { cliPromptIntent, cliPromptMessage, judgeCliPrompt } from './cli-prompts.js';
 import { permissionModeFor } from './facts.js';
-import { intentFor } from './intent.js';
+import { CHROME_SERVER, type ComputerCtx, noteChromeCall } from './computer-tools.js';
+import { intentFor as rawIntentFor } from './intent.js';
 import type { Raw } from './map.js';
 import { PLAN_FILE_HINT } from './notes.js';
 
 export const DENY_MARK = 'INTELY-HARDSTOP';
+
+const CHROME_PREFIX = `mcp__${CHROME_SERVER}__`;
 
 /** How many tier-2 cards one tool call may raise in a row (a file tool names one file, so one or two in practice; the cap is a backstop). */
 export const MAX_CONFIRM_ROUNDS = 4;
@@ -84,6 +87,8 @@ export interface GateOptions {
   cwd?: string;
   /** The run directories (cwd plus the added directories): what Automatic holds a CLI boundary prompt against. */
   runDirs?: readonly string[];
+  /** What the host switched on for this run (Chrome, the Agent terminal) and the epoch of this session; absent = nothing. */
+  computer?: ComputerCtx;
   /** The plan directory the host asked the CLI to use (it may be ignored by the CLI, see settings.ts): a refused write there gets the plan hint. */
   planDir?: string;
 }
@@ -138,6 +143,13 @@ export class ToolGate {
   private agentParents = new Map<string, string>();
   /** tool_use id -> agent_id, for a sub-agent's call that its hook judged before the stream said which `Agent` call it ran under. */
   private hookAgents = new Map<string, string>();
+  /** Chrome tool calls without a result yet (tool + input): the result teaches the tab tracker which page a tab holds. */
+  private chromeCalls = new Map<string, { tool: string; input: unknown }>();
+
+  /** The intent of a call, with the computer facts (the epoch, the page a Chrome call acts on) when this run may use them. */
+  private intent(tool: string, input: unknown, parentToolId?: string, actor?: Actor): ToolIntent {
+    return rawIntentFor(tool, input, parentToolId, actor, this.o.computer);
+  }
 
   /**
    * `denied` is shared with the event mapper so a refused tool's error result is reported as "denied". `delegating` turns the
@@ -285,7 +297,12 @@ export class ToolGate {
    * ever answering it (the CLI skipped the question) is a breach: a stop AFTER THE FACT, not a prevention (the call cannot be undone). A call
    * that ended in an error was refused or never started, so it is not one.
    */
-  noteResult(toolUseId: string, isError: boolean, _text = ''): void {
+  noteResult(toolUseId: string, isError: boolean, text = ''): void {
+    const cc = this.chromeCalls.get(toolUseId);
+    if (cc) {
+      this.chromeCalls.delete(toolUseId);
+      if (!isError) this.o.computer?.tabs.learn(cc.tool, cc.input, text);
+    }
     const tool = this.askedByHook.get(toolUseId);
     if (tool === undefined) return;
     this.askedByHook.delete(toolUseId);
@@ -314,7 +331,14 @@ export class ToolGate {
     const known = this.decisions.get(toolId);
     if (known && known.epoch === this.epoch) return known.d;
     const epoch = this.epoch; // a switch while Rust is still answering leaves this entry stale on purpose
-    const intent = intentFor(tool, input, parentToolId, actor);
+    const intent = this.intent(tool, input, parentToolId, actor);
+    // the bookkeeping of a Chrome call (after the intent: this call is judged with what was known BEFORE it, a click makes the page unknown for the next one)
+    if (this.o.computer?.chrome && tool.startsWith(CHROME_PREFIX) && !this.chromeCalls.has(toolId)) {
+      const name = tool.slice(CHROME_PREFIX.length);
+      this.chromeCalls.set(toolId, { tool: name, input });
+      if (this.chromeCalls.size > 256) this.chromeCalls.delete(this.chromeCalls.keys().next().value as string);
+      noteChromeCall(name, input, this.o.computer);
+    }
     let d: PolicyDecision;
     if (this.tripped) {
       d = { decision: 'deny', by: 'failClosed', reason: 'delegation was switched off: a sub-agent call could not be attributed to its role' };
@@ -371,7 +395,7 @@ export class ToolGate {
     // A refusal is visible as a request that resolves at once, so the Inspector shows who refused and why.
     const reqId = `perm-${toolId}`;
     this.o.denied.add(toolId);
-    this.o.sink.emit({ kind: 'permission.request', reqId, toolId, intent: intentFor(tool, input, undefined, actor), options: ['deny'] });
+    this.o.sink.emit({ kind: 'permission.request', reqId, toolId, intent: this.intent(tool, input, undefined, actor), options: ['deny'] });
     this.o.sink.emit({ kind: 'permission.resolved', reqId, outcome: 'deny', by: d.by });
   }
 
@@ -450,7 +474,7 @@ export class ToolGate {
     if (toolName === 'ExitPlanMode' && !actor) return this.planApproval(toolId, input, o.signal);
     const reqId = `perm-${toolId}`;
     const a = await this.requestAnswer(reqId, toolId, o.signal, () =>
-      this.o.sink.emit({ kind: 'permission.request', reqId, toolId, intent: intentFor(toolName, input, undefined, actor), options: offeredOptions(d), ...(d.sessionAllow ? { sessionAllow: d.sessionAllow } : {}) }));
+      this.o.sink.emit({ kind: 'permission.request', reqId, toolId, intent: this.intent(toolName, input, undefined, actor), options: offeredOptions(d), ...(d.sessionAllow ? { sessionAllow: d.sessionAllow } : {}) }));
     // the log says how far the yes reaches (once, like this, everything); the pattern is the `sessionAllow` of the request above
     this.o.sink.emit({ kind: 'permission.resolved', reqId, outcome: a.outcome, by: 'user', ...(a.outcome === 'allow' && a.grant ? { grant: a.grant } : {}) });
     if (a.outcome === 'allow') {
@@ -475,7 +499,7 @@ export class ToolGate {
     if (!verdict) return null;
     // The CLI's own prompt is a tier-2 stop unless its reason is on the never list (Rust decides: `cli.prompt-denied`). A grant the person gave
     // before (for this run) answers it without a card; otherwise the person is asked.
-    const base = this.decisions.get(toolId)?.intent ?? intentFor(toolName, input, undefined, actor);
+    const base = this.decisions.get(toolId)?.intent ?? this.intent(toolName, input, undefined, actor);
     const ask = await this.askRust(toolId, cliPromptIntent(base, verdict.reason));
     // (only Rust's own "a person allowed this" answer counts: any other allow, from a stub or an older host, leaves the refusal)
     if (ask.decision === 'allow' && ask.rule === 'cli.prompt-granted') {
@@ -533,7 +557,7 @@ export class ToolGate {
    */
   private async confirmStops(toolId: string, toolName: string, input: Record<string, unknown>, signal: AbortSignal, actor: Actor | undefined, first: PolicyDecision): Promise<{ d: PolicyDecision } | { refused: { behavior: 'deny'; message: string } }> {
     let d = first;
-    const base = intentFor(toolName, input, undefined, actor);
+    const base = this.intent(toolName, input, undefined, actor);
     for (let round = 0; round < MAX_CONFIRM_ROUNDS && d.decision === 'deny' && d.confirm; round++) {
       const a = await this.askConfirm(toolId, base, signal, d, round);
       if (a.outcome !== 'allow') {
@@ -572,7 +596,7 @@ export class ToolGate {
     const raw = typeof input.plan === 'string' && input.plan ? input.plan : this.o.lastText?.() ?? '';
     const reqId = `perm-${toolId}`;
     const a = await this.requestAnswer(reqId, toolId, signal, () => this.o.sink.emit({
-      kind: 'permission.request', reqId, toolId, intent: intentFor('ExitPlanMode', {}), options: ['allow_once', 'deny'], ...planPayload(raw),
+      kind: 'permission.request', reqId, toolId, intent: this.intent('ExitPlanMode', {}), options: ['allow_once', 'deny'], ...planPayload(raw),
     }));
     this.o.sink.emit({ kind: 'permission.resolved', reqId, outcome: a.outcome, by: 'user' });
     if (a.outcome === 'allow') {

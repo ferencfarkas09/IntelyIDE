@@ -195,6 +195,8 @@ export interface AgentView {
   banner?: { kind: "resumeDowngrade" | "roleChanged" | "providerLimit"; seq: number };
   /** "Allow everything for this session" holds (`permission.grants`, host-made): the run header shows it with a revoke. */
   acceptAll?: boolean;
+  /** What the run may use of the person's computer right now (host-made, in `permission.grants`): the header chip. Absent = nothing. */
+  computer?: { chrome: boolean; terminal: boolean; epoch: number };
 }
 
 export function emptyView(agentId: string): AgentView {
@@ -291,6 +293,7 @@ function applyOne(v: AgentView, ev: AgentEvent): AgentView {
     case "session.started":
       // a new session starts without anything the person allowed in the last one
       v.acceptAll = false;
+      v.computer = undefined;
       v.session = { nativeId: ev.nativeId ?? "", model: ev.model, effective: { effort: ev.effective.effort ?? undefined, permission: ev.effective.permission, sandbox: ev.effective.sandbox ?? undefined } };
       break;
     case "user.message":
@@ -348,6 +351,7 @@ function applyOne(v: AgentView, ev: AgentEvent): AgentView {
       break;
     case "permission.grants":
       v.acceptAll = ev.acceptAll === true;
+      if (ev.computer) v.computer = ev.computer.chrome || ev.computer.terminal ? { chrome: ev.computer.chrome, terminal: ev.computer.terminal, epoch: ev.computer.epoch } : undefined;
       break;
     case "question.request":
       push({ ...base(QUEST(ev.reqId)), type: "question", reqId: ev.reqId, prompt: ev.prompt, options: (ev.options ?? []).map((o) => ({ id: o.label, label: o.label, description: o.description ?? undefined })), multi: false });

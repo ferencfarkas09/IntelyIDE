@@ -11,7 +11,10 @@ import type { PermissionMode, PermissionOption, PolicyDecision } from './types.j
  */
 export function offeredOptions(d: Pick<PolicyDecision, 'sessionAllow' | 'confirm' | 'rule'>): PermissionOption[] {
   const secretOnce = d.confirm?.onceOnly === true && (d.confirm.kind === 'secretFile' || d.confirm.kind === 'secretEdit');
-  const all = d.rule?.startsWith('peer.') || secretOnce ? [] : (['allow_all'] as const);
+  // a card of the browser or the terminal: "everything for this run" only for the ordinary ones (an origin, the first terminal session); a
+  // sensitive page, a script, an upload or a recording is once only (Rust says so with `onceOnly`, and the host refuses the rest too)
+  const computerOnly = d.confirm?.kind === 'computer' && !(d.confirm.rule === 'chrome.origin' || d.confirm.rule === 'term.session');
+  const all = d.rule?.startsWith('peer.') || secretOnce || computerOnly ? [] : (['allow_all'] as const);
   // a card of a refusal a person may lift: this one time, like this (not when Rust says only once), everything, or no
   if (d.confirm) return ['allow_once', ...(d.confirm.onceOnly ? [] : (['allow_run'] as const)), ...all, 'deny'];
   return ['allow_once', ...(d.sessionAllow ? (['allow_run'] as const) : []), ...all, 'deny'];

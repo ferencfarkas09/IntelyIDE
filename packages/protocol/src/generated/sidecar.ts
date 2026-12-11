@@ -32,6 +32,12 @@ export type AuthHandoff = {
 	key?: Secret | null,
 };
 
+export type ComputerSession = {
+	chrome: boolean,
+	terminal: boolean,
+	epoch: number,
+};
+
 export type LeaseGrant = {
 	leaseId: string,
 	ttlMs: number,
@@ -148,6 +154,11 @@ export type SessionStart = {
 	 *  `None` = off, and a request that serialises exactly as before.
 	 */
 	tokenHabits?: boolean | null,
+	/**
+	 *  What the person switched on for this run: Chrome (the CLI's `--chrome`) and/or the Agent terminal, and the epoch the host stamped on
+	 *  this session (a call of an older session is refused by the broker). `None` = nothing, and a request that serialises exactly as before.
+	 */
+	computer?: ComputerSession | null,
 };
 
 /**  Reply to `session/start`. */
@@ -228,6 +239,22 @@ export type SidecarBody = { type: "hello"; body: {
 	agentId: string,
 	runId: string,
 	text: string,
+} } | 
+/**
+ *  Sidecar -> Rust: the run calls `terminal_run` / `terminal_read` / `terminal_interrupt` of the Agent terminal. The host judges again
+ *  (epoch, plain single line, idle shell) and types into its own visible tab; it replies `{status, output?, idle?}` or `{status: "refused", reason}`.
+ */
+{ type: "terminal/run"; body: {
+	agentId: string,
+	epoch: number,
+	text: string,
+} } | { type: "terminal/read"; body: {
+	agentId: string,
+	epoch: number,
+	lines: number,
+} } | { type: "terminal/interrupt"; body: {
+	agentId: string,
+	epoch: number,
 } } | { type: "cancel/request"; body: {
 	agentId: string,
 	softMs: number,

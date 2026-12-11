@@ -43,6 +43,7 @@ import { register as prompts } from "./prompts";
 import { register as providers } from "./providers";
 import { register as release } from "./release";
 import { register as versions } from "./versions";
+import { register as computer } from "./computer";
 import { register as tokenSaver } from "./tokensaver";
 import { register as runpicker } from "./runpicker";
 import { register as reactnative } from "./reactnative";
@@ -95,6 +96,7 @@ export const MODULES: readonly FeatureModule[] = [
   { id: "l10n", register: l10n },
   { id: "release", register: release },
   { id: "versions", register: versions },
+  { id: "computer", register: computer },
   { id: "runpicker", register: runpicker },
   { id: "reactnative", register: reactnative },
   { id: "mobilehealth", register: mobilehealth },

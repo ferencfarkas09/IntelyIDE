@@ -116,7 +116,7 @@ describe("sidecar messages written by Rust", () => {
   const messages = sidecarMessages as unknown as SidecarMsg[];
   const TYPES = [
     "hello", "heartbeat", "policy/decide", "slot/acquire", "slot/renew", "slot/release", "events/batch",
-    "session/start", "session/prompt", "session/close", "session/permission", "session/mcp-status", "session/note", "peer/list", "peer/send", "cancel/request", "cancel/done", "permission/answer", "reply",
+    "session/start", "session/prompt", "session/close", "session/permission", "session/mcp-status", "session/note", "peer/list", "peer/send", "terminal/run", "terminal/read", "terminal/interrupt", "cancel/request", "cancel/done", "permission/answer", "reply",
   ];
 
   it("cover every type and carry the envelope", () => {

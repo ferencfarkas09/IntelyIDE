@@ -14,7 +14,8 @@ interface NavLike {
 export function detectPlatform(nav: NavLike | undefined = typeof navigator === "undefined" ? undefined : (navigator as NavLike)): Platform {
   const hint = `${nav?.userAgentData?.platform ?? ""} ${nav?.platform ?? ""} ${nav?.userAgent ?? ""}`;
   if (/Mac|iPhone|iPad/i.test(hint)) return "mac";
-  if (/Win/i.test(hint)) return "windows";
+  // a word start: "darwin" (the user agent of jsdom on a Mac) must not read as Windows
+  if (/\bWin/i.test(hint)) return "windows";
   return "linux";
 }
 

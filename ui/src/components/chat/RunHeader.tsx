@@ -1,12 +1,12 @@
 import { createSignal, For, onCleanup, onMount, Show, Suspense } from "solid-js";
 import { execute } from "../../platform/commands";
-import { revokeAcceptAll, type AgentRow } from "../../store/agents";
+import { revokeAcceptAll, revokeComputer, setComputerSurface, type AgentRow } from "../../store/agents";
 import { foreignReason, isForeign } from "../../store/agentScope";
 import { repoConfig } from "../../store/workspace";
 import { providerName } from "../../modules/providers/catalog";
 import { LocationChip } from "../../modules/servers/LocationChip";
 import { ProviderMark } from "../../modules/providers/ProviderMark";
-import { Badge, FileSearch, IconButton, RepoBadge, Rewind, ShieldAlert, ShieldCheck, Square, StatusDot, toast, Tooltip, X } from "../../ui-kit";
+import { Badge, Ban, FileSearch, IconButton, RepoBadge, Rewind, ShieldAlert, ShieldCheck, Square, StatusDot, toast, Tooltip, X } from "../../ui-kit";
 import { t, type MessageKey } from "../../i18n";
 import { costLabel, effortChip, fmtTokens, modelLabel, platformTier, TIER_LABEL, TIER_TITLE, TIER_TONE } from "./format";
 import { McpChip } from "./McpChip";
@@ -164,6 +164,24 @@ export function RunHeader(props: { agent: AgentRow; stopping: boolean; onInterru
               onClick={() => void revokeAcceptAll(a().agentId).catch(() => toast.error(t("modes.everything.revokeFailed")))}
             />
           </span>
+        </Show>
+        {/* "Let this run use: Chrome / Terminal": visible as long as it holds, each part clickable to turn off, with a stop for both. The host moves its
+            epoch first, so the turn-off is real at once; the session restarts without the tools at the next message. */}
+        <Show when={a().computer}>
+          {(c) => (
+            <span class="run-header__computer" role="status" data-testid="computer-chip">
+              <Badge tone="warn" icon={ShieldAlert} title={t("computer.chip.restart")}>
+                {t("computer.chip", { what: [c().chrome ? t("computer.chip.chrome") : "", c().terminal ? t("computer.chip.terminal") : ""].filter(Boolean).join(" · ") })}
+              </Badge>
+              <Show when={c().chrome}>
+                <IconButton icon={X} size="sm" variant="ghost" label={t("computer.chip.title", { what: t("computer.chip.chrome") })} tooltip={t("computer.chip.title", { what: t("computer.chip.chrome") })} data-testid="computer-off-chrome" onClick={() => void setComputerSurface(a().agentId, "chrome", false).catch(() => toast.error(t("computer.chip.stopFailed")))} />
+              </Show>
+              <Show when={c().terminal}>
+                <IconButton icon={X} size="sm" variant="ghost" label={t("computer.chip.title", { what: t("computer.chip.terminal") })} tooltip={t("computer.chip.title", { what: t("computer.chip.terminal") })} data-testid="computer-off-terminal" onClick={() => void setComputerSurface(a().agentId, "terminal", false).catch(() => toast.error(t("computer.chip.stopFailed")))} />
+              </Show>
+              <IconButton icon={Ban} size="sm" variant="ghost" label={t("computer.chip.stop")} tooltip={t("computer.chip.stop")} data-testid="computer-revoke" onClick={() => void revokeComputer(a().agentId).catch(() => toast.error(t("computer.chip.stopFailed")))} />
+            </span>
+          )}
         </Show>
         <McpChip agent={a()} />
         <Tooltip label={tierTitle()}>
