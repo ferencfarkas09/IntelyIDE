@@ -1,20 +1,52 @@
 {
   "_comment": "Single source of truth for every download fact on the site. Replace each REPLACE_ME before a production build.",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "status": "stable",
-  "date": "2026-11-13",
+  "date": "2026-12-05",
   "minMacOS": "13.5",
   "signed": true,
   "windowsSigned": false,
-  "notesUrl": "https://github.com/ferencfarkas09/IntelyIDE/releases/tag/v1.15.0",
-  "sha256sumsUrl": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.15.0/SHA256SUMS",
+  "notesUrl": "https://github.com/ferencfarkas09/IntelyIDE/releases/tag/v1.16.0",
+  "sha256sumsUrl": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.16.0/SHA256SUMS",
   "assets": {
     "mac": {
-      "name": "IntelyIDE_1.15.0_universal.dmg",
-      "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.15.0/IntelyIDE_1.15.0_universal.dmg",
+      "name": "IntelyIDE_1.16.0_universal.dmg",
+      "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.16.0/IntelyIDE_1.16.0_universal.dmg",
       "arch": "universal",
-      "size": 34829426,
-      "sha256": "68853a780f26b6687ce8dd123c3db1414a919def048dabd39a2ceaabf79f35e3"
+      "size": 36548391,
+      "sha256": "e2b303d6930688fac43d4f9acf783296cab41f47c866a4432c5baffbca6cb525"
+    },
+    "windows": {
+      "nsis": {
+        "name": "IntelyIDE_1.16.0_x64-setup.exe",
+        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.16.0/IntelyIDE_1.16.0_x64-setup.exe",
+        "arch": "x64",
+        "size": 16181317,
+        "sha256": "1b2f4110ec1137ad6b28d06032e021fe8f52db7de050b20e238fde9c5a76b8b3"
+      },
+      "msi": {
+        "name": "IntelyIDE_1.16.0_x64.msi",
+        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.16.0/IntelyIDE_1.16.0_x64.msi",
+        "arch": "x64",
+        "size": 20041728,
+        "sha256": "a016922648a25eae7b37c8258ba7c96703842da6bd6fae6b5c2734f9deaf61e6"
+      }
+    },
+    "linux": {
+      "appimage": {
+        "name": "IntelyIDE_1.16.0_x86_64.AppImage",
+        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.16.0/IntelyIDE_1.16.0_x86_64.AppImage",
+        "arch": "x64",
+        "size": 99043832,
+        "sha256": "3ee95b0aa78b2622e57a99ca5c67bdc1806f7dada0507bae19a60a06eed2f1a8"
+      },
+      "deb": {
+        "name": "intelyide_1.16.0_amd64.deb",
+        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.16.0/intelyide_1.16.0_amd64.deb",
+        "arch": "x64",
+        "size": 19649154,
+        "sha256": "f0c3c237d62f33ade155acf72c7aafcfdfa996ea9aaaa4c5ee549c8b59757403"
+      }
     }
   }
 }
