@@ -19,7 +19,7 @@ const PAYLOAD: Record<EventKindName, Spec> = {
   "tool.result": { toolId: "string", status: "string", output: "string?", diff: "object?", durationMs: "number?" },
   "permission.request": { reqId: "string", toolId: "string", intent: "object", options: "array?", sessionAllow: "object?", plan: "string?", planTruncated: "boolean?", modes: "array?", confirm: "object?" },
   "permission.resolved": { reqId: "string", outcome: "string", by: "string", grant: "string?" },
-  "permission.grants": { acceptAll: "boolean?" },
+  "permission.grants": { acceptAll: "boolean?", computer: "object?" },
   "question.request": { reqId: "string", toolId: "string?", prompt: "string", options: "array?" },
   plan: { items: "array" },
   usage: { usage: "object" },

@@ -1,6 +1,7 @@
 // Claude tool name -> ToolClass/ToolKind/ToolIntent (providers-plan 5.4). Adapters only classify; Rust parses and decides.
 import type { Actor, ToolIntent, ToolKind } from '../../types.js';
 import { redact } from '../../redact.js';
+import { computerCall, type ComputerCtx } from './computer-tools.js';
 import { PEER_SEND_TOOL, PEER_SERVER } from './peer-tools.js';
 
 /** The full name of the peer tool that sends a message to another run of the same person (see peer-tools.ts). */
@@ -26,7 +27,7 @@ const safeJson = (v: unknown): string => { try { return v === undefined ? '' : (
 const short = (s: string, n = 120) => (s.length > n ? `${s.slice(0, n)}...` : s);
 
 /** `actor` = who made the call (a sub-agent); absent for the lead. It comes from the harness (hook input), never from the tool input. */
-export function intentFor(tool: string, rawInput: unknown, parentToolId?: string, actor?: Actor): ToolIntent {
+export function intentFor(tool: string, rawInput: unknown, parentToolId?: string, actor?: Actor, computer?: ComputerCtx): ToolIntent {
   const input = asIn(rawInput);
   const base = { tool, ...(parentToolId ? { parentToolId } : {}), ...(actor ? { actor } : {}) };
   switch (tool) {
@@ -82,7 +83,11 @@ export function intentFor(tool: string, rawInput: unknown, parentToolId?: string
         // The IDE's own peer tools: the broker needs the target run, and only that, to ask once per pair. It travels in `argv`, which the
         // card keeps. `args` carries a redacted copy of the text for the host's card excerpt only: the host never serialises it into an event or the log.
         if (tool === PEER_SEND_FULL) return { ...base, class: 'mcp', server, argv: [str(input.run_id) ?? ''], ...({ args: [redact(str(input.text) ?? '').slice(0, 2000)] } as object), summary: `${PEER_SERVER}: ${PEER_SEND_TOOL}` };
-        return { ...base, class: 'mcp', server, summary: `${server}: ${cut < 0 ? '' : rest.slice(cut + 2)}`.trim() };
+        const sub = cut < 0 ? '' : rest.slice(cut + 2);
+        // The person's Chrome and the Agent terminal: the facts Rust judges (the epoch, the page, the code or text); never a verdict
+        const facts = computerCall(server, sub, rawInput, computer);
+        if (facts) return { ...base, class: 'mcp', server, computer: facts, summary: `${server}: ${sub}`.trim() };
+        return { ...base, class: 'mcp', server, summary: `${server}: ${sub}`.trim() };
       }
       // Monitor and any other tool that runs a shell string go through the same command analysis as Bash.
       const cmd = str(input.command);

@@ -38,6 +38,11 @@ export type AgentStartRequest = {
 	effort?: Effort | null,
 	/**  Ultracode: the lead may start the Workflow tool (helper agents). Absent or false = off, the Workflow tool stays denied. */
 	ultracode?: boolean | null,
+	/**
+	 *  "Let this run use: Chrome / Terminal" (the New run switches; default off, never remembered, ignored unless Settings > Computer use is on
+	 *  and the run is a local Claude run). Absent = both off.
+	 */
+	computer?: ComputerPicks | null,
 };
 
 /**  One row of `agent_list` / the reply of `agent_start`; the run header reads all of it. */
@@ -101,6 +106,11 @@ export type AutoQueue = {
 	kind: string,
 	agentId: string,
 	title: string,
+};
+
+export type ComputerPicks = {
+	chrome?: boolean,
+	terminal?: boolean,
 };
 
 /**

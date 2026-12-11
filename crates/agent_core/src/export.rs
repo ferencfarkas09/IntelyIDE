@@ -27,12 +27,12 @@ const FILES: &[(&str, &[&str])] = &[
     (
         "events",
         &[
-            "AgentEvent", "AttachmentRef", "BatchEvent", "EventKind", "Effective", "EffectiveChange", "AuthFact", "ToolDiff", "PermissionOption", "QuestionOption", "PlanItem", "PeerCard",
+            "AgentEvent", "AttachmentRef", "BatchEvent", "EventKind", "Effective", "EffectiveChange", "AuthFact", "ToolDiff", "PermissionOption", "QuestionOption", "PlanItem", "PeerCard", "ComputerView",
             "ToolKind", "ToolStatus", "DecidedBy", "PermissionOutcome", "ModeChangeReason", "StatusState", "ErrorClass", "StopReason", "Violation", "ViolationCode", "McpServerState", "McpServerInfo", "McpToolInfo", "McpServerStatus", "NoteState", "StopGrantScope",
         ],
     ),
-    ("api", &["RunStatus", "PermissionDecision", "Requested", "AgentEffective", "AgentSummary", "AutoQueue", "AutoInfo", "RoleInfo", "AgentStartRequest", "AgentAttachment", "QuestionAnswer"]),
-    ("policy", &["ToolClass", "ToolIntent", "Actor", "SubagentFlags", "WorkflowCheck", "PolicyRequest", "Decision", "PolicyDecision", "SessionAllowKind", "SessionAllowOffer", "ConfirmKind", "LikePattern", "ConfirmOffer", "UsedGrant"]),
+    ("api", &["RunStatus", "PermissionDecision", "Requested", "AgentEffective", "AgentSummary", "AutoQueue", "AutoInfo", "RoleInfo", "AgentStartRequest", "AgentAttachment", "QuestionAnswer", "ComputerPicks"]),
+    ("policy", &["ToolClass", "ToolIntent", "Actor", "SubagentFlags", "WorkflowCheck", "PolicyRequest", "Decision", "PolicyDecision", "SessionAllowKind", "SessionAllowOffer", "ConfirmKind", "LikePattern", "ConfirmOffer", "UsedGrant", "ComputerCall", "ComputerSub"]),
     ("mcp", &["McpPolicy", "McpExposure"]),
     ("delegates", &["DelegateScope", "ExcludeReason", "DelegateSpec", "DelegateInfo", "ExcludedDelegate"]),
     (
@@ -47,7 +47,7 @@ const FILES: &[(&str, &[&str])] = &[
         "sidecar",
         &[
             "SidecarMsg", "SidecarBody", "SessionStart", "SessionEnv", "ResumeRef", "AcpLaunch", "SettingSource", "ResolvedRole", "AuthHandoff", "SlotAcquire", "LeaseGrant",
-            "ReplyError", "SessionStarted", "Acknowledged", "Reply", "Secret", "McpStatusReply", "McpToggle",
+            "ReplyError", "SessionStarted", "Acknowledged", "Reply", "Secret", "McpStatusReply", "McpToggle", "ComputerSession",
         ],
     ),
     ("enforcement", &["Tier", "Suite", "SuiteResult", "Layer", "EnforcementKey", "EnforcementRun", "EnforcementChip"]),

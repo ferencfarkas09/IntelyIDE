@@ -122,6 +122,8 @@ pub fn run() {
             agents::agent_interrupt,
             agents::agent_answer_permission,
             agents::agent_revoke_accept_all,
+            agents::agent_computer_set,
+            agents::agent_computer_revoke,
             agents::agent_set_permission,
             agents::agent_modes,
             agents::agent_mcp_status,

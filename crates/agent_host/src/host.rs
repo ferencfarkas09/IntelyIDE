@@ -45,6 +45,7 @@ use crate::run::{context_for, context_for_remote, meta_path, plan_dir, Live, Met
 use crate::sidecar::{Handler, Incoming, Sidecar};
 
 mod checkpoints;
+mod computer;
 pub use checkpoints::{CheckpointSettings, ConfigCopy, RepoCheckpoint, RepoCheckpointPlan, RepoCheckpointRestore, RunCheckpoint};
 
 /// Where committed events go. Called only after the durable append, in `seq` order per agent.
@@ -326,6 +327,8 @@ pub struct StartOptions {
     pub location: Option<String>,
     /// Team mode: this run's place in a team (see [`TeamRun`]); `None` = an independent run.
     pub team: Option<TeamRun>,
+    /// "Let this run use: Chrome / Terminal" of the New run dialog (memory only); set from the request by `start_role_with`, never by a queue, a loop or a team.
+    pub computer: Option<intely_agent_core::api::ComputerPicks>,
 }
 
 /// Options of a live mode switch (`AgentHost::set_mode`).
@@ -369,6 +372,8 @@ struct Undo {
     stop_grant: Option<StopGrant>,
     /// "Allow everything for this session" was switched on by this answer.
     accept_all: bool,
+    /// "Allow everything for this run" on a computer card: which surface's flag this answer set (`true` = Chrome, `false` = the terminal).
+    computer_all: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -680,6 +685,8 @@ impl AgentHost {
             team,
             picks,
         };
+        let mut opts = opts;
+        opts.computer = req.computer.clone().filter(|_| opts.team.is_none() && opts.location.is_none() && !opts.quiet);
         self.launch(run_role, meta, &resolved.disallowed_tools, Some(&prompt), opts)
     }
 
@@ -786,6 +793,12 @@ impl AgentHost {
             let mut st = lock(&inner.state);
             let mut run = Run::new(meta.clone(), RunState::default(), ctx, opts.quiet);
             run.remote_fs = remote_fs;
+            // "Let this run use": the person's switches of the New run dialog (this open keeps them; every later open begins with both off)
+            if let Some(p) = opts.computer.as_ref() {
+                run.computer.chrome = p.chrome;
+                run.computer.terminal = p.terminal;
+                run.computer.keep = p.chrome || p.terminal;
+            }
             st.agents.insert(agent_id.clone(), run);
         }
         inner.persist_meta(&meta);
@@ -820,6 +833,8 @@ impl AgentHost {
             return Err(err("emptyPrompt", "write a prompt first"));
         }
         check_prompt_size(text)?;
+        // the next idle point: a session that still holds a surface that was switched off (or lacks one that was switched on) restarts first
+        inner.computer_restart_if_idle(agent_id);
         if inner.ensure_live(agent_id)? {
             return Err(err("turnOpen", "the agent is still working; stop it first or wait"));
         }
@@ -1012,6 +1027,8 @@ impl AgentHost {
             run.rules_epoch += 1;
             // a mode switch ends "Allow everything": the person picked how the run asks again
             let was_all = std::mem::replace(&mut run.ctx.accept_all, false);
+            // ... and what the run may use of the browser and the terminal: the person switches them on again for the new mode
+            let computer_was_on = run.computer_revoke();
             // a switch to a stricter mode also ends every "like this" of the session (an answer given where the run asked less): the safer
             // reading of the design table, and what `docs/safety.md` says
             if new.strictness() < old.strictness() {
@@ -1021,7 +1038,13 @@ impl AgentHost {
             }
             let meta = run.meta.clone();
             if was_all {
-                inner.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: false }]);
+                inner.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: false, computer: None }]);
+            }
+            if computer_was_on {
+                if let Some(t) = &inner.cfg.terminal {
+                    t.release(agent_id);
+                }
+                inner.computer_announce(&mut st, agent_id);
             }
             if sc.is_none() {
                 // no session behind it (idle reaper, stopped): one event records it, the next open_session reads meta.permission
@@ -1174,7 +1197,8 @@ impl AgentHost {
             if decision == PermissionDecision::AllowEverything && !extra.on_computer {
                 return Err(err("answerOnComputer", "allowing everything for the session is done in the main window of the IDE on your computer"));
             }
-            if decision == PermissionDecision::AllowEverything && !extra.confirm_broad {
+            let computer_card = confirm_card.as_ref().is_some_and(|c| c.kind == ConfirmKind::Computer);
+            if decision == PermissionDecision::AllowEverything && !extra.confirm_broad && !computer_card {
                 return Err(err("confirmationRequired", "allowing everything for the session needs a second confirmation: the agent can then run, write, fetch and read secret files of the run without asking, until you press Stop"));
             }
             let wanted = match decision {
@@ -1225,7 +1249,27 @@ impl AgentHost {
                 let repo_id = run.meta.repos.first().map(|r| r.id.clone());
                 let mut body_mode = None;
                 let mut grant_scope = None;
-                if decision == PermissionDecision::AllowEverything {
+                if decision == PermissionDecision::AllowEverything && computer_card {
+                    // "Allow everything for this run" on a card of the browser or the terminal: that surface's ordinary cards only. It is NOT the
+                    // run-wide "everything for the session" (`accept_all`), which never reaches these cards.
+                    let card = confirm_card.as_ref().expect("a computer card");
+                    if run.meta.location.is_some() {
+                        return Err(err("notOnServer", "a stop is not lifted for a run on a server yet"));
+                    }
+                    let fresh = rejudge(&run.ctx, agent_id, &pending_tool_id, &run.meta.provider, &intent);
+                    let offered = fresh.confirm.as_ref().filter(|_| fresh.decision == Decision::Deny).filter(|o| o.kind == ConfirmKind::Computer && o.rule == card.rule && o.scope == card.scope);
+                    // only a card that may be allowed like this is covered by "everything" (a sensitive site, a script, an upload, a recording are never)
+                    let Some(offer) = offered.filter(|o| o.like.is_some() && !o.once_only && matches!(o.rule.as_str(), "chrome.origin" | "term.session")) else {
+                        return Err(err("optionNotOffered", "this card is about what is on the page or about one risky step: it can be allowed once only"));
+                    };
+                    let chrome = offer.rule.starts_with("chrome.");
+                    let flag = if chrome { &mut run.ctx.computer.all_chrome } else { &mut run.ctx.computer.all_terminal };
+                    if !*flag {
+                        *flag = true;
+                        undo.computer_all = Some(chrome);
+                    }
+                    grant_scope = Some(StopGrantScope::All);
+                } else if decision == PermissionDecision::AllowEverything {
                     if run.meta.location.is_some() {
                         return Err(err("notOnServer", "a stop is not lifted for a run on a server yet"));
                     }
@@ -1374,6 +1418,11 @@ impl AgentHost {
                             if undo.accept_all {
                                 run.ctx.accept_all = false;
                             }
+                            match undo.computer_all {
+                                Some(true) => run.ctx.computer.all_chrome = false,
+                                Some(false) => run.ctx.computer.all_terminal = false,
+                                None => {}
+                            }
                             if let Some(old) = undo.mode {
                                 run.ctx.mode = old;
                                 run.ctx.strict_jail = old != PermissionMode::Bypass;
@@ -1414,7 +1463,7 @@ impl AgentHost {
                         inner.synthesize(
                             &mut st,
                             agent_id,
-                            vec![EventKind::PermissionGrants { accept_all: true }],
+                            vec![EventKind::PermissionGrants { accept_all: true, computer: None }],
                         );
                     }
                 }
@@ -1434,7 +1483,7 @@ impl AgentHost {
         inner.synthesize(
             &mut st,
             agent_id,
-            vec![EventKind::PermissionGrants { accept_all: false }],
+            vec![EventKind::PermissionGrants { accept_all: false, computer: None }],
         );
         Ok(was)
     }
@@ -2311,7 +2360,7 @@ impl Inner {
         let base = if card.kind == ConfirmKind::CliPrompt { cli_prompt_intent(intent, &card.scope) } else { intent.clone() };
         // (judged as the real tool call: the grants of the earlier cards of the same call apply, so the next stop of a command is the one that is offered)
         let fresh = rejudge(&run.ctx, agent_id, tool_id, &run.meta.provider, &base);
-        let like_card = matches!(card.kind, ConfirmKind::Command | ConfirmKind::Tool | ConfirmKind::RoleCap);
+        let like_card = matches!(card.kind, ConfirmKind::Command | ConfirmKind::Tool | ConfirmKind::RoleCap | ConfirmKind::Computer);
         let run_scope = if like_card { StopGrantScope::Like } else { StopGrantScope::Run };
         // another answer got there first (a grant for the run now lifts this very stop): the click is a yes and there is nothing left to grant
         if fresh.decision == Decision::Allow && matches!(decision, PermissionDecision::AllowOnce | PermissionDecision::AllowRun) {
@@ -2463,11 +2512,13 @@ impl Inner {
         };
         let env_vars = scrub_env(&(self.cfg.env)());
         let resuming = resume.is_some();
+        let computer_start: Option<intely_agent_core::sidecar::ComputerSession>;
         let (meta, next_seq, writer, quiet, run_dirs) = {
             let mut st = lock(&self.state);
             let run = st.agents.get_mut(agent_id).ok_or_else(|| unknown_agent(agent_id))?;
             // a session opens with no allow of an earlier one (D10: they die with the session, the idle reaper included) and no stale MCP set
             run.reset_session_state();
+            computer_start = self.computer_open(run);
             let run_dirs: Vec<PathBuf> = std::iter::once(run.ctx.cwd.clone()).chain(run.ctx.add_dirs.iter().cloned()).collect();
             (run.meta.clone(), run.state.last_seq + 1, run.writer_needed(), run.quiet, run_dirs)
         };
@@ -2618,6 +2669,7 @@ impl Inner {
             include_user_memory: (role.provider == "claude" && !self.cfg.include_user_memory()).then_some(false),
             peer_tools: (role.provider == "claude" && self.cfg.defaults().peer_messages != PeerMode::Off).then_some(true),
             token_habits: (role.provider == "claude" && self.cfg.defaults().token_habits).then_some(true),
+            computer: computer_start,
         };
         let mut body = serde_json::to_value(&start).map_err(|e| err("internal", e.to_string()))?;
         drop(start);
@@ -2690,9 +2742,17 @@ impl Inner {
             let Ok(sc) = self.live_sidecar(&st, agent_id) else { return Ok(()) };
             // Stop ends what the person allowed for the session (once, like this, for this run, everything): the next one asks again. An ordinary
             // follow-up message in the same live session keeps it; a hard cancel, an idle reclaim and a closed session clear it too (`Run::end_session`).
+            let computer_was_on = st.agents.get(agent_id).is_some_and(|r| r.computer.chrome || r.computer.terminal || r.ctx.computer.chrome || r.ctx.computer.terminal);
             let was_all = st.agents.get_mut(agent_id).ok_or_else(|| unknown_agent(agent_id))?.clear_session_grants();
             if was_all {
-                self.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: false }]);
+                self.synthesize(&mut st, agent_id, vec![EventKind::PermissionGrants { accept_all: false, computer: None }]);
+            }
+            // Stop is a revoke of the browser and the terminal too (the epoch moved above; the session restarts without them at the next message)
+            if computer_was_on {
+                if let Some(t) = &self.cfg.terminal {
+                    t.release(agent_id);
+                }
+                self.computer_announce(&mut st, agent_id);
             }
             let run = st.agents.get_mut(agent_id).ok_or_else(|| unknown_agent(agent_id))?;
             // Stop must reach whatever is still waiting on the person (an approval card) even when no turn is open any more.
@@ -2771,7 +2831,7 @@ impl Inner {
             self.synthesize(
                 st,
                 agent_id,
-                vec![EventKind::PermissionGrants { accept_all: false }],
+                vec![EventKind::PermissionGrants { accept_all: false, computer: None }],
             );
         }
     }
@@ -3181,8 +3241,13 @@ impl Inner {
         // the Settings are read at every decision: switching messages between runs off (or on) reaches a run that is already working
         let ctx = ctx.map(|mut c| {
             c.peer_mode = self.cfg.defaults().peer_messages;
+            // the same for Settings > Computer use and for "a card can be shown": read at every decision
+            self.computer_refresh(&mut c);
             c
         });
+        // (the shell state of a terminal call is the host's own look at the pty, not what the sidecar says)
+        let mut body = body;
+        self.computer_fix_body(&mut body);
         let sc = sc.clone();
         let is_peer_send = body["intent"]["tool"].as_str() == Some(SEND_TOOL_FULL);
         let body_for_peer = is_peer_send.then(|| (body["agentId"].as_str().unwrap_or_default().to_string(), body["intent"]["argv"][0].as_str().unwrap_or_default().to_string()));
@@ -3339,6 +3404,9 @@ impl Handler for Inner {
             "policy/decide" => self.on_policy(sc, msg.id, msg.body),
             "peer/list" => self.on_peer_list(sc, msg.id, &msg.body),
             "peer/send" => self.on_peer_send(sc, msg.id, msg.body),
+            "terminal/run" => self.on_terminal(sc, msg.id, "terminal/run", msg.body),
+            "terminal/read" => self.on_terminal(sc, msg.id, "terminal/read", msg.body),
+            "terminal/interrupt" => self.on_terminal(sc, msg.id, "terminal/interrupt", msg.body),
             "slot/acquire" => self.on_acquire(sc, msg.id, msg.body),
             "slot/renew" => {
                 let asked: Vec<i64> = msg.body["pgids"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();

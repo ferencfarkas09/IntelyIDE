@@ -45,6 +45,17 @@ export type BatchEvent = {
 	raw?: unknown,
 } & EventKind;
 
+/**
+ *  What the card of a `peer_send` call tells the person about the run it would message: made by the host (never by the sidecar),
+ *  shown with the card and not part of the stored intent.
+ */
+export type ComputerView = {
+	chrome: boolean,
+	terminal: boolean,
+	/**  The epoch of the switches (moves on every revoke); the window shows it nowhere, a test reads it. */
+	epoch: number,
+};
+
 /**  Who decided a permission request. */
 export type DecidedBy = "hardStop" | "roleDeny" | "saved" | "user" | 
 /**  A built-in class rule, or nobody yet (an `ask`). */
@@ -107,7 +118,12 @@ grant?: StopGrantScope | null } |
  *  What the person allowed for the whole session changed (host-made): "Allow everything for this session" was given, revoked, or
  *  ended by Stop, a mode switch or the end of the session. The run header shows "Accepting everything this session" while it is on.
  */
-{ kind: "permission.grants"; acceptAll?: boolean } | { kind: "question.request"; reqId: string; toolId?: string | null; prompt: string; options?: QuestionOption[] } | { kind: "plan"; items: PlanItem[] } | 
+{ kind: "permission.grants"; acceptAll?: boolean; 
+/**
+ *  What the run may use of the person's computer right now (Chrome, the Agent terminal): the run header's chip. Absent = unchanged
+ *  from what the window last knew (every older event); present on every host-made change of the switches.
+ */
+computer?: ComputerView | null } | { kind: "question.request"; reqId: string; toolId?: string | null; prompt: string; options?: QuestionOption[] } | { kind: "plan"; items: PlanItem[] } | 
 /**  A note the user added to a running agent, the lead or one sub-agent. One event per state, joined by `note_id`. */
 { kind: "note"; noteId: string; state: NoteState; 
 /**  The sub-agent's `Agent` tool call; absent for the lead. */
@@ -172,10 +188,6 @@ export type NoteState =
 /**  The target can no longer see it (its work ended first). */
 "dropped";
 
-/**
- *  What the card of a `peer_send` call tells the person about the run it would message: made by the host (never by the sidecar),
- *  shown with the card and not part of the stored intent.
- */
 export type PeerCard = {
 	/**  The target run's title. */
 	title: string,

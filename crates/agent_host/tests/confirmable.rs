@@ -383,7 +383,7 @@ impl Rig {
     }
 
     fn grants_events(&self, id: &str) -> Vec<bool> {
-        self.sink.of(id).into_iter().filter_map(|e| if let EventKind::PermissionGrants { accept_all } = e.kind { Some(accept_all) } else { None }).collect()
+        self.sink.of(id).into_iter().filter_map(|e| if let EventKind::PermissionGrants { accept_all, .. } = e.kind { Some(accept_all) } else { None }).collect()
     }
 }
 

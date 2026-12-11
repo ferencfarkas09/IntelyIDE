@@ -472,6 +472,7 @@ export const stopWhat = (c: ConfirmOffer): string => {
       return c.scope;
     case "command":
     case "tool":
+    case "computer":
       return afterRule(c.scope);
     case "roleCap":
       return c.role ?? "";
@@ -479,10 +480,10 @@ export const stopWhat = (c: ConfirmOffer): string => {
       return lastSegment(c.scope);
   }
 };
-const STOP_VERB = { secretFile: "read", secretEdit: "edit", cliPrompt: "cli", command: "cmd", tool: "tool", roleCap: "role" } as const satisfies Record<ConfirmOffer["kind"], string>;
+const STOP_VERB = { secretFile: "read", secretEdit: "edit", cliPrompt: "cli", command: "cmd", tool: "tool", roleCap: "role", computer: "computer" } as const satisfies Record<ConfirmOffer["kind"], string>;
 const stopVerb = (c: ConfirmOffer) => STOP_VERB[c.kind];
 /** The kinds of "ask more, block less": a refusal of a rule, not a secret file or a CLI prompt. */
-export const isAskableKind = (k: ConfirmOffer["kind"]): boolean => k === "command" || k === "tool" || k === "roleCap";
+export const isAskableKind = (k: ConfirmOffer["kind"]): boolean => k === "command" || k === "tool" || k === "roleCap" || k === "computer";
 
 /** Why a refusal of this rule is put to the person: one sentence per family of rules. */
 export function ruleFamily(rule: string): "outside" | "network" | "unjudgeable" | "destructive" | "env" | "lockfile" | "tool" | "unknownTool" | "subagent" | "role" {
@@ -634,7 +635,7 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
     return command() ?? (run ? t("peer.card.ask", { run }) : summary());
   };
   const stopLabel = (d: "deny" | "allowOnce" | "allowRun" | "allowEverything", c: ConfirmOffer) =>
-    d === "deny" ? t("stops.deny") : d === "allowOnce" ? t("stops.once") : d === "allowEverything" ? t("modes.allowEverything") : isAskableKind(c.kind) ? t("stops.run.like") : t(`stops.run.${c.kind}` as MessageKey);
+    d === "deny" ? t("stops.deny") : d === "allowOnce" ? t("stops.once") : d === "allowEverything" ? (c.kind === "computer" ? t("computer.card.everything") : t("modes.allowEverything")) : isAskableKind(c.kind) ? t("stops.run.like") : t(`stops.run.${c.kind}` as MessageKey);
   const confirmId = () => `perm-confirm-${props.item.reqId}`;
   return (
     <Show
@@ -840,8 +841,8 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
                         class={d === "deny" ? "perm__deny" : undefined}
                         data-primary={d === "deny" ? "" : undefined}
                         data-testid={d === "allowRun" ? "stop-run" : d === "allowEverything" ? "perm-all" : undefined}
-                        title={d === "deny" ? t("stops.denyTip") : d === "allowEverything" ? t("modes.allowEverythingTip") : undefined}
-                        onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || (d === "deny" ? denyStop() : d === "allowOnce" ? answer("allowOnce") : d === "allowEverything" ? toStep("all") : askRun())}
+                        title={d === "deny" ? t("stops.denyTip") : d === "allowEverything" ? (stop()?.kind === "computer" ? t("computer.card.everythingTip") : t("modes.allowEverythingTip")) : undefined}
+                        onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || (d === "deny" ? denyStop() : d === "allowOnce" ? answer("allowOnce") : d === "allowEverything" ? (stop()?.kind === "computer" ? answer("allowEverything") : toStep("all")) : askRun())}
                       >
                         {stopLabel(d, c())}
                       </Button>

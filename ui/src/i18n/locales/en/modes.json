@@ -175,5 +175,13 @@
   "stops.done.role.like": "You let the role {what} do this like this for this session",
   "stops.done.role.used": "The role {what} did this under “like this”",
   "stops.done.all.used": "Allowed under “everything this session”: {what}",
-  "stops.done.all.given": "You allowed everything for this session"
+  "stops.done.all.given": "You allowed everything for this session",
+  "stops.ask.computer": "{what}",
+  "stops.like.kind.computer": "this site or session",
+  "stops.confirm.q.computer": "Allow this?",
+  "stops.run.computer": "Allow like this for this run",
+  "stops.done.computer.once": "You allowed this once: {what}",
+  "stops.done.computer.like": "You allowed this for this run: {what}",
+  "stops.done.computer.run": "You allowed ordinary sites and commands for this run",
+  "stops.done.computer.used": "Allowed {what} under “for this run”"
 }

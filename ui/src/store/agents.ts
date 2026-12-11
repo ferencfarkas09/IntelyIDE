@@ -30,6 +30,8 @@ export interface AgentRow extends AgentSummary {
   throttle?: AgentView["throttle"];
   /** "Allow everything for this session" holds for the run (the header shows it with a revoke). */
   acceptAll?: boolean;
+  /** What the run may use of the person's computer (host-made): the header chip. */
+  computer?: { chrome: boolean; terminal: boolean; epoch: number };
   /** From `session.info`: the CLI's slash commands and the MCP servers of the run (state at init). */
   slashCommands?: string[];
   mcpServers?: McpServerInfo[];
@@ -39,7 +41,7 @@ function merge(summary: AgentSummary, view: AgentView | undefined): AgentRow {
   if (!view) return { ...summary, needs: 0 };
   const needs = pendingPermissions(view).length + pendingQuestions(view).length;
   const effective = view.session ? { permission: view.session.effective.permission as AgentSummary["permission"], effort: view.session.effective.effort as AgentSummary["requested"]["effort"], sandbox: view.session.effective.sandbox } : summary.effective;
-  return { ...summary, title: view.title ?? summary.title, model: view.session?.model || summary.model, effective, usage: view.usage ?? summary.usage, caps: view.caps ?? summary.caps, status: view.lastSeq > 0 ? runStatus(view) : summary.status, needs, throttle: view.throttle, ...(view.acceptAll ? { acceptAll: true } : {}), ...(view.slashCommands?.length ? { slashCommands: view.slashCommands } : {}), ...(view.mcpServers?.length ? { mcpServers: view.mcpServers } : {}), ...((view.delegates ?? summary.delegates)?.length ? { delegates: view.delegates ?? summary.delegates } : {}) };
+  return { ...summary, title: view.title ?? summary.title, model: view.session?.model || summary.model, effective, usage: view.usage ?? summary.usage, caps: view.caps ?? summary.caps, status: view.lastSeq > 0 ? runStatus(view) : summary.status, needs, throttle: view.throttle, ...(view.acceptAll ? { acceptAll: true } : {}), ...(view.computer ? { computer: view.computer } : {}), ...(view.slashCommands?.length ? { slashCommands: view.slashCommands } : {}), ...(view.mcpServers?.length ? { mcpServers: view.mcpServers } : {}), ...((view.delegates ?? summary.delegates)?.length ? { delegates: view.delegates ?? summary.delegates } : {}) };
 }
 
 export const agentRows = (): AgentRow[] => summaries().map((s) => merge(s, views()[s.agentId]));
@@ -220,6 +222,16 @@ export async function sendNote(agentId: string, text: string, parentToolId?: str
 /** The revoke on the run header: "Allow everything for this session" ends now. */
 export async function revokeAcceptAll(agentId: string): Promise<boolean> {
   return client.agentRevokeAcceptAll(agentId);
+}
+
+/** The run header's chip and the New run switches: one surface on or off for this run (a click on this computer). */
+export async function setComputerSurface(agentId: string, surface: "chrome" | "terminal", on: boolean): Promise<void> {
+  await client.agentComputerSet(agentId, surface, on);
+}
+
+/** The chip's "Stop computer use": every surface off, the host first. */
+export async function revokeComputer(agentId: string): Promise<void> {
+  await client.agentComputerRevoke(agentId);
 }
 
 export async function interruptRun(agentId: string): Promise<void> {

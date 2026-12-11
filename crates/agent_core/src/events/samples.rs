@@ -98,7 +98,7 @@ pub fn sample_events() -> Vec<AgentEvent> {
         (Some("t1"), tool_start("t9")),
         (Some("t1"), permission_request("r1")),
         (Some("t1"), EventKind::PermissionResolved { req_id: "r1".into(), outcome: PermissionOutcome::Allow, by: DecidedBy::User, grant: None }),
-        (Some("t1"), EventKind::PermissionGrants { accept_all: false }),
+        (Some("t1"), EventKind::PermissionGrants { accept_all: false, computer: None }),
         (Some("t1"), EventKind::ToolUpdate { tool_id: "t9".into(), status: ToolStatus::Running, output: Some("On branch main".into()) }),
         (Some("t1"), EventKind::ToolResult {
             tool_id: "t9".into(),
