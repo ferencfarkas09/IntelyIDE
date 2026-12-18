@@ -16,7 +16,7 @@ specta = ["dep:specta", "dep:specta-typescript"]
 hex = "0.4.3"
 ignore = "0.4.30"
 libc = "0.2.190"
-notify = { version = "8.2.0", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
 regex = "1.13.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
