@@ -58,6 +58,14 @@ Dedupe by SHA-256 within a draft ("already attached"). Names are sanitised to on
 - The store is inside the state directory that agents may neither read nor write. It is exposed as **one read-only context directory**: `<state>/attachments` is added to every run's `add_dirs`, `Jail::never_read_reason` exempts that subtree from the state-dir read ban, and `protected_reason` still hard-stops every write. A secret-looking name inside it is still unreadable by tools (a confirmed secret file is only ever sent inline by the sidecar). Test: `bypass.rs::the_attachment_store_is_a_read_only_context_directory`.
 - Transcripts store only metadata (`id, name, mime, size, kind, sha256`), never contents or paths.
 
+## Pictures of tool results
+Pictures an agent's tools return use the same store, in a folder of their own per run: `attachments/run-<agentId>`.
+- The sidecar takes the image blocks out of a tool result (`sidecar/src/pictures.ts`, for Claude, Codex and ACP) and hands their bytes to the host once, as `blobs` beside the event.
+- The host (`crates/agent_host/src/pictures.rs`) decides by the bytes, not by the name or the stated type: PNG, JPEG, GIF and WebP, 5 MB each, 12 per result; anything else is dropped. When a run reaches the size limit of its folder, its oldest pictures make room.
+- Events, the run log and the transcript carry only the reference (`tool.result.images`), never the bytes. Phones and shared team runs get neither.
+- The startup sweep covers them too: a run's folder goes once its newest picture is older than seven days; the chat then keeps an empty frame in the picture's place.
+- The chat reads them by id with `attachment_read` (`ui/src/components/chat/Pictures.tsx`); the viewer is the one of the attachments (`openGallery`).
+
 ## Agent integration
 `session/prompt.attachments` (resolved records incl. the absolute store path) -> sidecar emits `user.message {text, attachments: AttachmentRef[]}` (no path) and calls `session.prompt({text, attachments})`. Claude adapter: PNG/JPEG/GIF/WebP -> base64 `image` blocks, PDF -> `document` block, text <= 200 KB -> inline fenced text block, everything else -> a text block listing absolute paths. The mock provider needs nothing: the user message carries the chips, and the transcript renders thumbnails (lightbox on click) and file chips. The New Run dialog starts a run with a plain prompt, so its attachments travel inside the prompt text (inlined text, paths for the rest); that first message has no chips.
 

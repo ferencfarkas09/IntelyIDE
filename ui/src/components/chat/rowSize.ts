@@ -33,6 +33,9 @@ function textSize(text: string): number {
 const GROUP_PX = 42;
 const GROUP_LINE_PX = 30;
 const GROUP_OPEN_BODY_PX = 140;
+/** A task list: its head and padding, and a line per step. */
+const PLAN_CHROME_PX = 62;
+const PLAN_STEP_PX = 28;
 
 export function estimateRow(row: DisplayRow | undefined): number {
   const item = row?.item;
@@ -55,8 +58,9 @@ export function estimateRow(row: DisplayRow | undefined): number {
       return 84;
     case "permission":
     case "question":
-    case "plan":
       return 160;
+    case "plan":
+      return PLAN_CHROME_PX + item.items.length * PLAN_STEP_PX;
     default:
       return 72;
   }

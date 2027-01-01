@@ -1,3 +1,4 @@
+import type { AttachmentRef } from "@intely/protocol";
 import { isExitPlan, type ThinkingItem, type ToolItem, type TranscriptRow } from "./agent-reducer";
 import type { ToolKind } from "./agent-types";
 
@@ -162,3 +163,6 @@ export function contextMembers(group: ToolGroup, waitingTools: ReadonlySet<strin
 
 /** Does a group start expanded? When something in it failed, was blocked or waits for the person; a finished or running one is folded. */
 export const openByDefault = (group: ToolGroup): boolean => group.state === "failed" || group.state === "waiting";
+
+/** The pictures the calls of a group returned, in the order they were made. */
+export const picturesIn = (members: readonly TranscriptRow[]): AttachmentRef[] => members.flatMap(({ item }) => (item.type === "tool" ? (item.images ?? []) : []));

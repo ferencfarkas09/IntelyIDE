@@ -2676,8 +2676,10 @@ dependencies = [
 name = "intely-agent-host"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "intely-agent-core",
  "intely-agent-gate",
+ "intely-attachments",
  "intely-core",
  "intely-servers",
  "libc",

@@ -437,7 +437,7 @@ impl Redactor {
             }
             EventKind::ToolUpdate { tool_id, status, output } => EventKind::ToolUpdate { tool_id: tool_id.clone(), status: *status, output: output.as_deref().map(|t| self.output(&e.agent_id, tool_id, t)) },
             EventKind::ToolResult { tool_id, status, output, duration_ms, .. } => {
-                EventKind::ToolResult { tool_id: tool_id.clone(), status: *status, output: output.as_deref().map(|t| self.output(&e.agent_id, tool_id, t)), diff: None, duration_ms: *duration_ms }
+                EventKind::ToolResult { tool_id: tool_id.clone(), status: *status, output: output.as_deref().map(|t| self.output(&e.agent_id, tool_id, t)), diff: None, duration_ms: *duration_ms, images: Vec::new() }
             }
             // behaviour: host (remote spec 5.7: the phone gets a plan excerpt through its own field; until then it sees no plan, no
             // session-allow offer, no mode list and no "allow always in this session" option)
@@ -473,7 +473,7 @@ impl Redactor {
                 options: options.iter().take(12).map(|o| intely_agent_core::events::QuestionOption { label: display(&o.label, 160), description: o.description.as_deref().map(|d| display(d, 300)) }).collect(),
             },
             EventKind::Plan { items } => EventKind::Plan {
-                items: items.iter().take(40).map(|i| intely_agent_core::events::PlanItem { content: display(&i.content, 300), status: i.status.clone() }).collect(),
+                items: items.iter().take(40).map(|i| intely_agent_core::events::PlanItem { content: display(&i.content, 300), status: i.status.clone(), id: None, active: None }).collect(),
             },
             EventKind::Usage { .. } | EventKind::Status { .. } | EventKind::TurnEnd { .. } => e.kind.clone(),
             EventKind::Error { class, message, retryable } => EventKind::Error { class: *class, message: display(message, 1024), retryable: *retryable },

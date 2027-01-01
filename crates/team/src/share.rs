@@ -774,7 +774,7 @@ mod tests {
         let big = "line of code\n".repeat(4000);
         let diff = ToolDiff { path: "src/a.rs".into(), old: Some(big.clone()), new: big };
         for i in 0..6 {
-            p.on_event(&ev("r1", 1 + i, EventKind::ToolResult { tool_id: format!("t{i}"), status: ToolStatus::Ok, output: Some("o".repeat(20_000)), diff: Some(diff.clone()), duration_ms: None }), Some(&proj()), &s);
+            p.on_event(&ev("r1", 1 + i, EventKind::ToolResult { tool_id: format!("t{i}"), status: ToolStatus::Ok, output: Some("o".repeat(20_000)), diff: Some(diff.clone()), duration_ms: None, images: Vec::new() }), Some(&proj()), &s);
         }
         let out = drain(&mut p);
         assert!(out.len() >= 2);
@@ -789,7 +789,7 @@ mod tests {
     fn a_secret_file_diff_is_never_published() {
         let mut p = Publisher::new();
         let d = ToolDiff { path: "app/.env".into(), old: None, new: "DB_PASSWORD=hunter2".into() };
-        p.on_event(&ev("r1", 1, EventKind::ToolResult { tool_id: "t".into(), status: ToolStatus::Ok, output: None, diff: Some(d), duration_ms: None }), Some(&proj()), &on());
+        p.on_event(&ev("r1", 1, EventKind::ToolResult { tool_id: "t".into(), status: ToolStatus::Ok, output: None, diff: Some(d), duration_ms: None, images: Vec::new() }), Some(&proj()), &on());
         let all = serde_json::to_string(&drain(&mut p).iter().map(|o| o.msg.clone()).collect::<Vec<_>>()).unwrap();
         assert!(!all.contains("hunter2") && !all.contains("DB_PASSWORD"));
     }

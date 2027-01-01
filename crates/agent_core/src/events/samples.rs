@@ -34,7 +34,7 @@ fn tool_start(tool_id: &str) -> EventKind {
 }
 
 fn tool_result(tool_id: &str, status: ToolStatus) -> EventKind {
-    EventKind::ToolResult { tool_id: tool_id.into(), status, output: None, diff: None, duration_ms: None }
+    EventKind::ToolResult { tool_id: tool_id.into(), status, output: None, diff: None, duration_ms: None, images: Vec::new() }
 }
 
 fn turn_end(reason: StopReason) -> EventKind {
@@ -106,6 +106,7 @@ pub fn sample_events() -> Vec<AgentEvent> {
             output: Some("nothing to commit".into()),
             diff: Some(ToolDiff { path: "src/a.ts".into(), old: Some("a".into()), new: "b".into() }),
             duration_ms: Some(120),
+            images: vec![AttachmentRef { id: "0f1e2d3c4b5a69788796a5b4c3d2e1f0".into(), name: "screen.png".into(), mime: "image/png".into(), size: 20480, kind: "image".into(), sha256: "ab".repeat(32) }],
         }),
         (Some("t1"), EventKind::Note {
             note_id: "n1".into(),
@@ -123,7 +124,7 @@ pub fn sample_events() -> Vec<AgentEvent> {
             prompt: "Which branch?".into(),
             options: vec![QuestionOption { label: "main".into(), description: Some("the default".into()) }, QuestionOption { label: "sandbox".into(), description: None }],
         }),
-        (Some("t1"), EventKind::Plan { items: vec![PlanItem { content: "Read status".into(), status: Some("completed".into()) }, PlanItem { content: "Report".into(), status: Some("in_progress".into()) }] }),
+        (Some("t1"), EventKind::Plan { items: vec![PlanItem { content: "Read status".into(), status: Some("completed".into()), id: None, active: None }, PlanItem { content: "Report".into(), status: Some("in_progress".into()), id: Some("2".into()), active: Some("Writing the report".into()) }] }),
         (Some("t1"), EventKind::Usage {
             usage: UsageRecord {
                 model: "claude-haiku-4-5-20251001".into(),

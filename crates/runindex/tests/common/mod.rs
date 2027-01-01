@@ -40,12 +40,12 @@ impl Log {
 
     pub fn tool(&mut self, tool_id: &str, name: &str, kind: ToolKind, input: serde_json::Value, status: ToolStatus, output: Option<&str>) -> &mut Self {
         self.push(EventKind::ToolStart { tool_id: tool_id.into(), name: name.into(), tool_kind: kind, input, parent_tool_id: None });
-        self.push(EventKind::ToolResult { tool_id: tool_id.into(), status, output: output.map(Into::into), diff: None, duration_ms: Some(5) })
+        self.push(EventKind::ToolResult { tool_id: tool_id.into(), status, output: output.map(Into::into), diff: None, duration_ms: Some(5), images: Vec::new() })
     }
 
     pub fn edit(&mut self, tool_id: &str, path: &str) -> &mut Self {
         self.push(EventKind::ToolStart { tool_id: tool_id.into(), name: "Edit".into(), tool_kind: ToolKind::Edit, input: json!({ "file_path": path }), parent_tool_id: None });
-        self.push(EventKind::ToolResult { tool_id: tool_id.into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: path.into(), old: Some("a".into()), new: "b".into() }), duration_ms: Some(5) })
+        self.push(EventKind::ToolResult { tool_id: tool_id.into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: path.into(), old: Some("a".into()), new: "b".into() }), duration_ms: Some(5), images: Vec::new() })
     }
 
     pub fn usage(&mut self, cost: Option<f64>, input: u32, output: u32) -> &mut Self {

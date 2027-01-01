@@ -321,6 +321,16 @@
       "path": "src/a.ts"
     },
     "durationMs": 120,
+    "images": [
+      {
+        "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "kind": "image",
+        "mime": "image/png",
+        "name": "screen.png",
+        "sha256": "abababababababababababababababababababababababababababababababab",
+        "size": 20480
+      }
+    ],
     "kind": "tool.result",
     "output": "nothing to commit",
     "provider": "claude",
@@ -374,11 +384,15 @@
     "agentId": "a1",
     "items": [
       {
+        "active": null,
         "content": "Read status",
+        "id": null,
         "status": "completed"
       },
       {
+        "active": "Writing the report",
         "content": "Report",
+        "id": "2",
         "status": "in_progress"
       }
     ],

@@ -283,7 +283,12 @@ parentToolId?: string | null } | { kind: "text.done"; messageId: string; text: s
 /**  Summary text only; opaque reasoning blobs stay in `raw`. */
 { kind: "thinking.delta"; messageId: string; text: string; parentToolId?: string | null } | { kind: "tool.start"; toolId: string; name: string; toolKind: ToolKind; 
 /**  Redacted input. */
-input: unknown; parentToolId?: string | null } | { kind: "tool.update"; toolId: string; status: ToolStatus; output?: string | null } | { kind: "tool.result"; toolId: string; status: ToolStatus; output?: string | null; diff?: ToolDiff | null; durationMs?: number | null } | { kind: "permission.request"; reqId: string; toolId: string; intent: ToolIntent; options?: PermissionOption[]; 
+input: unknown; parentToolId?: string | null } | { kind: "tool.update"; toolId: string; status: ToolStatus; output?: string | null } | { kind: "tool.result"; toolId: string; status: ToolStatus; output?: string | null; diff?: ToolDiff | null; durationMs?: number | null; 
+/**
+ *  Pictures the tool returned (a screenshot, an image file it read), as references into the attachment store. The
+ *  bytes never travel in an event: the sidecar sends them next to it (`BatchEvent.blobs`) and the host stores them.
+ */
+images?: AttachmentRef[] } | { kind: "permission.request"; reqId: string; toolId: string; intent: ToolIntent; options?: PermissionOption[]; 
 /**  What the `allow_run` button would allow (display only; the host derives its own). */
 sessionAllow?: SessionAllowOffer | null; 
 /**  ExitPlanMode: the FULL plan text, redacted, at most 64 KiB. */
@@ -472,6 +477,10 @@ export type PlanItem = {
 	content: string,
 	/**  Provider wording (`pending`, `in_progress`, `completed`). */
 	status?: string | null,
+	/**  The provider's own id of the task, when it has one (Claude's task tools): what a resumed session matches updates by. */
+	id?: string | null,
+	/**  The step in the words of somebody doing it ("Running the tests"), shown while it is under way. */
+	active?: string | null,
 };
 
 /**  A follow-up prompt while a turn runs: wait for the turn to end, or stop it first. */

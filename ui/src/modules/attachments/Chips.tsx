@@ -107,10 +107,17 @@ export function AttachButton(props: { onFiles(files: File[]): void; disabled?: b
 
 // One object URL per attachment id for the whole session: transcript rows re-render as events stream in, and every
 // remount must not read the file again or leak a URL.
+// The oldest go when there are many (a run that takes screenshots for hours); they are read again when they come into view.
+const MAX_THUMBS = 240;
 const thumbs = new Map<string, Promise<string | undefined>>();
-const thumbUrl = (id: string): Promise<string | undefined> => {
+export const thumbUrl = (id: string): Promise<string | undefined> => {
   let p = thumbs.get(id);
   if (!p) {
+    for (const [old, url] of thumbs) {
+      if (thumbs.size < MAX_THUMBS) break;
+      thumbs.delete(old);
+      void url.then((u) => u && URL.revokeObjectURL(u));
+    }
     p = attachApi()
       .read(undefined, id)
       .then((b) => URL.createObjectURL(b))
@@ -125,7 +132,7 @@ export function StoredThumb(props: { id: string; name: string; size: number }) {
   const [src] = createResource(() => props.id, thumbUrl);
   return (
     <Show when={src()} fallback={<span class="att-chip__thumb" aria-hidden="true"><File size={14} /></span>}>
-      <button type="button" class="att-thumb" aria-label={t("attach.preview", { name: props.name })} onClick={() => openLightbox({ src: src()!, name: props.name, detail: formatBytes(props.size) })}>
+      <button type="button" class="att-thumb" aria-label={t("attach.preview", { name: props.name })} onClick={() => openLightbox({ load: () => thumbUrl(props.id), name: props.name, detail: formatBytes(props.size) })}>
         <img src={src()} alt={props.name} />
       </button>
     </Show>

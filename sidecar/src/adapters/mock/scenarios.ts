@@ -7,6 +7,7 @@ import interrupt from './scenarios/interrupt.jsonl';
 import subagentTree from './scenarios/subagent-tree.jsonl';
 import hardStop from './scenarios/hard-stop.jsonl';
 import delegateRoles from './scenarios/delegate-roles.jsonl';
+import pictures from './scenarios/pictures.jsonl';
 import planApproval from './scenarios/plan-approval.jsonl';
 import bashTwice from './scenarios/bash-twice.jsonl';
 import mcpTools from './scenarios/mcp-tools.jsonl';
@@ -22,6 +23,7 @@ export const SCENARIOS: Record<string, string> = {
   'subagent-tree': subagentTree,
   'hard-stop': hardStop,
   'delegate-roles': delegateRoles,
+  pictures,
   'plan-approval': planApproval,
   'bash-twice': bashTwice,
   'mcp-tools': mcpTools,

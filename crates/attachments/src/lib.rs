@@ -406,6 +406,22 @@ impl Store {
         Ok(())
     }
 
+    /// Removes the oldest attachments of `draft` until `bytes` more fit. For a folder that keeps what a run showed: its newest
+    /// pictures matter, and a long run must not stop showing them because the first ones filled the folder.
+    pub fn make_room(&self, draft: &str, bytes: u64) -> Res<()> {
+        let mut kept = self.list(draft)?;
+        let mut used = kept.iter().map(|m| m.size).sum::<u64>();
+        kept.sort_by_key(|m| m.created_ms);
+        for m in kept {
+            if used + bytes <= MAX_DRAFT_BYTES {
+                break;
+            }
+            self.remove(draft, &m.id)?;
+            used -= m.size;
+        }
+        Ok(())
+    }
+
     pub fn remove_draft(&self, draft: &str) -> Res<()> {
         let dir = self.draft_dir(draft)?;
         let _ = fs::remove_dir_all(dir);

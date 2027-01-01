@@ -2,6 +2,7 @@
 // Mode, config-option and session-info updates change the session itself and are handled in session.ts.
 import type { EventInput, ToolStatus } from '../../types.js';
 import { redact, redactDeep, truncate } from '../../redact.js';
+import { picturesOf, withPictures } from '../../pictures.js';
 import { toolKindOf } from './intent.js';
 
 type Raw = Record<string, any>;
@@ -155,7 +156,8 @@ function toolResult(st: MapState, id: string, u: Raw, status: ToolStatus): Event
   const output = toolOutput(st, u);
   const diff = toolDiff(u);
   const final: ToolStatus = status === 'error' && st.denied.has(id) ? 'denied' : status;
-  return { kind: 'tool.result', toolId: id, status: final, ...(output ? { output } : {}), ...(diff ? { diff } : {}), ...(meta ? { durationMs: Math.max(0, st.now() - meta.startedAt) } : {}) };
+  const shown = (u.content ?? []).filter((c: Raw) => c?.type === 'content').map((c: Raw) => c.content);
+  return { kind: 'tool.result', toolId: id, status: final, ...(output ? { output } : {}), ...(diff ? { diff } : {}), ...(meta ? { durationMs: Math.max(0, st.now() - meta.startedAt) } : {}), ...(final === 'ok' ? withPictures(picturesOf(shown, u.locations?.length === 1 ? u.locations[0]?.path : undefined)) : {}) };
 }
 
 /** First event of a permission request for a call the agent never announced: open it so the card has a tool to attach to. */

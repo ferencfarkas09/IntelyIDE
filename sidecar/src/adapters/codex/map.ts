@@ -3,6 +3,7 @@
 // message (redacted, size-capped) on the first event of each notification.
 import { redact, redactDeep, truncate } from '../../redact.js';
 import type { CostBasis, ErrorClass, EventInput, StatusState, StopReason, UsageRecord, UsageTotals } from '../../types.js';
+import { picturesOf, withPictures } from '../../pictures.js';
 import { changedPaths, itemKind } from './intent.js';
 import { isObj, type Json, str } from './wire.js';
 
@@ -137,7 +138,7 @@ function finishTool(state: MapState, item: Json): EventInput[] {
       output = changes.map((c) => `${c.kind?.type ?? 'change'} ${c.path}`).join('\n');
       break;
     }
-    case 'mcpToolCall': output = item.error?.message ? String(item.error.message) : item.result ? JSON.stringify(redactDeep(item.result)) : undefined; break;
+    case 'mcpToolCall': output = item.error?.message ? String(item.error.message) : item.result ? mcpOutput(item.result) : undefined; break;
     default:
   }
   const durationMs = typeof item.durationMs === 'number' ? item.durationMs : seen ? Math.max(0, state.now() - seen.at) : undefined;
@@ -146,8 +147,22 @@ function finishTool(state: MapState, item: Json): EventInput[] {
     ...(output ? { output: redact(truncate(output, 8000)) } : {}),
     ...(diff ? { diff } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(status === 'denied' || status === 'error' ? {} : withPictures(picturesOf(codexPictures(item)))),
   });
   return out;
+}
+
+/** An MCP result as text. Its pictures are shown as pictures: their base64 would only push the words out of the output. */
+function mcpOutput(result: unknown): string {
+  const r = redactDeep(result) as Json;
+  return JSON.stringify(Array.isArray(r?.content) ? { ...r, content: r.content.map((c: Json) => (c?.type === 'image' ? '[image]' : c)) } : r);
+}
+
+/** The pictures of an item: an MCP tool's image blocks, or the picture Codex made itself (a bare base64 PNG in `result`). */
+function codexPictures(item: Json): unknown {
+  if (item.type === 'mcpToolCall') return item.result?.content;
+  if (item.type === 'imageGeneration' && typeof item.result === 'string') return [{ type: 'image', mimeType: 'image/png', data: item.result.replace(/^data:image\/png;base64,/, '') }];
+  return undefined;
 }
 
 function map(state: MapState, method: string, p: Json): EventInput[] {

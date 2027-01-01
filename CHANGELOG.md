@@ -4,6 +4,19 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- Chat: pictures a tool returns (a screenshot, an image file the agent read, a picture an MCP server made) are shown. A folded group of calls has small ones on its line with "+N" for the rest, an open call shows them larger, and a click opens the viewer, which pages through all of them with the arrow keys. Before, the chat only said "[image]". Works for Claude, Codex and ACP agents.
+- Chat: the agent's task list is a card under its latest work: what is done, what it is at and what is left, with a count and a bar; it folds to one line. The line at the end says the current step in words. Claude's newer task tools are read now, which used to leave the list empty; a resumed run keeps its list.
+
+### Changed
+
+- The card "Plan" is called "Tasks".
+
+### Fixed
+
+- In a very narrow chat pane the Stop button was cut off at the edge; the buttons under the message box take a second line now.
+
 ## [1.17.0] - 2027-01-01
 
 ### Added

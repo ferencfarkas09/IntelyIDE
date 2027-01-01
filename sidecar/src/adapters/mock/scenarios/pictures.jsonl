@@ -1,0 +1,10 @@
+// A task list that moves on, and two calls with pictures: the host stores the picture, drops what is not one, and the events keep references only.
+{"op":"emit","dt":20,"event":{"kind":"plan","items":[{"id":"1","content":"Draw the picture","active":"Drawing the picture","status":"inProgress"},{"id":"2","content":"Look at it","status":"pending"}]}}
+{"op":"emit","dt":20,"event":{"kind":"tool.start","toolId":"p1","name":"Read","toolKind":"read","input":{"file_path":"out/home.png"}}}
+{"op":"emit","dt":20,"event":{"kind":"tool.result","toolId":"p1","status":"ok","output":"[image]","durationMs":20,"blobs":[{"mime":"image/png","name":"home.png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}]}}
+{"op":"emit","dt":20,"event":{"kind":"plan","items":[{"id":"1","content":"Draw the picture","active":"Drawing the picture","status":"done"},{"id":"2","content":"Look at it","status":"inProgress"}]}}
+{"op":"emit","dt":20,"event":{"kind":"tool.start","toolId":"p2","name":"mcp__browser__screenshot","toolKind":"mcp","input":{}}}
+{"op":"emit","dt":20,"event":{"kind":"tool.result","toolId":"p2","status":"ok","output":"[image]","durationMs":20,"blobs":[{"mime":"image/png","data":"bm90IGEgcGljdHVyZQ=="}]}}
+{"op":"emit","dt":20,"event":{"kind":"plan","items":[{"id":"1","content":"Draw the picture","active":"Drawing the picture","status":"done"},{"id":"2","content":"Look at it","status":"done"}]}}
+{"op":"text","dt":20,"id":"m1:0","text":"The picture is ready."}
+{"op":"end","stopReason":"endTurn"}

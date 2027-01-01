@@ -2512,6 +2512,7 @@ impl Inner {
         };
         let env_vars = scrub_env(&(self.cfg.env)());
         let resuming = resume.is_some();
+        let tasks = lock(&self.state).agents.get(agent_id).map(|r| r.state.tasks.clone()).unwrap_or_default();
         let computer_start: Option<intely_agent_core::sidecar::ComputerSession>;
         let (meta, next_seq, writer, quiet, run_dirs) = {
             let mut st = lock(&self.state);
@@ -2670,6 +2671,7 @@ impl Inner {
             peer_tools: (role.provider == "claude" && self.cfg.defaults().peer_messages != PeerMode::Off).then_some(true),
             token_habits: (role.provider == "claude" && self.cfg.defaults().token_habits).then_some(true),
             computer: computer_start,
+            tasks: (role.provider == "claude" && resuming).then_some(tasks).filter(|t| t.iter().any(|i| i.id.is_some())),
         };
         let mut body = serde_json::to_value(&start).map_err(|e| err("internal", e.to_string()))?;
         drop(start);
@@ -2903,7 +2905,9 @@ impl Inner {
         }
     }
 
-    fn ingest(&self, sc: &Arc<Sidecar>, agent_id: &str, provider: &str, batch: Vec<BatchEvent>) {
+    fn ingest(&self, sc: &Arc<Sidecar>, agent_id: &str, provider: &str, mut batch: Vec<BatchEvent>) {
+        // (before the state lock: this writes files)
+        self.store_pictures(agent_id, &mut batch);
         // (asked before the state lock is taken: the window check belongs to the app and must never be called while the host's state is locked)
         // (only for a batch that carries a card of a confirmable stop)
         let ui = !batch.iter().any(|b| matches!(&b.kind, EventKind::PermissionRequest { confirm: Some(_), .. })) || self.cfg.ui_attached.as_ref().is_some_and(|f| f());
@@ -2978,6 +2982,17 @@ impl Inner {
         if turn_ended {
             // after each turn: what the agent did in it becomes one step of the run's timeline
             self.checkpoint_later(agent_id);
+        }
+    }
+
+    /// The pictures of a batch's tool results go into the attachment store; the events keep references to them.
+    fn store_pictures(&self, agent_id: &str, batch: &mut [BatchEvent]) {
+        let mut store: Option<intely_attachments::Store> = None;
+        for b in batch {
+            let Some(blobs) = b.blobs.take() else { continue };
+            let EventKind::ToolResult { images, .. } = &mut b.kind else { continue };
+            let store = store.get_or_insert_with(|| intely_attachments::Store::new(self.cfg.data_dir.join(crate::run::ATTACHMENTS_DIR)));
+            *images = crate::pictures::store_all(store, agent_id, &blobs);
         }
     }
 
@@ -3537,7 +3552,7 @@ impl CancelSink for CancelBridge {
 
     fn cancel_tools(&self, ids: &[String]) {
         self.synth(
-            |run| ids.iter().filter(|id| run.state.open_tools.contains(*id)).map(|id| EventKind::ToolResult { tool_id: id.clone(), status: ToolStatus::Cancelled, output: None, diff: None, duration_ms: None }).collect(),
+            |run| ids.iter().filter(|id| run.state.open_tools.contains(*id)).map(|id| EventKind::ToolResult { tool_id: id.clone(), status: ToolStatus::Cancelled, output: None, diff: None, duration_ms: None, images: Vec::new() }).collect(),
             false,
         );
     }

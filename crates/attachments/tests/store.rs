@@ -167,3 +167,22 @@ fn a_draft_has_a_total_cap() {
     }
     assert_eq!(s.import_bytes("d", "g.bin", None, &vec![99u8; (MAX_FILE_BYTES - 1) as usize], None).unwrap_err().code, "draftFull");
 }
+
+#[test]
+fn make_room_drops_the_oldest_and_only_as_many_as_needed() {
+    let (_d, s) = store();
+    let chunk = MAX_FILE_BYTES as usize;
+    let ids: Vec<String> = (0..4u8)
+        .map(|i| {
+            std::thread::sleep(std::time::Duration::from_millis(3)); // (the order is by creation time, in milliseconds)
+            s.import_bytes("run-1", &format!("f{i}.bin"), None, &vec![i; chunk], None).unwrap().meta.id
+        })
+        .collect();
+    s.make_room("run-1", 10).unwrap();
+    let left: Vec<String> = s.list("run-1").unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(left.len(), 3);
+    assert!(!left.contains(&ids[0]), "the oldest one goes first");
+    s.make_room("run-1", 10).unwrap();
+    assert_eq!(s.list("run-1").unwrap().len(), 3, "nothing is removed while there is room");
+    assert!(s.import_bytes("run-1", "new.bin", None, &[9; 10], None).is_ok());
+}

@@ -34,6 +34,8 @@
 .att-lightbox { position: fixed; inset: 0; z-index: var(--z-dialog); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-6); background: var(--backdrop); backdrop-filter: blur(var(--backdrop-blur)); }
 .att-lightbox__bar { display: flex; align-items: center; gap: var(--space-3); max-width: min(90vw, 900px); padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); background: var(--surface-3); border: 1px solid var(--border); border-radius: var(--radius-3); color: var(--text-1); font-size: var(--text-sm); }
 .att-lightbox__detail { color: var(--text-3); }
+.att-lightbox__count { min-width: 36px; color: var(--text-2); text-align: center; }
+.att-lightbox__gone { color: var(--text-2); }
 .att-lightbox__img { max-width: 90vw; max-height: 78vh; object-fit: contain; border-radius: var(--radius-3); background: var(--surface-2); box-shadow: 0 16px 60px rgba(0, 0, 0, 0.5); }
 
 .att-hint { font-size: var(--text-xs); color: var(--text-3); }

@@ -27,7 +27,7 @@ const FILES: &[(&str, &[&str])] = &[
     (
         "events",
         &[
-            "AgentEvent", "AttachmentRef", "BatchEvent", "EventKind", "Effective", "EffectiveChange", "AuthFact", "ToolDiff", "PermissionOption", "QuestionOption", "PlanItem", "PeerCard", "ComputerView",
+            "AgentEvent", "AttachmentRef", "BatchEvent", "ImageBlob", "EventKind", "Effective", "EffectiveChange", "AuthFact", "ToolDiff", "PermissionOption", "QuestionOption", "PlanItem", "PeerCard", "ComputerView",
             "ToolKind", "ToolStatus", "DecidedBy", "PermissionOutcome", "ModeChangeReason", "StatusState", "ErrorClass", "StopReason", "Violation", "ViolationCode", "McpServerState", "McpServerInfo", "McpToolInfo", "McpServerStatus", "NoteState", "StopGrantScope",
         ],
     ),

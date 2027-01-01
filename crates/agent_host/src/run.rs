@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use intely_agent_core::api::{AgentEffective, AgentSummary, Requested, RunStatus};
 use intely_agent_core::delegates::DelegateInfo;
-use intely_agent_core::events::types::{AgentEvent, DecidedBy, EventKind, PermissionOption, PermissionOutcome, StopReason, ToolStatus};
+use intely_agent_core::events::types::{AgentEvent, DecidedBy, EventKind, PermissionOption, PermissionOutcome, PlanItem, StopReason, ToolStatus};
 use intely_agent_core::mcp::{McpExposure, McpServerRules};
 use intely_agent_core::policy::decide::{PolicyContext, SavedAllow};
 use intely_agent_core::policy::intent::ToolIntent;
@@ -168,6 +168,8 @@ pub struct RunState {
     pub auth_mode: Option<AuthMode>,
     /// The roles the lead may delegate to, from the latest non-empty `session.info` (empty for a single-role run).
     pub delegates: Vec<DelegateInfo>,
+    /// The task list as last shown: a resumed session gets it back (see `SessionStart.tasks`).
+    pub tasks: Vec<PlanItem>,
 }
 
 impl RunState {
@@ -233,6 +235,7 @@ impl RunState {
                 self.questions.insert(req_id.clone(), PendingQuestion { prompt: prompt.clone(), labels: options.iter().map(|o| o.label.clone()).collect(), answering: false });
             }
             EventKind::Usage { usage } => self.usage = Some(usage.clone()),
+            EventKind::Plan { items } => self.tasks = items.clone(),
             EventKind::TurnEnd { stop_reason } => {
                 self.turn_open = false;
                 self.open_tools.clear();
@@ -448,7 +451,7 @@ impl Run {
             out.push(EventKind::PermissionResolved { req_id: id.clone(), outcome: PermissionOutcome::Cancelled, by, grant: None });
         }
         for id in &self.state.open_tools {
-            out.push(EventKind::ToolResult { tool_id: id.clone(), status: ToolStatus::Cancelled, output: None, diff: None, duration_ms: None });
+            out.push(EventKind::ToolResult { tool_id: id.clone(), status: ToolStatus::Cancelled, output: None, diff: None, duration_ms: None, images: Vec::new() });
         }
         if let Some(message) = error {
             out.push(EventKind::Error { class: intely_agent_core::events::types::ErrorClass::Internal, message: message.to_string(), retryable: true });

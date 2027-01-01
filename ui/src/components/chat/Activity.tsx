@@ -1,15 +1,16 @@
 import { createMemo, createSignal, For, type JSX, Match, Show, Switch } from "solid-js";
 import type { ToolItem, TranscriptRow } from "../../store/agent-reducer";
 import type { ToolKind } from "../../store/agent-types";
-import { contextMembers, failingKeys, runningCall, VERB_ORDER, type ToolGroup } from "../../store/toolGroups";
+import { contextMembers, failingKeys, picturesIn, runningCall, VERB_ORDER, type ToolGroup } from "../../store/toolGroups";
 import { Ban, ChevronRight, CircleAlert, Icon, Spinner, X } from "../../ui-kit";
 import { t, type MessageKey } from "../../i18n";
 import { ThinkingBlock } from "./Cards";
 import { CopyButton } from "./Bubbles";
 import { diffLines } from "./diffLines";
 import { fmtDuration } from "./format";
+import { Pictures } from "./Pictures";
 import { PluginRefusalNote } from "./PluginRefusal";
-import { DiffPreview, KIND_ICON, splitPath } from "./Tools";
+import { DiffPreview, KIND_ICON, shownOutput, splitPath } from "./Tools";
 
 /**
  * Compact tool activity (Settings > Appearance > Tool activity: Compact). The calls between two pieces of the agent's prose are
@@ -25,6 +26,8 @@ import { DiffPreview, KIND_ICON, splitPath } from "./Tools";
 /** Lines a group shows before "Show N more steps" (the failing ones are always shown). */
 export const GROUP_PAGE = 60;
 const OUTPUT_LIMIT = 6000;
+/** Pictures on the line of a folded group; the rest is "+N". */
+const LINE_PICTURES = 3;
 const PATH_KINDS = new Set<ToolKind>(["read", "edit", "delete", "move"]);
 
 export interface OpenState {
@@ -119,10 +122,10 @@ export function ActivityCall(props: { item: ToolItem; state: OpenState }) {
     return !!c && (c.includes("\n") || c.length > 72);
   };
   const out = () => {
-    const o = props.item.output;
+    const o = shownOutput(props.item);
     return o && o.length > OUTPUT_LIMIT ? `${o.slice(0, OUTPUT_LIMIT)}\n${t("chat.tool.moreChars", { n: o.length - OUTPUT_LIMIT })}` : o;
   };
-  const expandable = () => !!(props.item.diff || props.item.output || longCommand());
+  const expandable = () => !!(props.item.diff || shownOutput(props.item) || longCommand());
   const failing = () => props.item.status === "error" || props.item.status === "denied";
   const open = () => expandable() && (props.state.isOpen(props.item.key) ?? failing());
   const delta = createMemo(() => {
@@ -179,6 +182,7 @@ export function ActivityCall(props: { item: ToolItem; state: OpenState }) {
           </Show>
         </div>
       </Show>
+      <Show when={props.item.images}>{(images) => <Pictures items={images()} />}</Show>
     </div>
   );
 }
@@ -209,46 +213,53 @@ export function ActivityGroup(props: { group: ToolGroup; state: OpenState; live:
     return members.filter((m, i) => i >= from || failing.has(m.key));
   });
   const hidden = () => props.group.members.length - shown().length;
+  const pictures = createMemo(() => picturesIn(props.group.members));
   return (
     <div class="act" data-state={props.group.state} data-live={running() ? "" : undefined} data-open={open() ? "" : undefined}>
-      <button type="button" class="act__head" aria-expanded={open()} onClick={(e) => props.state.toggle(props.group.key, !open(), e.currentTarget)}>
-        <span class="act__chev" data-open={open() ? "" : undefined} aria-hidden="true">
-          <Icon icon={ChevronRight} size={12} />
-        </span>
-        <span class="ui-sr-only">{t("activity.group.sr")}: </span>
-        <Switch fallback={<span class="act__summary">{groupSummary(props.group, props.shared)}</span>}>
-          <Match when={running() && live()}>
-            {(tool) => (
+      <div class="act__row">
+        <button type="button" class="act__head" aria-expanded={open()} onClick={(e) => props.state.toggle(props.group.key, !open(), e.currentTarget)}>
+          <span class="act__chev" data-open={open() ? "" : undefined} aria-hidden="true">
+            <Icon icon={ChevronRight} size={12} />
+          </span>
+          <span class="ui-sr-only">{t("activity.group.sr")}: </span>
+          <Switch fallback={<span class="act__summary">{groupSummary(props.group, props.shared)}</span>}>
+            <Match when={running() && live()}>
+              {(tool) => (
+                <span class="act__live" aria-live="off">
+                  <Spinner size={12} />
+                  <span class="act__live-verb">{t(`activity.running.${tool().toolKind}` as MessageKey)}</span>{" "}
+                  <span class="act__live-target ui-mono">{callTarget(tool())}</span>
+                </span>
+              )}
+            </Match>
+            <Match when={running()}>
               <span class="act__live" aria-live="off">
                 <Spinner size={12} />
-                <span class="act__live-verb">{t(`activity.running.${tool().toolKind}` as MessageKey)}</span>{" "}
-                <span class="act__live-target ui-mono">{callTarget(tool())}</span>
+                <span class="act__live-verb">{t("activity.running.think")}</span>
+              </span>
+            </Match>
+          </Switch>
+          <Show when={running()}>
+            <span class="act__count ui-tnum">
+              <span class="ui-sr-only">, </span>
+              {t("chat.tool.calls", { n: props.group.tally.calls })}
+            </span>
+          </Show>
+          <Show when={flag()}>
+            {(f) => (
+              <span class="act__flag" data-tone={props.group.state === "waiting" ? "warn" : problem() ? "danger" : "neutral"}>
+                <span class="act__dot" aria-hidden="true" />
+                <span class="ui-sr-only">. </span>
+                {f()}
               </span>
             )}
-          </Match>
-          <Match when={running()}>
-            <span class="act__live" aria-live="off">
-              <Spinner size={12} />
-              <span class="act__live-verb">{t("activity.running.think")}</span>
-            </span>
-          </Match>
-        </Switch>
-        <Show when={running()}>
-          <span class="act__count ui-tnum">
-            <span class="ui-sr-only">, </span>
-            {t("chat.tool.calls", { n: props.group.tally.calls })}
-          </span>
+          </Show>
+        </button>
+        {/* folded: the newest pictures on the group's own line; opened, each call shows its own */}
+        <Show when={!open()}>
+          <Pictures items={pictures()} max={LINE_PICTURES} size="line" />
         </Show>
-        <Show when={flag()}>
-          {(f) => (
-            <span class="act__flag" data-tone={props.group.state === "waiting" ? "warn" : problem() ? "danger" : "neutral"}>
-              <span class="act__dot" aria-hidden="true" />
-              <span class="ui-sr-only">. </span>
-              {f()}
-            </span>
-          )}
-        </Show>
-      </button>
+      </div>
       <Show when={open()}>
         <div class="act__list" role="list">
           <Show when={hidden() > 0}>
