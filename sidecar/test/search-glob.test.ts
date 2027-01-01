@@ -16,6 +16,10 @@ describe('flattenGlob', () => {
     ['{src/[{,}]{a,b}}', '{src/[{,}]a,src/[{,}]b}'],
   ])('%s becomes %s', (was, now) => expect(flattenGlob(was)).toBe(now));
 
+  it('leaves groups nested beyond reason alone instead of running out of stack', () => {
+    const g = '{'.repeat(20_000) + 'a' + '}'.repeat(20_000);
+    expect(flattenGlob(g)).toBe(g);
+  });
   it.each(['**/*.{js,ts}', '{a,b}/{c,d}/*.js', '*.js', '', '{a,b', '{a,{b,c}', 'a}b', '\\{a,{b,c}', '[{a{b', '{a,\\{b,c\\}}', '!{a,b}/**'])('leaves %j as it is', (g) => expect(flattenGlob(g)).toBe(g));
 
   it('leaves a pattern that would grow without bound as it is', () => {
