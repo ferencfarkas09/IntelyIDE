@@ -208,7 +208,8 @@ fn bare_name(t: &str) -> bool {
 /// The name to judge a fragment such as `.key` by, when it is a property access on an indexed, called or optional value: `rows[0].key`,
 /// `find(x).key`, `row?.key` become `rows.key`, `find.key`, `row.key`, which then count like any other bare name (only when such a file is
 /// near). `None` leaves the fragment as it is, a stop: the end of a name put together from strings (`'server' + '.key'`), a file pattern
-/// (`/etc/ssl/x[0-9].key`, `serve?.key` after a path), a shell substitution (`$(name).key`) or anything that is not clearly an access.
+/// (`/etc/ssl/x[0-9].key`), a shell substitution (`$(name).key`), a word of a command line in a string (`'cat serve?.key x'`, where `?` and
+/// `[0]` are file patterns) or anything that is not clearly an access.
 fn indexed_property(code: &str, tok: &str) -> Option<String> {
     const MAX_BACK: usize = 2000;
     let ext = tok.strip_prefix('.')?;
@@ -269,7 +270,8 @@ fn indexed_property(code: &str, tok: &str) -> Option<String> {
         || before[..head_at]
             .chars()
             .next_back()
-            .is_some_and(|c| matches!(c, '*' | '?' | '$' | '\\' | '}' | '/' | '\'' | '"' | '`'))
+            .is_some_and(|c| matches!(c, '*' | '?' | '$' | '\\' | '}' | '/' | '\'' | '"' | '`' | ']' | ')'))
+        || shell_word(&before[..head_at], after)
     {
         return None;
     }
@@ -285,6 +287,67 @@ fn indexed_property(code: &str, tok: &str) -> Option<String> {
         "{}{tok}",
         if name.is_empty() { "item" } else { name }
     ))
+}
+
+/// The text before and after an identifier says that it is a word of a command line, not a value of code. Two looks, either is enough:
+/// what stands right before it (`cat x`, `-n x`, `<x`, `--file=x`: two words side by side are no expression, except after a keyword), and
+/// whether it is inside a string of its line (the braces of a template or an f-string are code again).
+fn shell_word(before: &str, after: &str) -> bool {
+    const KEYWORDS: &[&str] = &[
+        "return", "await", "in", "of", "typeof", "new", "yield", "not", "and", "or", "is", "if", "elif", "else", "case", "delete", "void", "throw", "raise", "assert", "instanceof", "while",
+        "until", "unless", "when",
+    ];
+    let word_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
+    let gap = before.trim_end_matches([' ', '\t']);
+    let last = gap.chars().next_back();
+    if gap.len() < before.len() {
+        if last.is_some_and(word_char) {
+            let word = &gap[gap.trim_end_matches(word_char).len()..];
+            if !KEYWORDS.contains(&word) {
+                return true;
+            }
+        } else if last.is_some_and(|c| matches!(c, '\'' | '"' | '`' | ')' | ']' | '}')) {
+            return true;
+        }
+    }
+    // a redirect (an arrow function is none), an option with its value, a line that goes on
+    if matches!(last, Some('<' | '>')) && !gap.ends_with("=>") || gap.ends_with("\\\n") {
+        return true;
+    }
+    if last == Some('=') {
+        let name = gap[..gap.len() - 1].trim_end_matches(word_char).len();
+        if gap[name..].starts_with('-') {
+            return true;
+        }
+    }
+    let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+    // the open quotes, and the braces of code inside them
+    let mut open: Vec<char> = Vec::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (open.last().copied(), c) {
+            (_, '\\') => {
+                chars.next();
+            }
+            (Some(q @ ('\'' | '"' | '`')), _) if c == q => {
+                open.pop();
+            }
+            (Some('\'' | '"' | '`'), '{') => open.push('{'),
+            (Some('\'' | '"' | '`'), _) => {}
+            (Some('{'), '}') => {
+                open.pop();
+            }
+            (Some('{'), '{') => open.push('{'),
+            (_, '\'' | '"' | '`') => open.push(c),
+            _ => {}
+        }
+    }
+    match open.last() {
+        None => false,
+        // `{a,serve?.key}` in a command is a list of files, `{rows[0].key}` a value
+        Some('{') => last == Some(',') || after.starts_with(','),
+        Some(_) => true,
+    }
 }
 
 /// A token of program text names something that exists, or sits in a directory that does (a URL route such as `/api/users`
