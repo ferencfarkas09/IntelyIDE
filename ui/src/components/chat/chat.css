@@ -97,6 +97,8 @@
 .chat[data-compact] .composer__box .ui-input__field { padding-block: 3px; }
 .chat[data-compact] .composer__field::placeholder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat[data-compact] .composer__bar { flex-wrap: nowrap; }
+/* Very narrow: long button texts take a second line instead of being cut off */
+@container chat (max-width: 400px) { .chat[data-compact] .composer__bar { flex-wrap: wrap; } }
 .chat[data-compact] .composer__bar .ui-btn { --btn-h: var(--control-md); padding-inline: 10px; }
 .chat[data-compact] .composer__bar .ui-icon-btn { --ib: var(--control-md); }
 /* A narrow pane keeps one line of buttons: the send hint and the way to the prompt library (also in the command palette) give way. */
@@ -346,18 +348,39 @@
 .q__desc { margin-top: 2px; color: var(--text-2); font-size: var(--text-sm); font-weight: var(--weight-regular); }
 .ui-btn.q__option[data-picked] { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--accent), inset 0 0 0 1px var(--accent-border); color: var(--text-1); }
 
-/* Plan */
-.plan { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-2); font-size: var(--text-base); line-height: 1.45; }
-.plan__head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--text-2); }
-.plan__title { color: var(--text-1); font-weight: var(--weight-semibold); }
-.plan__count { margin-left: auto; color: var(--text-3); font-size: var(--text-xs); }
-.plan__list { margin: 0; padding: 0; list-style: none; }
-.plan__item { display: flex; align-items: center; gap: 8px; padding: 2px 0; color: var(--text-2); }
-.plan__item[data-status="done"] { color: var(--text-3); text-decoration: line-through; }
-.plan__item[data-status="inProgress"] { color: var(--text-1); }
-.plan__mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: var(--radius-full); box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--ok); }
-.plan__item[data-status="done"] .plan__mark { box-shadow: inset 0 0 0 1px var(--ok-border); background: var(--ok-subtle); }
-.plan__item[data-status="inProgress"] .plan__mark { box-shadow: none; color: var(--accent-text); }
+/* Task list: one head line (progress, count, fold) and a line per step: done = filled mark, current = spinner, left = dashed ring */
+.plan { max-width: 760px; padding: 6px 8px 8px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-2); font-size: var(--text-base); line-height: 1.45; }
+.plan__head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 2px 6px; border: 0; border-radius: var(--radius-ctl); background: none; color: var(--text-2); font: inherit; text-align: start; cursor: pointer; }
+.plan__head:hover { background: var(--surface-hover); }
+.plan__title { flex: none; color: var(--text-1); font-weight: var(--weight-semibold); }
+.plan__now { min-width: 0; }
+.plan__bar { flex: none; width: 64px; height: 4px; margin-inline-start: auto; overflow: hidden; border-radius: var(--radius-full); background: var(--track); }
+.plan__bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width var(--dur-fast) var(--ease); }
+.plan[data-complete] .plan__bar i { background: var(--ok); }
+.plan__count { flex: none; color: var(--text-3); font-size: var(--text-xs); }
+.plan__chev { display: inline-flex; flex: none; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }
+.plan__chev[data-open] { transform: rotate(90deg); }
+.plan__list { margin: 2px 0 0; padding: 0 6px; list-style: none; }
+.plan__item { display: flex; align-items: flex-start; gap: 10px; padding: 3px 0; color: var(--text-2); overflow-wrap: anywhere; }
+.plan__item[data-status="done"] { color: var(--text-3); }
+.plan__item[data-status="inProgress"] { color: var(--text-1); font-weight: var(--weight-medium); }
+.plan__mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 1.45em; color: var(--text-3); }
+.plan__item[data-status="done"] .plan__mark { height: 16px; margin-top: calc((1.45em - 16px) / 2); border-radius: var(--radius-full); background: var(--ok-subtle); box-shadow: inset 0 0 0 1px var(--ok-border); color: var(--ok); }
+.plan__item[data-status="inProgress"] .plan__mark { color: var(--accent-text); }
+
+/* Pictures of tool calls: three small ones on the line of a folded group, bigger ones under the call that returned them */
+.pics { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 4px 0; }
+.pic { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 132px; height: 92px; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-3); background: var(--surface-3); color: var(--text-3); cursor: zoom-in; }
+.pic:hover { border-color: var(--border-strong); }
+.pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pic--none { border-style: dashed; cursor: default; }
+.pic--none[data-loading] { border-style: solid; }
+.pics__more { min-height: 24px; padding: 0 6px; border: 0; border-radius: var(--radius-1); background: none; color: var(--text-3); font: inherit; cursor: pointer; }
+.pics__more:hover { background: var(--surface-hover); color: var(--text-1); }
+.pics[data-size="line"] { flex: none; flex-wrap: nowrap; margin: 0; }
+.act-call .pics { margin: 2px 0 8px 26px; }
+.tool-card > .pics { margin: 0 0 8px 34px; }
+.pics[data-size="line"] .pic { width: 26px; height: 26px; border-radius: var(--radius-1); }
 
 /* Banners: errors in the transcript, throttle above the composer */
 .banner { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--radius-card); font-size: var(--text-base); line-height: 1.45; background: var(--b-bg); color: var(--b-fg); box-shadow: inset 0 0 0 1px var(--b-bd); }
@@ -456,7 +479,8 @@
    per call, and each line opens on its own to the command, the output or the diff in an inset block. No frames: the activity sits
    in the reading column like a footnote. A failure, a blocked call or a call that waits keeps its colour and words on the row. */
 .act { min-width: 0; max-width: 760px; color: var(--text-2); font-size: var(--text-sm); line-height: 1.45; }
-.act__head { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; margin-inline-start: -6px; padding: 3px 10px 3px 6px; border: 0; border-radius: var(--radius-ctl); background: none; color: var(--text-2); font: inherit; text-align: start; cursor: pointer; }
+.act__row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.act__head { display: inline-flex; min-width: 0; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; margin-inline-start: -6px; padding: 3px 10px 3px 6px; border: 0; border-radius: var(--radius-ctl); background: none; color: var(--text-2); font: inherit; text-align: start; cursor: pointer; }
 .act__head:hover { background: var(--surface-hover); color: var(--text-1); }
 .act__head:focus-visible { outline-offset: -2px; }
 .act__chev, .act-call__chev { display: inline-flex; flex: none; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }

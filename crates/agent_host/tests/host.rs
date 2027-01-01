@@ -638,3 +638,39 @@ fn a_message_to_a_run_that_may_do_more_is_asked_about_every_time_and_cannot_be_s
     assert!(host.peer_decision("no-such-run", &loose).is_none());
     host.shutdown();
 }
+
+/// The whole way of a picture a tool returned: its bytes go into the store of pictures, the event, the published copy and the log keep a
+/// reference, and what only claims to be a picture is dropped. The task list arrives with its steps in the words of somebody doing them.
+#[test]
+fn a_picture_of_a_tool_result_is_stored_and_the_events_only_refer_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = fixture_repo(dir.path());
+    let data = dir.path().join("data");
+    let (host, sink) = host_with(config(&data, sidecar_js()));
+    let id = start(&host, "mock-pictures", &repo).unwrap().agent_id;
+    sink.wait_turn_end(&id);
+    let events = sink.of(&id);
+    assert_invariants(&events);
+
+    let images_of = |tool: &str| {
+        events.iter().find_map(|e| match &e.kind { EventKind::ToolResult { tool_id, images, .. } if tool_id == tool => Some(images.clone()), _ => None }).expect("a result")
+    };
+    let kept = images_of("p1");
+    assert_eq!(kept.len(), 1);
+    assert_eq!((kept[0].name.as_str(), kept[0].mime.as_str()), ("home.png", "image/png"));
+    assert!(images_of("p2").is_empty(), "bytes that are no picture are not kept");
+
+    let store = intely_attachments::Store::new(data.join("pictures"));
+    let meta = store.locate(&kept[0].id).expect("the picture is in the store");
+    let bytes = store.read(&meta.draft_id, &meta.id).unwrap();
+    assert!(bytes.starts_with(b"\x89PNG"));
+    assert_eq!(bytes.len() as u32, kept[0].size);
+
+    let log = serde_json::to_string(&events).unwrap();
+    assert!(!log.contains("iVBORw0KGgo") && !log.contains("blobs"), "no picture bytes in the events");
+
+    let plans: Vec<_> = events.iter().filter_map(|e| match &e.kind { EventKind::Plan { items } => Some(items.clone()), _ => None }).collect();
+    assert_eq!(plans.len(), 3);
+    assert_eq!(plans[0][0].active.as_deref(), Some("Drawing the picture"));
+    host.shutdown();
+}

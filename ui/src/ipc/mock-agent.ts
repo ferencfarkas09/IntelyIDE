@@ -27,7 +27,7 @@ import { ACP_SCENARIOS, ACP_SCRIPTS, type AcpScenario } from "./mock-acp";
 import { AFTER_PLAN, isUnattended, MODE_ORDER } from "../store/permissionModes";
 
 /** Scenario names understood by the agent part of the mock (`?scenario=agent-...`); any other scenario plays `agent-normal`. */
-export const AGENT_SCENARIOS = ["agent-normal", "agent-permission", "agent-question", "agent-error", "agent-throttle", "agent-subagents", "agent-notes", "agent-delegation", "agent-plan", "agent-two-requests", "agent-long-path", "agent-long-command", "agent-stops", "agent-stop-read", "agent-stop-edit", "agent-stop-cli", "agent-stop-once", "agent-stop-command", "agent-stop-role", "agent-accept-all", "agent-late-request", "agent-busy", "agent-busy-live", "agent-long-reply"] as const;
+export const AGENT_SCENARIOS = ["agent-normal", "agent-permission", "agent-question", "agent-tasks", "agent-error", "agent-throttle", "agent-subagents", "agent-notes", "agent-delegation", "agent-plan", "agent-two-requests", "agent-long-path", "agent-long-command", "agent-stops", "agent-stop-read", "agent-stop-edit", "agent-stop-cli", "agent-stop-once", "agent-stop-command", "agent-stop-role", "agent-accept-all", "agent-late-request", "agent-busy", "agent-busy-live", "agent-long-reply"] as const;
 export type AgentScenario = (typeof AGENT_SCENARIOS)[number];
 /** What a run plays: a scenario, or the reviewer script every `reviewer` run gets (the Review UI parses its findings). */
 type ScriptKey = AgentScenario | AcpScenario | "agent-review" | "showcase";
@@ -132,6 +132,16 @@ const DIFF: ToolDiff = {
   new: ["export function money(n: number, currency = \"HUF\") {", "  return new Intl.NumberFormat(\"hu-HU\", { style: \"currency\", currency, maximumFractionDigits: 0 }).format(n);", "}"].join("\n"),
 };
 
+/** A drawn stand-in for a screenshot, stored like a real one so that the transcript reads it by its id. */
+async function demoPicture(name: string, n: number): Promise<AttachmentRef> {
+  const { attachApi } = await import("../modules/attachments/api");
+  const hue = (n * 47) % 360;
+  const rows = [0, 1, 2].map((i) => `<rect x="60" y="${150 + i * 90}" width="${420 - ((n + i) % 3) * 90}" height="52" rx="14" fill="hsl(${hue + i * 18} 60% ${62 - i * 8}%)"/>`).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="440"><rect width="640" height="440" fill="hsl(${hue} 30% ${n % 2 ? 94 : 16}%)"/><circle cx="96" cy="86" r="34" fill="hsl(${hue} 70% 55%)"/>${rows}</svg>`;
+  const { meta } = await attachApi().importBytes("run-demo", new Blob([svg], { type: "image/svg+xml" }), name, "image/png");
+  return { id: meta.id, name, mime: "image/png", size: meta.size, kind: "image", sha256: meta.sha256 };
+}
+
 const PROSE = [
   "I read the order list and found where the total is built. ",
   "The price is formatted with `toFixed(2)`, which drops the currency and the thousands separator.\n\n",
@@ -191,7 +201,7 @@ export interface Ctx {
   emit(p: MockPayload): void;
   wait(ms: number): Promise<void>;
   stream(messageId: string, chunks: string[], gap?: number): Promise<void>;
-  tool(toolId: string, p: { name: string; toolKind: Extract<EventPayload, { kind: "tool.start" }>["toolKind"]; summary: string; input?: unknown; parentToolId?: string }, result: { status?: "ok" | "error" | "denied"; output?: string; diff?: ToolDiff; ms?: number }, runMs?: number): Promise<void>;
+  tool(toolId: string, p: { name: string; toolKind: Extract<EventPayload, { kind: "tool.start" }>["toolKind"]; summary: string; input?: unknown; parentToolId?: string }, result: { status?: "ok" | "error" | "denied"; output?: string; diff?: ToolDiff; ms?: number; images?: AttachmentRef[] }, runMs?: number): Promise<void>;
   usage(input: number, output: number, perModel?: ModelTokens[]): void;
   permission(reqId: string, toolId: string, intent: Extract<EventPayload, { kind: "permission.request" }>["intent"], options: PermissionDecision[], sessionAllow?: { kind: "exec" | "net" | "mcp" | "write"; scope: string }): Promise<PermissionDecision>;
   /** A tier-2 stop: a card that asks in EVERY mode (Automatic and Bypass too), is never answered by a saved allow, and logs how far the yes reaches. */
@@ -485,6 +495,33 @@ const SCRIPTS: Record<ScriptKey, Script> = {
     await c.tool("t2", { name: "Edit", toolKind: "edit", summary: "src/utils/format.ts", input: {} }, { diff: DIFF, ms: 300 });
     await c.stream("m3", ["The formatter is updated."]);
     c.usage(3800, 600);
+  },
+
+  /** A run with a task list and pictures: it reads screenshots it made, and keeps its list up to date. */
+  "agent-tasks": async (c) => {
+    const steps = ["Look at the current widgets", "Shared settings and data layer", "Home screen widgets", "Lock screen widgets", "Check the pictures in both themes", "Texts and tests"];
+    const list = (done: number): MockPayload => ({
+      kind: "plan",
+      items: steps.map((content, i) => ({ id: String(i + 1), content, status: i < done ? "completed" : i === done ? "in_progress" : "pending", ...(i === done ? { active: ["Looking at the widgets", "Writing the data layer", "Drawing the home screen widgets", "Drawing the lock screen widgets", "Comparing the pictures", "Writing the tests"][i] } : {}) })),
+    });
+    const shot = async (n: number, tool: string, files: string[]) => {
+      const images: AttachmentRef[] = [];
+      for (const name of files) images.push(await demoPicture(name, n + images.length));
+      await c.tool(tool, { name: "Read", toolKind: "read", summary: `out/${files[0]}`, input: {} }, { ms: 200, output: "[image]", images });
+    };
+    c.emit({ kind: "status", state: "running" });
+    c.emit(list(0));
+    await reading(c);
+    await c.stream("m1", ["The data layer is in place. I draw the first widgets and look at them.\n"]);
+    c.emit(list(2));
+    await c.tool("t10", { name: "Bash", toolKind: "exec", summary: "node scripts/draw.mjs", input: { command: "node scripts/draw.mjs" } }, { ms: 500, output: "13 widgets drawn" });
+    await shot(1, "t11", ["home-light.png"]);
+    await shot(2, "t12", ["home-dark.png"]);
+    await shot(3, "t13", ["home-small.png", "home-medium.png", "home-large.png"]);
+    await c.stream("m2", ["The pictures match the design. Now the lock screen.\n"]);
+    c.emit(list(3));
+    await shot(6, "t14", ["lock.png"]);
+    await c.wait(600_000);
   },
 
   "agent-error": async (c) => {
@@ -846,7 +883,7 @@ export function createMockAgents(scenarioName: string, scale: number): AgentApi 
       tool: async (toolId, p, result, runMs = 200) => {
         ctx.emit({ kind: "tool.start", toolId, ...p });
         await ctx.wait(runMs);
-        ctx.emit({ kind: "tool.result", toolId, status: result.status ?? "ok", output: result.output, diff: result.diff, durationMs: result.ms });
+        ctx.emit({ kind: "tool.result", toolId, status: result.status ?? "ok", output: result.output, diff: result.diff, durationMs: result.ms, ...(result.images ? { images: result.images } : {}) });
       },
       usage: (input, output, perModel) => {
         agent.cumulative.input += input;

@@ -698,8 +698,8 @@ fn diffs_are_served_on_demand_capped_and_secret_paths_are_hidden() {
     let mut phone = env.pair("p", Capability::View);
     env.connect(&mut phone);
     use intely_agent_core::events::{ToolDiff, ToolStatus};
-    env.hub.publish(EventKind::ToolResult { tool_id: "t-ok".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: "src/a.rs".into(), old: Some("a".into()), new: "b\n".repeat(50_000) }), duration_ms: None });
-    env.hub.publish(EventKind::ToolResult { tool_id: "t-env".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: ".env".into(), old: None, new: "SECRET=1".into() }), duration_ms: None });
+    env.hub.publish(EventKind::ToolResult { tool_id: "t-ok".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: "src/a.rs".into(), old: Some("a".into()), new: "b\n".repeat(50_000) }), duration_ms: None, images: Vec::new() });
+    env.hub.publish(EventKind::ToolResult { tool_id: "t-env".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: ".env".into(), old: None, new: "SECRET=1".into() }), duration_ms: None, images: Vec::new() });
     let m = env.send(&mut phone, ClientMsg::DiffGet { op_id: "d1".into(), agent_id: AGENT.into(), tool_id: "t-ok".into() });
     let ServerMsg::Diff { truncated, new, .. } = m.iter().find(|x| matches!(x, ServerMsg::Diff { .. })).expect("diff") else { panic!() };
     assert!(*truncated && new.len() < 50_000);

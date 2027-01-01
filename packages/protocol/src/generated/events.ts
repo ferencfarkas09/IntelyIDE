@@ -43,6 +43,11 @@ export type BatchEvent = {
 	ts: number,
 	turnId?: string | null,
 	raw?: unknown,
+	/**
+	 *  `tool.result` only: the pictures the tool returned. The host stores them, puts references into the event and drops
+	 *  this field, so neither the log nor a window ever sees the bytes here.
+	 */
+	blobs?: ImageBlob[] | null,
 } & EventKind;
 
 /**
@@ -93,7 +98,12 @@ parentToolId?: string | null } | { kind: "text.done"; messageId: string; text: s
 /**  Summary text only; opaque reasoning blobs stay in `raw`. */
 { kind: "thinking.delta"; messageId: string; text: string; parentToolId?: string | null } | { kind: "tool.start"; toolId: string; name: string; toolKind: ToolKind; 
 /**  Redacted input. */
-input: unknown; parentToolId?: string | null } | { kind: "tool.update"; toolId: string; status: ToolStatus; output?: string | null } | { kind: "tool.result"; toolId: string; status: ToolStatus; output?: string | null; diff?: ToolDiff | null; durationMs?: number | null } | { kind: "permission.request"; reqId: string; toolId: string; intent: ToolIntent; options?: PermissionOption[]; 
+input: unknown; parentToolId?: string | null } | { kind: "tool.update"; toolId: string; status: ToolStatus; output?: string | null } | { kind: "tool.result"; toolId: string; status: ToolStatus; output?: string | null; diff?: ToolDiff | null; durationMs?: number | null; 
+/**
+ *  Pictures the tool returned (a screenshot, an image file it read), as references into the attachment store. The
+ *  bytes never travel in an event: the sidecar sends them next to it (`BatchEvent.blobs`) and the host stores them.
+ */
+images?: AttachmentRef[] } | { kind: "permission.request"; reqId: string; toolId: string; intent: ToolIntent; options?: PermissionOption[]; 
 /**  What the `allow_run` button would allow (display only; the host derives its own). */
 sessionAllow?: SessionAllowOffer | null; 
 /**  ExitPlanMode: the FULL plan text, redacted, at most 64 KiB. */
@@ -146,6 +156,16 @@ delegates?: DelegateInfo[];
 slashCommands?: string[]; 
 /**  The MCP servers of this session and their state at init (`{name, status, error?, tools?}`). */
 mcpServers?: McpServerInfo[] };
+
+/**  The bytes of one picture of a `tool.result`, on their way from the sidecar to the host's attachment store. */
+export type ImageBlob = {
+	/**  `image/png` | `image/jpeg` | `image/gif` | `image/webp` */
+	mime: string,
+	/**  The file's name, when the tool read one. */
+	name?: string | null,
+	/**  Base64 (standard alphabet). */
+	data: string,
+};
 
 /**  One MCP server of a run in `session.info` (from the CLI's `system/init`): never the config, env or headers. */
 export type McpServerInfo = {
@@ -217,6 +237,10 @@ export type PlanItem = {
 	content: string,
 	/**  Provider wording (`pending`, `in_progress`, `completed`). */
 	status?: string | null,
+	/**  The provider's own id of the task, when it has one (Claude's task tools): what a resumed session matches updates by. */
+	id?: string | null,
+	/**  The step in the words of somebody doing it ("Running the tests"), shown while it is under way. */
+	active?: string | null,
 };
 
 export type QuestionOption = {

@@ -4,8 +4,9 @@ import type { ConfirmOffer, LikePattern } from "../../store/agent-types";
 import type { ErrorItem, PermissionItem, PlanCardItem, QuestionItem, ThinkingItem, TurnItem } from "../../store/agent-reducer";
 import { thoughtSeconds } from "../../store/toolGroups";
 import type { DelegateInfo, PermissionDecision, QuestionAnswer, SessionAllowKind, SessionAllowOffer, StopReason } from "../../store/agent-types";
-import { Badge, Ban, Brain, Button, Check, ChevronRight, CircleAlert, CircleQuestionMark, Icon, Input, ListChecks, ShieldAlert, ShieldCheck, Spinner, TriangleAlert } from "../../ui-kit";
+import { Badge, Ban, Brain, Button, Check, ChevronRight, CircleAlert, CircleDashed, CircleEllipsis, CircleQuestionMark, Icon, Input, ListChecks, ShieldAlert, ShieldCheck, Spinner, TriangleAlert } from "../../ui-kit";
 import { t, type MessageKey } from "../../i18n";
+import type { OpenState } from "./Activity";
 import { errorWording, intentActor, RISK } from "./format";
 import { TranscriptRun } from "./PluginRefusal";
 import { isRoleRule, refusalHeadline } from "./refusal";
@@ -990,37 +991,57 @@ export function QuestionCard(props: { item: QuestionItem; onAnswer: (answer: Que
   );
 }
 
-export function PlanCard(props: { item: PlanCardItem }) {
+/**
+ * The run's task list: what is done, what it is at and what is left. `live`: the run is at work, so the current step spins (in a
+ * run that stopped half-way it only stands out). Folded, the card is one line that still names the current step.
+ */
+export function PlanCard(props: { item: PlanCardItem; live?: boolean; state?: OpenState }) {
+  const [own, setOwn] = createSignal<boolean>();
+  const open = () => (props.state ? props.state.isOpen(props.item.key) : own()) ?? true;
+  const toggle = (anchor: HTMLElement) => (props.state ? props.state.toggle(props.item.key, !open(), anchor) : setOwn(!open()));
+  const total = () => props.item.items.length;
   const done = () => props.item.items.filter((i) => i.status === "done").length;
+  const current = () => props.item.items.find((i) => i.status === "inProgress");
   return (
-    <section class="plan" aria-label={t("chat.plan")}>
-      <header class="plan__head">
+    <section class="plan" aria-label={t("chat.plan")} data-complete={done() === total() ? "" : undefined}>
+      <button type="button" class="plan__head" aria-expanded={open()} onClick={(e) => toggle(e.currentTarget)}>
         <Icon icon={ListChecks} size={14} />
         <span class="plan__title">{t("chat.plan")}</span>
-        <span class="plan__count ui-tnum">
-          {done()}/{props.item.items.length}
+        <Show when={!open() && current()}>{(c) => <span class="plan__now ui-truncate">{c().active ?? c().content}</span>}</Show>
+        <span class="plan__bar" aria-hidden="true">
+          <i style={{ width: `${total() ? (done() / total()) * 100 : 0}%` }} />
         </span>
-      </header>
-      <ol class="plan__list">
-        <For each={props.item.items}>
-          {(i) => (
-            <li class="plan__item" data-status={i.status}>
-              <span class="plan__mark" aria-hidden="true">
-                <Switch>
-                  <Match when={i.status === "done"}>
-                    <Icon icon={Check} size={12} />
-                  </Match>
-                  <Match when={i.status === "inProgress"}>
-                    <Spinner size={12} />
-                  </Match>
-                </Switch>
-              </span>
-              <span>{i.content}</span>
-              <span class="ui-sr-only">{` (${t(i.status === "done" ? "chat.plan.done" : i.status === "inProgress" ? "chat.plan.inProgress" : "chat.plan.pending")})`}</span>
-            </li>
-          )}
-        </For>
-      </ol>
+        <span class="plan__count ui-tnum">
+          {done()}/{total()}
+        </span>
+        <span class="plan__chev" data-open={open() ? "" : undefined} aria-hidden="true">
+          <Icon icon={ChevronRight} size={12} />
+        </span>
+      </button>
+      <Show when={open()}>
+        <ol class="plan__list">
+          <For each={props.item.items}>
+            {(i) => (
+              <li class="plan__item" data-status={i.status} aria-current={i.status === "inProgress" ? "step" : undefined}>
+                <span class="plan__mark" aria-hidden="true">
+                  <Switch fallback={<Icon icon={CircleDashed} size={16} />}>
+                    <Match when={i.status === "done"}>
+                      <Icon icon={Check} size={12} />
+                    </Match>
+                    <Match when={i.status === "inProgress"}>
+                      <Show when={props.live} fallback={<Icon icon={CircleEllipsis} size={16} />}>
+                        <Spinner size={14} />
+                      </Show>
+                    </Match>
+                  </Switch>
+                </span>
+                <span>{i.content}</span>
+                <span class="ui-sr-only">{` (${t(i.status === "done" ? "chat.plan.done" : i.status === "inProgress" ? "chat.plan.inProgress" : "chat.plan.pending")})`}</span>
+              </li>
+            )}
+          </For>
+        </ol>
+      </Show>
     </section>
   );
 }

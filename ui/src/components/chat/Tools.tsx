@@ -9,6 +9,7 @@ import { pluginRefusalOf } from "./refusal";
 import { t } from "../../i18n";
 import { lazyLabels } from "../lazyLabels";
 import { fmtDuration, modelLabel, subagentRole } from "./format";
+import { Pictures } from "./Pictures";
 import { NoteInput, NoteRow } from "./Notes";
 
 export const KIND_ICON: Record<ToolKind, LucideIcon> = {
@@ -97,8 +98,17 @@ export function DiffPreview(props: { path: string; old: string; new: string }) {
   );
 }
 
+/** The output of a call, without the "[image]" lines that stand for pictures which are shown themselves. */
+export function shownOutput(item: ToolItem): string | undefined {
+  if (!item.images?.length || !item.output) return item.output;
+  return item.output.split("\n").filter((l) => l.trim() !== "[image]").join("\n").trim() || undefined;
+}
+
 function ToolBody(props: { item: ToolItem }) {
-  const out = () => (props.item.output && props.item.output.length > OUTPUT_LIMIT ? `${props.item.output.slice(0, OUTPUT_LIMIT)}\n${t("chat.tool.moreChars", { n: props.item.output.length - OUTPUT_LIMIT })}` : props.item.output);
+  const out = () => {
+    const o = shownOutput(props.item);
+    return o && o.length > OUTPUT_LIMIT ? `${o.slice(0, OUTPUT_LIMIT)}\n${t("chat.tool.moreChars", { n: o.length - OUTPUT_LIMIT })}` : o;
+  };
   return (
     <div class="tool-card__body">
       <Show when={props.item.diff}>{(d) => <DiffPreview path={d().path} old={d().old ?? ""} new={d().new} />}</Show>
@@ -127,12 +137,14 @@ export function ToolCard(props: {
 }) {
   const role = () => subagentRole(props.item.name, props.item.input);
   const delegate = () => props.delegates?.find((d) => d.name === role());
-  const hasBody = () => !!(props.item.diff || props.item.output);
+  const hasBody = () => !!(props.item.diff || shownOutput(props.item));
   const subagent = () => (props.children?.length ?? 0) > 0;
   // Edits show their diff and failures show why, as soon as that arrives; until the user toggles, everything else stays one line.
   const [manual, setManual] = createSignal<boolean | undefined>(undefined);
   const open = () => manual() ?? (!!props.item.diff || props.item.status === "error" || !!pluginRefusalOf(props.item.output));
   const expandable = () => hasBody() || subagent();
+  /** Its own pictures always show; those of its subagent's calls do while the calls are folded away. */
+  const pictures = createMemo(() => [...(props.item.images ?? []), ...(open() ? [] : (props.children ?? []).flatMap((c) => c.images ?? []))]);
   /** Lines added and removed by an edit: on the card's one line, so a folded card still says how big the change is. */
   const delta = createMemo(() => {
     const d = props.item.diff;
@@ -194,6 +206,7 @@ export function ToolCard(props: {
           </Show>
         </div>
       </Show>
+      <Pictures items={pictures()} max={props.item.images?.length ? undefined : 6} />
       <Show when={open() && expandable()}>
         <PluginRefusalNote item={props.item} />
         <Show when={hasBody()}>

@@ -4,6 +4,22 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.18.0] - 2027-01-01
+
+### Added
+
+- Chat: pictures a tool returns (a screenshot, an image file the agent read, a picture an MCP server made) are shown. A folded group of calls has small ones on its line with "+N" for the rest, an open call shows them larger, and a click opens the viewer, which pages through all of them with the arrow keys. Before, the chat only said "[image]". Works for Claude, Codex and ACP agents. The pictures are kept on your computer in a folder no agent can read, for about a week, and never go to a phone or a shared run.
+- Chat: the agent's task list is a card under its latest work: what is done, what it is at and what is left, with a count and a bar; it folds to one line. The line at the end says the current step in words. Claude's newer task tools are read now, which used to leave the list empty; a resumed run keeps its list.
+
+### Changed
+
+- The card "Plan" is called "Tasks".
+- Website: the IntelyIDE page has a "New in 1.18" section in English and Hungarian; the 1.17 and 1.16 sections stay under it.
+
+### Fixed
+
+- In a very narrow chat pane the Stop button was cut off at the edge; the buttons under the message box take a second line now.
+
 ## [1.17.0] - 2027-01-01
 
 ### Added
@@ -492,7 +508,8 @@ First public release. This is alpha software.
 - Providers other than Claude, Happy, MongoDB Studio and Remote are proven only against mocks or on a local machine.
 - Version 0.1.0 still stores its state in the folder `IntelySwitchIDE` and uses Keychain services named after the earlier bundle identifier; a switch to `com.intelyhome.intelyide` with a migration is planned.
 
-[Unreleased]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.17.0...HEAD
+[Unreleased]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.18.0...HEAD
+[1.18.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.14.1...v1.15.0

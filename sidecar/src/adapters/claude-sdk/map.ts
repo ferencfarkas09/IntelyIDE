@@ -3,7 +3,9 @@
 import { redact, redactDeep, truncate } from '../../redact.js';
 import type { AuthFact, CostBasis, ErrorClass, EventInput, PermissionMode, StatusState, StopReason, UsageRecord, UsageTotals } from '../../types.js';
 import { effortOf } from '../../abstract.js';
+import { picturesOf, withPictures } from '../../pictures.js';
 import { toolKind } from './intent.js';
+import { TaskList } from './tasks.js';
 
 export type Raw = Record<string, any>;
 
@@ -44,6 +46,8 @@ export interface MapState {
   cumulative: UsageTotals;
   status?: StatusState;
   errorThisTurn: boolean;
+  /** The lead's task list (TaskCreate / TaskUpdate), sent whole as a `plan` event after every change. */
+  tasks: TaskList;
 }
 
 export function newMapState(over: Partial<MapState> = {}): MapState {
@@ -62,6 +66,7 @@ export function newMapState(over: Partial<MapState> = {}): MapState {
     prevUsage: new Map(),
     cumulative: zero(),
     errorThisTurn: false,
+    tasks: new TaskList(),
     ...over,
   };
 }
@@ -342,14 +347,21 @@ function mapUser(state: MapState, m: Raw): EventInput[] {
     const t = state.tools.get(toolId);
     const status = state.denied.has(toolId) ? 'denied' : b.is_error ? 'error' : 'ok';
     const diff = t && status === 'ok' ? diffFor(t.name, t.input) : undefined;
+    const output = textOf(b.content);
     out.push({
       kind: 'tool.result',
       toolId,
       status,
-      output: truncate(redact(textOf(b.content))),
+      output: truncate(redact(output)),
       ...(diff ? { diff } : {}),
       ...(t ? { durationMs: Math.max(0, state.now() - t.at) } : {}),
+      ...(status === 'ok' ? withPictures(picturesOf(b.content, t?.input.file_path)) : {}),
     });
+    // (a delegate keeps its own list: the run's list is the lead's. `tool_use_result` belongs to a message with one result only.)
+    if (t && status === 'ok' && !m.parent_tool_use_id) {
+      const items = state.tasks.apply(t.name, t.input, output, content.length === 1 ? m.tool_use_result : undefined);
+      if (items) out.push({ kind: 'plan', items });
+    }
   }
   return out;
 }

@@ -1,6 +1,6 @@
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js";
-import { buildRows, isExitPlan, pendingPermissions, pendingQuestions, type AgentView, type NoteItem, type PermissionItem, type TranscriptItem, type TranscriptRow } from "../../store/agent-reducer";
+import { buildRows, currentStep, isExitPlan, pendingPermissions, pendingQuestions, placePlans, type AgentView, type NoteItem, type PermissionItem, type TranscriptItem, type TranscriptRow } from "../../store/agent-reducer";
 import { groupRows, type DisplayRow } from "../../store/toolGroups";
 import { toolActivity } from "../../store/toolActivity";
 import { ActivityGroup, type OpenState } from "./Activity";
@@ -35,7 +35,7 @@ interface Speaker {
   role?: string;
 }
 
-function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; open: OpenState; live: boolean; speaker: Speaker; lastErrorKey: string | undefined; lastTurnKey: string | undefined; canRetry: boolean; retryText: string | undefined; readOnly?: boolean; who?: string }) {
+function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; open: OpenState; live: boolean; /** The run is at work. */ working: boolean; speaker: Speaker; lastErrorKey: string | undefined; lastTurnKey: string | undefined; canRetry: boolean; retryText: string | undefined; readOnly?: boolean; who?: string }) {
   // A note can be added while the run works and its provider takes notes (the capability of the session beats the static one of the run).
   const canNote = () => {
     const view = agentView(props.agentId);
@@ -128,7 +128,7 @@ function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; o
       <Match when={props.readOnly ? of("question") : undefined}>{(q) => <SharedQuestion item={q()} />}</Match>
       <Match when={of("permission")}>{(p) => permission(p())}</Match>
       <Match when={of("question")}>{(q) => <QuestionCard item={q()} onAnswer={(a) => void answerQuestion(props.agentId, q().reqId, a)} />}</Match>
-      <Match when={of("plan")}>{(p) => <PlanCard item={p()} />}</Match>
+      <Match when={of("plan")}>{(p) => <PlanCard item={p()} live={props.working} state={props.open} />}</Match>
       <Match when={of("error")}>
         {(e) => <ErrorCard item={e()} canRetry={props.canRetry && props.lastErrorKey === e().key && props.retryText !== undefined} onRetry={() => void sendMessage(props.agentId, props.retryText!)} />}
       </Match>
@@ -163,7 +163,7 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
   // A turn that ended in an error is already said by the error banner right above its marker.
   const baseRows = createMemo(() => {
     const all = buildRows(props.view.items);
-    return all.filter((r, i) => !(r.item.type === "turn" && r.item.stopReason === "error" && all[i - 1]?.item.type === "error"));
+    return placePlans(all.filter((r, i) => !(r.item.type === "turn" && r.item.stopReason === "error" && all[i - 1]?.item.type === "error")));
   });
   // Compact tool activity (the default): the calls between two messages fold into one row; the calls a waiting request asks about
   // mark their group as waiting. Detailed: one card per call, as before.
@@ -379,7 +379,14 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
     const u = [...props.view.items].reverse().find((i) => i.type === "user");
     return u?.type === "user" ? u.text : undefined;
   });
-  const lastRowKey = createMemo(() => rows().at(-1)?.key);
+  // (the task list stands under the newest row while the run works: what the agent does last is the row above it)
+  const newest = createMemo(() => {
+    const all = rows();
+    let i = all.length - 1;
+    while (i >= 0 && all[i]!.item.type === "plan") i--;
+    return all[i];
+  });
+  const lastRowKey = createMemo(() => newest()?.key);
   const idle = () => !props.view.turnActive;
   // (a memo: rows ask for it while they render, and looking a run up merges the live view of every run)
   const speaker = createMemo<Speaker>(
@@ -391,19 +398,19 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
     { equals: (a, b) => a.provider === b.provider && a.role === b.role },
   );
   // Below the list: the agent is at work and nothing is streaming into a message right now (a streaming message has its own caret).
-  const last = () => rows().at(-1)?.item;
+  const last = () => newest()?.item;
   const streaming = () => {
     const item = last();
     return item?.type === "text" && !item.done;
   };
   // The newest row is a group at work: its own live line says what happens, so no second "Working" line under it.
   const liveGroup = () => {
-    const row = rows().at(-1);
+    const row = newest();
     return !!row?.group && row.group.state === "running";
   };
   // (a throttled turn says so in the banner above the composer: a second line under the list would only take its room)
   const working = () => props.view.turnActive && rows().length > 0 && !streaming() && !props.view.throttle && (needsYou() || !liveGroup());
-  const workingText = () => (needsYou() ? t("runs.activity.waiting") : props.view.state === "thinking" ? t("runs.activity.thinking") : t("runs.activity.working"));
+  const workingText = () => (needsYou() ? t("runs.activity.waiting") : (currentStep(props.view.items)?.active ?? (props.view.state === "thinking" ? t("runs.activity.thinking") : t("runs.activity.working"))));
 
   return (
     <div class="transcript" data-testid="transcript" data-activity={toolActivity()}>
@@ -419,7 +426,7 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
                       <div class="transcript__row" data-index={index()} ref={(el) => queueMicrotask(() => virt.measureElement(el))} style={{ transform: `translateY(${startOf(index())}px)` }}>
                         <div class="transcript__col">
                           <TranscriptRun.Provider value={() => (props.readOnly ? undefined : props.agentId)}>
-                            <RowView agentId={props.agentId} row={row()} prev={rows()[index() - 1]} open={openState} live={props.view.turnActive && row().key === lastRowKey()} speaker={speaker()} lastErrorKey={lastError()} lastTurnKey={lastRowKey()} canRetry={idle() && !props.readOnly} retryText={retryText()} readOnly={props.readOnly} who={props.who} />
+                            <RowView agentId={props.agentId} row={row()} prev={rows()[index() - 1]} open={openState} live={props.view.turnActive && row().key === lastRowKey()} working={props.view.turnActive} speaker={speaker()} lastErrorKey={lastError()} lastTurnKey={lastRowKey()} canRetry={idle() && !props.readOnly} retryText={retryText()} readOnly={props.readOnly} who={props.who} />
                           </TranscriptRun.Provider>
                         </div>
                       </div>

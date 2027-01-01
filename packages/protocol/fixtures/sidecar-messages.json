@@ -166,6 +166,7 @@
             "source": "none",
             "warning": null
           },
+          "blobs": null,
           "capsDelta": {
             "effort": {
               "cap": "no",
@@ -186,6 +187,7 @@
           "turnId": null
         },
         {
+          "blobs": null,
           "caps": {
             "attachments": null,
             "cancel": {

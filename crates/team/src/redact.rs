@@ -511,12 +511,12 @@ mod tests {
         let start = ev(EventKind::ToolStart { tool_id: "t1".into(), name: "Write".into(), tool_kind: ToolKind::Edit, input: json!({"file_path": "/repo/.env", "content": "FOO=bar"}), parent_tool_id: None });
         let v = r.event(&start).unwrap();
         assert!(!v.to_string().contains("FOO=bar"));
-        let res = ev(EventKind::ToolResult { tool_id: "t1".into(), status: ToolStatus::Ok, output: Some("wrote FOO=bar".into()), diff: Some(ToolDiff { path: "/repo/.env".into(), old: None, new: "FOO=bar".into() }), duration_ms: None });
+        let res = ev(EventKind::ToolResult { tool_id: "t1".into(), status: ToolStatus::Ok, output: Some("wrote FOO=bar".into()), diff: Some(ToolDiff { path: "/repo/.env".into(), old: None, new: "FOO=bar".into() }), duration_ms: None, images: Vec::new() });
         let v = r.event(&res).unwrap();
         assert!(!v.to_string().contains("FOO=bar"), "{v}");
         assert!(v.get("diff").is_none_or(Value::is_null));
         // a key file is dropped by name even when the start did not mention it
-        let res = ev(EventKind::ToolResult { tool_id: "t2".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: "deploy/server.key".into(), old: None, new: "x".into() }), duration_ms: None });
+        let res = ev(EventKind::ToolResult { tool_id: "t2".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: "deploy/server.key".into(), old: None, new: "x".into() }), duration_ms: None, images: Vec::new() });
         assert!(r.event(&res).unwrap().get("diff").is_none_or(Value::is_null));
     }
 
@@ -524,7 +524,7 @@ mod tests {
     fn a_normal_diff_travels_scrubbed_and_clipped() {
         let mut r = Redactor::new();
         let big = format!(concat!("token = \"AKIA", "IOSFODNN7EXAMPLE\"\n{}"), "x".repeat(20_000));
-        let res = ev(EventKind::ToolResult { tool_id: "t3".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: "src/a.rs".into(), old: Some("old".into()), new: big }), duration_ms: Some(3) });
+        let res = ev(EventKind::ToolResult { tool_id: "t3".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: "src/a.rs".into(), old: Some("old".into()), new: big }), duration_ms: Some(3), images: Vec::new() });
         let v = r.event(&res).unwrap();
         let d = &v["diff"];
         assert_eq!(d["path"], "src/a.rs");
@@ -538,7 +538,7 @@ mod tests {
     fn tool_output_is_capped_and_scrubbed() {
         let mut r = Redactor::new();
         let out = format!("Bearer abcdef0123456789xyz {}", "y".repeat(30_000));
-        let v = r.event(&ev(EventKind::ToolResult { tool_id: "t4".into(), status: ToolStatus::Ok, output: Some(out), diff: None, duration_ms: None })).unwrap();
+        let v = r.event(&ev(EventKind::ToolResult { tool_id: "t4".into(), status: ToolStatus::Ok, output: Some(out), diff: None, duration_ms: None, images: Vec::new() })).unwrap();
         let o = v["output"].as_str().unwrap();
         assert!(o.chars().count() <= TOOL_OUTPUT_CAP + 40, "{}", o.len());
         assert!(!o.contains("abcdef0123456789xyz"));
@@ -588,7 +588,7 @@ mod tests {
             let start = ev(EventKind::ToolStart { tool_id: id.clone(), name: "Bash".into(), tool_kind: ToolKind::Exec, input: json!({"command": cmd}), parent_tool_id: None });
             let v = r.event(&start).unwrap();
             assert!(v["input"].get("redacted").is_some(), "{cmd}: {v}");
-            let res = ev(EventKind::ToolResult { tool_id: id, status: ToolStatus::Ok, output: Some("FOO=bar".into()), diff: None, duration_ms: None });
+            let res = ev(EventKind::ToolResult { tool_id: id, status: ToolStatus::Ok, output: Some("FOO=bar".into()), diff: None, duration_ms: None, images: Vec::new() });
             assert!(!r.event(&res).unwrap().to_string().contains("FOO=bar"), "{cmd}");
         }
         let mut r = Redactor::new();
@@ -602,7 +602,7 @@ mod tests {
         let mut r = Redactor::new();
         let intent: ToolIntent = serde_json::from_value(json!({"class": "exec", "tool": "Bash", "rawCommand": "cat .env", "paths": [], "summary": "cat .env"})).unwrap();
         r.event(&ev(EventKind::PermissionRequest { req_id: "p".into(), tool_id: "tp".into(), intent, options: vec![], session_allow: None, plan: None, plan_truncated: None, modes: vec![], peer: None, confirm: None })).unwrap();
-        let res = ev(EventKind::ToolResult { tool_id: "tp".into(), status: ToolStatus::Ok, output: Some("SECRET=1".into()), diff: None, duration_ms: None });
+        let res = ev(EventKind::ToolResult { tool_id: "tp".into(), status: ToolStatus::Ok, output: Some("SECRET=1".into()), diff: None, duration_ms: None, images: Vec::new() });
         assert!(!r.event(&res).unwrap().to_string().contains("SECRET=1"));
     }
 

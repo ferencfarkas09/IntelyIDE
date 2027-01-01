@@ -2676,8 +2676,10 @@ dependencies = [
 name = "intely-agent-host"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "intely-agent-core",
  "intely-agent-gate",
+ "intely-attachments",
  "intely-core",
  "intely-servers",
  "libc",
@@ -3149,7 +3151,7 @@ dependencies = [
 
 [[package]]
 name = "intely-switch-ide"
-version = "1.17.0"
+version = "1.18.0"
 dependencies = [
  "block2",
  "getrandom 0.4.4",

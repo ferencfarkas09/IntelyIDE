@@ -237,6 +237,14 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub status: Option<String>,
+        /// The provider's own id of the task, when it has one (Claude's task tools): what a resumed session matches updates by.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub id: Option<String>,
+        /// The step in the words of somebody doing it ("Running the tests"), shown while it is under way.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub active: Option<String>,
     }
 
     #[serde(tag = "kind", rename_all_fields = "camelCase")]
@@ -327,6 +335,11 @@ wire_types! {
             #[serde(default)]
             #[cfg_attr(feature = "specta", specta(optional))]
             duration_ms: Option<u32>,
+            /// Pictures the tool returned (a screenshot, an image file it read), as references into the attachment store. The
+            /// bytes never travel in an event: the sidecar sends them next to it (`BatchEvent.blobs`) and the host stores them.
+            #[serde(default)]
+            #[cfg_attr(feature = "specta", specta(optional))]
+            images: Vec<AttachmentRef>,
         },
         #[serde(rename = "permission.request")]
         PermissionRequest {
@@ -550,6 +563,21 @@ wire_types! {
 }
 
 wire_types! {
+    /// The bytes of one picture of a `tool.result`, on their way from the sidecar to the host's attachment store.
+    #[serde(rename_all = "camelCase")]
+    pub struct ImageBlob {
+        /// `image/png` | `image/jpeg` | `image/gif` | `image/webp`
+        pub mime: String,
+        /// The file's name, when the tool read one.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub name: Option<String>,
+        /// Base64 (standard alphabet).
+        pub data: String,
+    }
+}
+
+wire_types! {
     /// An event inside `events/batch`: `agentId` and `provider` are batch-level.
     #[serde(rename_all = "camelCase")]
     pub struct BatchEvent {
@@ -565,12 +593,17 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional, type = Unknown))]
         pub raw: Option<serde_json::Value>,
+        /// `tool.result` only: the pictures the tool returned. The host stores them, puts references into the event and drops
+        /// this field, so neither the log nor a window ever sees the bytes here.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub blobs: Option<Vec<ImageBlob>>,
     }
 }
 
 impl AgentEvent {
     pub fn to_batch(&self) -> BatchEvent {
-        BatchEvent { seq: self.seq, ts: self.ts, turn_id: self.turn_id.clone(), kind: self.kind.clone(), raw: self.raw.clone() }
+        BatchEvent { seq: self.seq, ts: self.ts, turn_id: self.turn_id.clone(), kind: self.kind.clone(), raw: self.raw.clone(), blobs: None }
     }
 }
 

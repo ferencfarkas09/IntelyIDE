@@ -62,6 +62,8 @@ export interface ToolItem extends ItemBase {
   diff?: ToolDiff;
   durationMs?: number;
   parentToolId?: string;
+  /** Pictures the call returned (a screenshot, an image file it read), as references into the attachment store. */
+  images?: AttachmentRef[];
 }
 export interface PermissionItem extends ItemBase {
   type: "permission";
@@ -117,10 +119,14 @@ export interface QuestionItem extends ItemBase {
 export interface PlanEntry {
   content: string;
   status: "pending" | "inProgress" | "done";
+  /** The step in the words of somebody doing it, for the line that says what the agent is at. */
+  active?: string;
 }
 export interface PlanCardItem extends ItemBase {
   type: "plan";
   items: PlanEntry[];
+  /** The message of the user the list was last changed under: the card stands at the end of what the agent did for it. */
+  askedBy?: string;
 }
 export interface ErrorItem extends ItemBase {
   type: "error";
@@ -210,10 +216,16 @@ const PERM = (id: string) => `perm:${id}`;
 const QUEST = (id: string) => `q:${id}`;
 const NOTE = (id: string) => `note:${id}`;
 
+/** The newest item of a kind (from the end: a transcript is long and the one looked for is near its end). */
+function newestOf<T extends TranscriptItem["type"]>(items: readonly TranscriptItem[], type: T): Extract<TranscriptItem, { type: T }> | undefined {
+  for (let i = items.length - 1; i >= 0; i--) if (items[i]!.type === type) return items[i] as Extract<TranscriptItem, { type: T }>;
+  return undefined;
+}
+
 /** Provider wording (`in_progress`, `completed`, ...) in the card's three states. */
 function planEntry(i: PlanItem): PlanEntry {
   const s = (i.status ?? "").toLowerCase().replace(/[_\s-]/g, "");
-  return { content: i.content, status: s === "done" || s === "completed" ? "done" : s === "inprogress" ? "inProgress" : "pending" };
+  return { content: i.content, status: s === "done" || s === "completed" ? "done" : s === "inprogress" ? "inProgress" : "pending", ...(i.active ? { active: i.active } : {}) };
 }
 
 /** The options a permission card offers, in the card's wording (the wire says `allow_once` / `allow_run` / `deny`). */
@@ -326,7 +338,7 @@ function applyOne(v: AgentView, ev: AgentEvent): AgentView {
     case "tool.result":
       if (ev.status === "denied") attachRefusal(v, ev.toolId, ev.output);
       // (a plugin of the CLI that refuses a call reports a plain error: it is a blocked call, not a command that failed)
-      update<ToolItem>(TOOL(ev.toolId), (t) => ({ ...t, status: ev.status === "error" && pluginRefusalOf(ev.output) ? "denied" : ev.status, output: ev.output ?? t.output, diff: ev.diff ? { path: ev.diff.path, old: ev.diff.old ?? null, new: ev.diff.new } : t.diff, durationMs: ev.durationMs ?? t.durationMs }));
+      update<ToolItem>(TOOL(ev.toolId), (t) => ({ ...t, status: ev.status === "error" && pluginRefusalOf(ev.output) ? "denied" : ev.status, output: ev.output ?? t.output, diff: ev.diff ? { path: ev.diff.path, old: ev.diff.old ?? null, new: ev.diff.new } : t.diff, durationMs: ev.durationMs ?? t.durationMs , ...(ev.images?.length ? { images: ev.images } : {}) }));
       break;
     case "permission.request":
       push({
@@ -360,7 +372,12 @@ function applyOne(v: AgentView, ev: AgentEvent): AgentView {
     case "plan":
       {
         const items = ev.items.map(planEntry);
-        upsert<PlanCardItem>("plan", () => ({ ...base("plan"), type: "plan", items }), (p) => ({ ...p, items }));
+        const askedBy = newestOf(v.items, "user")?.key;
+        const last = newestOf(v.items, "plan");
+        // A list that was finished stays with the message it was made for; the next message gets a card of its own.
+        const closed = !!last && last.askedBy !== askedBy && last.items.every((i) => i.status === "done");
+        const key = last && !closed ? last.key : last ? `plan:${ev.seq}` : "plan";
+        upsert<PlanCardItem>(key, () => ({ ...base(key), type: "plan", items, askedBy }), (p) => ({ ...p, items, askedBy }));
       }
       break;
     case "note":
@@ -532,3 +549,24 @@ export function buildRows(items: readonly TranscriptItem[]): TranscriptRow[] {
   }
   return rows;
 }
+
+/**
+ * Task lists stand where the eye is: under everything the agent has done for the message they belong to (so at the very end while
+ * the run works on it), not where the first step was written down. An empty list (every task was deleted) is not drawn.
+ */
+export function placePlans(rows: readonly TranscriptRow[]): TranscriptRow[] {
+  const plans = rows.filter((r) => r.item.type === "plan");
+  if (!plans.length) return rows as TranscriptRow[];
+  const out = rows.filter((r) => r.item.type !== "plan");
+  for (const row of plans) {
+    const plan = row.item as PlanCardItem;
+    if (!plan.items.length) continue;
+    const asked = plan.askedBy === undefined ? -1 : out.findIndex((r) => r.item.key === plan.askedBy);
+    const next = out.findIndex((r, i) => i > asked && r.item.type === "user");
+    out.splice(next < 0 ? out.length : next, 0, row);
+  }
+  return out;
+}
+
+/** The step the run is at: the newest list's first entry in progress. */
+export const currentStep = (items: readonly TranscriptItem[]): PlanEntry | undefined => newestOf(items, "plan")?.items.find((i) => i.status === "inProgress");

@@ -10,7 +10,7 @@ use crate::config::HostConfig;
 use crate::run::{RunPicks, TeamRun};
 
 /// Scenarios of the mock adapter (`sidecar/src/adapters/mock/scenarios`).
-pub const MOCK_SCENARIOS: [(&str, &str); 12] = [
+pub const MOCK_SCENARIOS: [(&str, &str); 13] = [
     ("plain-reply", "A streamed answer with one read tool call."),
     ("tool-permission", "A shell call that waits for Allow once / Deny."),
     ("ask-question", "A clarifying question card."),
@@ -23,6 +23,7 @@ pub const MOCK_SCENARIOS: [(&str, &str); 12] = [
     ("mcp-tools", "MCP tools of the fixture server: read-only, writing, denied and not-in-set calls, each judged by the broker."),
     ("bash-twice", "The same shell command twice: a card with Allow always in this session, then the second call runs without one."),
     ("notes", "A subagent at work: add a note to it or to the lead and watch the note go from Queued to Delivered."),
+    ("pictures", "A task list that moves on, and tool calls that return pictures."),
 ];
 
 /// Scripts of the fake ACP agent (`sidecar/tests/fakes/acp-scripts`) that e2e scenario z plays as roles: the scenario name

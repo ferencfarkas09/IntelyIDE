@@ -9,7 +9,7 @@ use std::fmt;
 use specta_typescript::{Number, Unknown};
 
 use crate::delegates::DelegateSpec;
-use crate::events::types::{BatchEvent, McpServerStatus, PermissionOutcome, StopReason};
+use crate::events::types::{BatchEvent, McpServerStatus, PermissionOutcome, PlanItem, StopReason};
 use crate::mcp::McpWire;
 use crate::policy::decide::PolicyDecision;
 use crate::policy::intent::PolicyRequest;
@@ -220,6 +220,11 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub token_habits: Option<bool>,
+        /// The task list the run showed last, for a resumed session (Claude only): an update names a task by its id alone, and the
+        /// new session has not seen it being created. `None` = no list, and a request that serialises exactly as before.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub tasks: Option<Vec<PlanItem>>,
         /// What the person switched on for this run: Chrome (the CLI's `--chrome`) and/or the Agent terminal, and the epoch the host stamped on
         /// this session (a call of an older session is refused by the broker). `None` = nothing, and a request that serialises exactly as before.
         #[serde(default)]

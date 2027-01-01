@@ -1,5 +1,48 @@
 [
   {
+    "version": "1.18.0",
+    "date": "2027-01-01",
+    "headline": {
+      "en": "See the pictures your agents make, and follow their task list step by step.",
+      "hu": "Lásd az ügynökeid képeit, és kövesd lépésről lépésre a feladatlistájukat."
+    },
+    "notes": [
+      {
+        "kind": "new",
+        "title": {
+          "en": "Pictures in the chat",
+          "hu": "Képek a beszélgetésben"
+        },
+        "text": {
+          "en": "Screenshots and pictures an agent makes or opens are shown in the conversation. Click one to enlarge it and page through the rest with the arrow keys. They stay on your computer for about a week, in a folder no agent can read.",
+          "hu": "A beszélgetésben megjelennek azok a képernyőképek és képek, amelyeket az ügynök készít vagy megnyit. Kattints rájuk a nagyításhoz, a nyilakkal pedig lapozhatsz. Körülbelül egy hétig maradnak a gépeden, olyan mappában, amelyet egyetlen ügynök sem olvashat."
+        }
+      },
+      {
+        "kind": "new",
+        "title": {
+          "en": "The agent's task list",
+          "hu": "Az ügynök feladatlistája"
+        },
+        "text": {
+          "en": "A card under the latest work shows what is done, what the agent is at and what is left. It folds to one line, and a run you continue keeps its list.",
+          "hu": "A legutóbbi munka alatt egy kártya mutatja, mi van kész, hol tart az ügynök és mi van hátra. Egy sorra összecsukható, és a folytatott futás megtartja a listáját."
+        }
+      },
+      {
+        "kind": "fixed",
+        "title": {
+          "en": "Narrow chat panes",
+          "hu": "Keskeny beszélgetőpanel"
+        },
+        "text": {
+          "en": "The Stop button is no longer cut off when several runs are open side by side.",
+          "hu": "A Leállítás gomb nem lóg le többé, ha több futás van nyitva egymás mellett."
+        }
+      }
+    ]
+  },
+  {
     "version": "1.17.0",
     "date": "2027-01-01",
     "headline": {

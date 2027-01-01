@@ -37,12 +37,12 @@ fn bash(l: &mut Log, id: &str, cmd: &str, status: ToolStatus, output: Option<&st
 
 fn edit_with(l: &mut Log, id: &str, path: &str, new_text: &str) {
     l.push(EventKind::ToolStart { tool_id: id.into(), name: "Edit".into(), tool_kind: ToolKind::Edit, input: json!({ "file_path": path, "old_string": "a", "new_string": new_text }), parent_tool_id: None });
-    l.push(EventKind::ToolResult { tool_id: id.into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: path.into(), old: Some("a".into()), new: new_text.into() }), duration_ms: Some(3) });
+    l.push(EventKind::ToolResult { tool_id: id.into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: path.into(), old: Some("a".into()), new: new_text.into() }), duration_ms: Some(3), images: Vec::new() });
 }
 
 fn create(l: &mut Log, id: &str, path: &str) {
     l.push(EventKind::ToolStart { tool_id: id.into(), name: "Write".into(), tool_kind: ToolKind::Edit, input: json!({ "file_path": path, "content": "x" }), parent_tool_id: None });
-    l.push(EventKind::ToolResult { tool_id: id.into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: path.into(), old: None, new: "x".into() }), duration_ms: Some(3) });
+    l.push(EventKind::ToolResult { tool_id: id.into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: path.into(), old: None, new: "x".into() }), duration_ms: Some(3), images: Vec::new() });
 }
 
 fn risk<'a>(d: &'a RunDigest, code: &str) -> Option<&'a intely_runindex::digest::Risk> {
@@ -62,7 +62,7 @@ fn a_react_app_run_groups_screens_styles_and_tests() {
     let dir = tempfile::tempdir().unwrap();
     let mut l = Log::new("react");
     l.prompt("Add a cart badge to the header");
-    l.push(EventKind::Plan { items: vec![PlanItem { content: "Add the badge component".into(), status: Some("completed".into()) }, PlanItem { content: "Style it".into(), status: Some("pending".into()) }] });
+    l.push(EventKind::Plan { items: vec![PlanItem { content: "Add the badge component".into(), status: Some("completed".into()), id: None, active: None }, PlanItem { content: "Style it".into(), status: Some("pending".into()), id: None, active: None }] });
     edit_with(&mut l, "e1", "/work/web/src/components/Header.tsx", "<Badge/>");
     bash(&mut l, "b1", "npm test -- --run\necho done", ToolStatus::Ok, Some("ok"));
     bash(&mut l, "b2", "npm test -- --run\necho done", ToolStatus::Ok, Some("ok"));

@@ -66,10 +66,10 @@ fn every_event_kind_is_clean_and_drops_raw() {
         EventKind::TextDone { message_id: "m".into(), text: format!("PASSWORD={}", CANARIES[7]), parent_tool_id: None },
         EventKind::ToolStart { tool_id: "t".into(), name: "Bash".into(), tool_kind: ToolKind::Exec, input: json!({"command": format!("echo {}", CANARIES[0]), "env": {"API_TOKEN": CANARIES[7], "PATH": "/bin"}, "headers": [{"authorization": CANARIES[8]}]}), parent_tool_id: None },
         EventKind::ToolUpdate { tool_id: "t".into(), status: ToolStatus::Running, output: Some(format!("DATABASE_PASSWORD={}", CANARIES[6])) },
-        EventKind::ToolResult { tool_id: "t".into(), status: ToolStatus::Ok, output: Some(format!("{}\n{}", CANARIES[2], CANARIES[3])), diff: Some(ToolDiff { path: "a.rs".into(), old: None, new: CANARIES[0].into() }), duration_ms: Some(5) },
+        EventKind::ToolResult { tool_id: "t".into(), status: ToolStatus::Ok, output: Some(format!("{}\n{}", CANARIES[2], CANARIES[3])), diff: Some(ToolDiff { path: "a.rs".into(), old: None, new: CANARIES[0].into() }), duration_ms: Some(5), images: Vec::new() },
         EventKind::PermissionRequest { req_id: "r".into(), tool_id: "t".into(), intent: secret_intent, options: vec![PermissionOption::AllowOnce], session_allow: None, plan: None, plan_truncated: None, modes: Vec::new(), peer: None, confirm: None },
         EventKind::QuestionRequest { req_id: "q".into(), tool_id: None, prompt: format!("is {} yours?", CANARIES[0]), options: vec![QuestionOption { label: CANARIES[1].into(), description: Some(CANARIES[2].into()) }] },
-        EventKind::Plan { items: vec![PlanItem { content: format!("rotate {}", CANARIES[0]), status: None }] },
+        EventKind::Plan { items: vec![PlanItem { content: format!("rotate {}", CANARIES[0]), status: None, id: None, active: Some(format!("rotating {}", CANARIES[0])) }] },
         EventKind::Error { class: ErrorClass::Provider, message: format!("401 for key {}", CANARIES[0]), retryable: false },
         EventKind::SessionInfo { title: Some(format!("work on {}", CANARIES[0])), native_id: Some("native-CANARY-id".into()), models: vec![], caps: None, effective: None, delegates: vec![], slash_commands: vec![], mcp_servers: vec![] },
         EventKind::TurnEnd { stop_reason: StopReason::EndTurn },
@@ -87,7 +87,7 @@ fn every_event_kind_is_clean_and_drops_raw() {
 fn thinking_text_never_leaves_and_tool_diffs_are_not_in_events() {
     let mut r = Redactor::new();
     assert!(r.wire_event(&ev(EventKind::ThinkingDelta { message_id: "m".into(), text: "private reasoning".into(), parent_tool_id: None })).is_none());
-    let e = ev(EventKind::ToolResult { tool_id: "t".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: "a.rs".into(), old: None, new: "code".into() }), duration_ms: None });
+    let e = ev(EventKind::ToolResult { tool_id: "t".into(), status: ToolStatus::Ok, output: None, diff: Some(ToolDiff { path: "a.rs".into(), old: None, new: "code".into() }), duration_ms: None, images: Vec::new() });
     let w = serde_json::to_string(&r.wire_event(&e)).unwrap();
     assert!(!w.contains("code"), "{w}");
 }
@@ -107,13 +107,13 @@ fn a_tool_that_touched_a_secret_file_has_its_output_hidden() {
     let mut r = Redactor::new();
     let start = ev(EventKind::ToolStart { tool_id: "t1".into(), name: "Read".into(), tool_kind: ToolKind::Read, input: json!({"file_path": "/work/app/.env"}), parent_tool_id: None });
     r.wire_event(&start).unwrap();
-    let res = ev(EventKind::ToolResult { tool_id: "t1".into(), status: ToolStatus::Ok, output: Some("PORT=3000\nSOMETHING_ELSE=visible-looking".into()), diff: None, duration_ms: None });
+    let res = ev(EventKind::ToolResult { tool_id: "t1".into(), status: ToolStatus::Ok, output: Some("PORT=3000\nSOMETHING_ELSE=visible-looking".into()), diff: None, duration_ms: None, images: Vec::new() });
     let out = serde_json::to_string(&r.wire_event(&res)).unwrap();
     assert!(!out.contains("SOMETHING_ELSE") && out.contains("hidden"), "{out}");
     // an ordinary file is shown
     let start = ev(EventKind::ToolStart { tool_id: "t2".into(), name: "Read".into(), tool_kind: ToolKind::Read, input: json!({"file_path": "/work/app/src/a.rs"}), parent_tool_id: None });
     r.wire_event(&start).unwrap();
-    let res = ev(EventKind::ToolResult { tool_id: "t2".into(), status: ToolStatus::Ok, output: Some("fn main() {}".into()), diff: None, duration_ms: None });
+    let res = ev(EventKind::ToolResult { tool_id: "t2".into(), status: ToolStatus::Ok, output: Some("fn main() {}".into()), diff: None, duration_ms: None, images: Vec::new() });
     assert!(serde_json::to_string(&r.wire_event(&res)).unwrap().contains("fn main"));
     // diffs: secret paths hidden
     assert!(r.wire_diff(&ToolDiff { path: "/work/app/.env.local".into(), old: None, new: "X=1".into() }).is_none());
@@ -124,7 +124,7 @@ fn a_tool_that_touched_a_secret_file_has_its_output_hidden() {
 fn tool_output_is_capped_head_and_tail_and_prose_is_capped() {
     let mut r = Redactor::new();
     let big: String = (0..20_000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
-    let e = ev(EventKind::ToolResult { tool_id: "t".into(), status: ToolStatus::Ok, output: Some(big.clone()), diff: None, duration_ms: None });
+    let e = ev(EventKind::ToolResult { tool_id: "t".into(), status: ToolStatus::Ok, output: Some(big.clone()), diff: None, duration_ms: None, images: Vec::new() });
     let out = r.wire_event(&e).unwrap();
     let EventKind::ToolResult { output: Some(o), .. } = out.kind else { panic!() };
     assert!(o.len() < 4500 && o.contains("omitted") && o.starts_with("abcd") && o.ends_with(&big[big.len() - 8..]));

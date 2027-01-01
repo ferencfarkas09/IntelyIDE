@@ -396,6 +396,8 @@ mod tests {
                 match l.accept() {
                     Ok((mut conn, _)) => {
                         *c.lock().unwrap() += 1;
+                        // macOS hands on the listener's non-blocking mode: without this the read returns before the request is there
+                        conn.set_nonblocking(false).ok();
                         conn.set_read_timeout(Some(Duration::from_millis(300))).ok();
                         let mut buf = [0u8; 8192];
                         if let Ok(n) = conn.read(&mut buf) {

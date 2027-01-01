@@ -4,6 +4,7 @@
 
 pub mod config;
 pub mod host;
+pub mod pictures;
 pub mod remote;
 pub mod roles;
 pub mod run;

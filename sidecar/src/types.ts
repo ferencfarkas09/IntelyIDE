@@ -8,9 +8,11 @@ import type {
   ComputerSub,
   Detection,
   EventKind,
+  ImageBlob,
   ModelInfo,
   PermissionMode,
   PermissionOutcome,
+  PlanItem,
   PolicyDecision as ProtoPolicyDecision,
   PolicyRequest,
   ProviderCaps,
@@ -40,11 +42,13 @@ export type {
   Detection,
   Effort,
   ErrorClass,
+  ImageBlob,
   ModelInfo,
   ModelTokens,
   PermissionMode,
   PermissionOption,
   PermissionOutcome,
+  PlanItem,
   PolicyRequest,
   ProviderCaps,
   QuestionOption,
@@ -69,7 +73,7 @@ export type ProviderId = string;
 export type PolicyDecision = Omit<ProtoPolicyDecision, 'reason' | 'rule' | 'sessionAllow'> & { reason?: string; rule?: string | null; sessionAllow?: SessionAllowOffer | null };
 
 /** What an adapter hands to the sink: the sink adds agentId, provider, seq and ts. */
-export type EventInput = EventKind & { turnId?: string | null; raw?: unknown };
+export type EventInput = EventKind & { turnId?: string | null; raw?: unknown; blobs?: ImageBlob[] };
 /** What travels inside events/batch (agentId and provider are batch-level). */
 export type WireEvent = BatchEvent;
 
@@ -137,6 +141,8 @@ export interface SessionSpec {
   peerTools?: boolean;
   /** `true` = append the token-saving habits (`agents.tokenHabits`) to the system prompt (Claude only). Absent = off. */
   tokenHabits?: boolean;
+  /** The task list the run showed last (a resumed Claude session gets it back). */
+  tasks?: PlanItem[];
 }
 
 /** An attachment as the Rust host resolves it for a prompt: metadata plus the absolute path of the stored copy. */

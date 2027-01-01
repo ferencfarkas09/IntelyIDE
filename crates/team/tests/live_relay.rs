@@ -640,9 +640,9 @@ async fn team_end_to_end_against_a_real_relay() {
     push(&mut publisher, EventKind::TextDelta { message_id: "m".into(), text: format!("the key is {first}"), parent_tool_id: None });
     push(&mut publisher, EventKind::TextDelta { message_id: "m".into(), text: format!("{second} ok\n"), parent_tool_id: None });
     push(&mut publisher, EventKind::ToolStart { tool_id: "t1".into(), name: "Bash".into(), tool_kind: ToolKind::Exec, input: json!({"command": "cat .env"}), parent_tool_id: None });
-    push(&mut publisher, EventKind::ToolResult { tool_id: "t1".into(), status: ToolStatus::Ok, output: Some(format!("DB_PASSWORD=hunter2hunter2\nAWS={AWS}\n")), diff: None, duration_ms: None });
+    push(&mut publisher, EventKind::ToolResult { tool_id: "t1".into(), status: ToolStatus::Ok, output: Some(format!("DB_PASSWORD=hunter2hunter2\nAWS={AWS}\n")), diff: None, duration_ms: None, images: Vec::new() });
     push(&mut publisher, EventKind::ToolStart { tool_id: "t2".into(), name: "Bash".into(), tool_kind: ToolKind::Exec, input: json!({"command": "env"}), parent_tool_id: None });
-    push(&mut publisher, EventKind::ToolResult { tool_id: "t2".into(), status: ToolStatus::Ok, output: Some(format!("token = \"{AWS}\"\n")), diff: None, duration_ms: None });
+    push(&mut publisher, EventKind::ToolResult { tool_id: "t2".into(), status: ToolStatus::Ok, output: Some(format!("token = \"{AWS}\"\n")), diff: None, duration_ms: None, images: Vec::new() });
     flush(&mut a, &mut publisher);
     for p in [&mut b, &mut c] {
         p.wait("run events", |p| p.store.events(&a_id, "run1").len() >= 5).await;

@@ -17,6 +17,7 @@ import { effortOf, NoteError } from '../../abstract.js';
 import { assertInit, checkCredential, type CliModel, expectedMcpServers, findModel, initSessionInfo, isolationLeak, isWriterMode, mcpState, permissionModeFor, withoutOwnBrowsers } from './facts.js';
 import { CANARY_MARK, ToolGate } from './gate.js';
 import { mapRaw, type MapState, newMapState, type Raw } from './map.js';
+import { TaskList } from './tasks.js';
 import { IDE_COMPUTER_NOTE, IDE_MCP_NOTE, IDE_PEER_NOTE, IDE_PLAN_NOTE, IDE_SESSION_NOTE, systemAppend } from './notes.js';
 import { CHROME_SERVER, type ComputerCtx, TabTracker, TERM_INTERRUPT_DESCRIPTION, TERM_INTERRUPT_TOOL, TERM_READ_DESCRIPTION, TERM_READ_TOOL, TERM_RUN_DESCRIPTION, TERM_RUN_TOOL, TERMINAL_SERVER, terminalHandlers, terminalShapes } from './computer-tools.js';
 import { PEER_LIST_DESCRIPTION, PEER_LIST_TOOL, PEER_SEND_DESCRIPTION, PEER_SEND_TOOL, PEER_SERVER, peerHandlers, peerShapes } from './peer-tools.js';
@@ -184,6 +185,7 @@ export class ClaudeSession implements AgentSession {
       costBasis: spec.auth.mode === 'apiKey' ? 'estimated' : 'subscription',
       describeInit: (init) => this.describeInit(init),
       mode: () => this.mode,
+      tasks: new TaskList(spec.tasks),
     });
     const delegating = !!this.delegates;
     const wantsComputer = spec.computer && (spec.computer.chrome || spec.computer.terminal);
