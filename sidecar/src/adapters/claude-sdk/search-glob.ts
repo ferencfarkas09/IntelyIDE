@@ -4,6 +4,8 @@
 
 /** More alternatives than this in one group: the pattern is left as it is (ripgrep then says what is wrong with it). */
 const MAX_ALTERNATIVES = 256;
+/** Groups inside groups deeper than this: left as it is too (nobody writes them, and each level is a call on the stack). */
+const MAX_DEPTH = 20;
 
 /** The end of a backslash escape or of a `[...]` class that starts at `i`, or `i + 1` for any other character; -1 = it never ends. */
 function unitEnd(s: string, i: number): number {
@@ -17,7 +19,8 @@ function unitEnd(s: string, i: number): number {
 }
 
 /** The alternatives of the group that opens at `open`, every inner group multiplied out, and the index after its `}`; `undefined` = not a well-formed group. */
-function alternatives(s: string, open: number): { list: string[]; end: number; nested: boolean } | undefined {
+function alternatives(s: string, open: number, depth = 1): { list: string[]; end: number; nested: boolean } | undefined {
+  if (depth > MAX_DEPTH) return undefined;
   const list: string[] = [];
   let current = [''];
   let nested = false;
@@ -28,7 +31,7 @@ function alternatives(s: string, open: number): { list: string[]; end: number; n
       current = [''];
       i++;
     } else if (s[i] === '{') {
-      const inner = alternatives(s, i);
+      const inner = alternatives(s, i, depth + 1);
       if (!inner || current.length * inner.list.length > MAX_ALTERNATIVES) return undefined;
       current = current.flatMap((a) => inner.list.map((b) => a + b));
       nested = true;

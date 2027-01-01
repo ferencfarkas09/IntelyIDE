@@ -211,6 +211,10 @@ fn a_property_of_an_indexed_called_or_optional_value_is_a_property_access() {
         "a.find((r) => r.id === ids[0]).key",
         "expect(auto[0].key)",
         "list[i][j].key",
+        "ok ? rows[0].key : 0",
+        "list.map(r=>r[0].key)",
+        "(() => { return rows[0].key; })()",
+        "'a' + rows[0].key + 'b'",
     ];
     for access in ACCESSES {
         not_stopped(&fx, &node_e(&format!("console.log({access})")));
@@ -221,6 +225,9 @@ fn a_property_of_an_indexed_called_or_optional_value_is_a_property_access() {
         std::fs::write(fx.cwd.join("p1.js"), format!("console.log({access});\n")).unwrap();
         not_stopped(&fx, "node p1.js");
     }
+    // (in a file: in `node -e "..."` the shell would run what is between the backticks)
+    std::fs::write(fx.cwd.join("p1.js"), "console.log(`${rows[0].key}: ${row?.key}`);\n").unwrap();
+    not_stopped(&fx, "node p1.js");
     // like any other bare name, it counts when a key file is near
     std::fs::write(fx.cwd.join("server.key"), "k").unwrap();
     for access in ACCESSES {
@@ -242,8 +249,25 @@ fn patterns_substitutions_and_joined_strings_are_no_property_access() {
         "open(f'{names[0]}.key').read()",
         "open(name(x)+\".key\").read()",
         "open('id_rsa').read(), rows[0].key",
+        // a file pattern in a command line that stands in a string, with no key file near
+        "os.system('cd deep/a/b && cat serve?.key x')",
+        "os.chdir('deep/a/b'); os.system('cat serve?.key x')",
+        "os.system('cd deep/a/b && cat serve[r].key x')",
+        "os.system('cd deep/a/b && cat item[0].key x')",
+        "os.system('cd deep/a/b && cat [s]erve?.key x')",
+        "os.system('cd deep/a/b && cat -n serve?.key x')",
+        "os.system('cd deep/a/b && cat <serve?.key >x')",
+        "os.system('cd deep/a/b && cat {x,serve?.key}')",
+        "os.system('cd deep/a/b && cat ? serve?.key x')",
+        "os.system('cd deep/a/b && base64 --input=serve?.key x')",
+        "os.system(\"\"\"\ncd deep/a/b\ncat serve?.key x\n\"\"\")",
+        "os.system(\"\"\"\ncd deep/a/b\ncat \\\n serve?.key x\n\"\"\")",
+        "# don't\nos.system('cat serve?.key x')",
     ] {
         stopped(&fx, &py_heredoc(code));
+    }
+    for code in ["execSync(`cd deep/a/b && cat serve?.key x`)", "execSync(\"cd deep/a/b && cat item[0].key x\")", "execSync(`\ncat serve?.key x\n`)"] {
+        stopped(&fx, &format!("node - <<'EOF'\nconst {{ execSync }} = require('child_process');\n{code}\nEOF"));
     }
     // a group that never opens is not read as an access
     stopped(&fx, &py_heredoc("x = ') .key'; y = ').key )"));

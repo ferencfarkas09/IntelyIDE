@@ -230,10 +230,19 @@ impl SdkSetup {
                 }
             }
         }
-        child
-            .wait()
-            .map(|s| s.success())
-            .map_err(|e| err("sdkSetupFailed", e.to_string()))
+        // its output is closed; a child that stays alive after that does not get more time either
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Ok(status.success()),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+                Ok(None) => {
+                    kill_group(pid as Pid, true);
+                    let _ = child.wait();
+                    return Err(err("sdkSetupTimeout", format!("no answer within {} s", limit.as_secs())));
+                }
+                Err(e) => return Err(err("sdkSetupFailed", e.to_string())),
+            }
+        }
     }
 
     /// The sidecar's own check of the installed SDK. Downloads and changes nothing.
@@ -508,20 +517,13 @@ mod tests {
 
     #[test]
     fn a_child_that_hangs_is_ended() {
-        let (_d, s) = setup("sleep 30", "", "");
-        let t = Instant::now();
-        assert_eq!(
-            s.run(
-                &s.index_js,
-                &["--probe"],
-                Duration::from_millis(300),
-                |_| {}
-            )
-            .unwrap_err()
-            .code,
-            "sdkSetupTimeout"
-        );
-        assert!(t.elapsed() < Duration::from_secs(20));
+        // once with its output open, once with the output closed and the process still there
+        for script in ["sleep 30", "exec >&-; sleep 30"] {
+            let (_d, s) = setup(script, "", "");
+            let t = Instant::now();
+            assert_eq!(s.run(&s.index_js, &["--probe"], Duration::from_millis(300), |_| {}).unwrap_err().code, "sdkSetupTimeout", "{script}");
+            assert!(t.elapsed() < Duration::from_secs(20), "{script}");
+        }
     }
 
     #[test]
