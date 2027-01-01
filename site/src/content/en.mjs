@@ -51,6 +51,7 @@ export default {
     pricing: 'Pricing',
     faq: 'FAQ',
     github: 'GitHub',
+    coffee: 'Buy me a coffee',
     ide: ['IntelyIDE', 'Free and open source IDE'],
     opti: ['IntelyOpti', 'Mac optimizer · {{trial}}-day free trial'],
     ideCta: 'Download free',

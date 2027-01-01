@@ -18,10 +18,10 @@ const prod = process.argv.includes('--prod') || process.env.NODE_ENV === 'produc
 const cfg = JSON.parse(readFileSync(join(root, 'site.config.json'), 'utf8'));
 const siteUrl = (process.env.SITE_URL ?? cfg.siteUrl).replace(/\/$/, '');
 
-// Allowed external URL prefixes: the project's GitHub repository, the IntelyHome site, the site itself,
+// Allowed external URL prefixes: the project's GitHub repository, the IntelyHome site, the site itself, the donation page,
 // the Google Analytics hosts (loaded only after consent, see assets/analytics.js), and XML/JSON-LD namespace identifiers that are never fetched.
 const allowed = [
-  cfg.repoUrl, cfg.githubUrl, cfg.orgUrl, siteUrl, cfg.apiBase,
+  cfg.repoUrl, cfg.githubUrl, cfg.orgUrl, siteUrl, cfg.apiBase, cfg.coffeeUrl,
   ...[cfg.checkout?.yearlyUrl, cfg.checkout?.lifetimeUrl].filter(Boolean),
   ...Object.values(cfg.partners ?? {}).map((p) => p.url), // the services IntelyIDE connects to: named and linked, nothing is loaded from them
   'https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.analytics.google.com', 'https://schema.org', 'http://www.w3.org/2000/svg', 'http://www.sitemaps.org/schemas/sitemap/0.9',

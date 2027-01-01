@@ -108,9 +108,21 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .i-sun { display: none; }
 [aria-pressed='true'] .i-sun { display: inline; }
 [aria-pressed='true'] .i-moon { display: none; }
+/* The coffee button: the same warm yellow in both themes. Only its cup shows on a phone and next to the download button that appears on
+   scrolling (the text stays for screen readers). */
+.btn.coffee-btn { flex: none; gap: 8px; padding: 0 16px; background: #ffd76a; color: #161b33; white-space: nowrap; }
+.btn.coffee-btn:hover { background: #ffe59a; }
+.hdr-dl.is-on + .coffee-btn, html:not(.js) .hdr-dl + .coffee-btn { width: 44px; padding: 0; }
+.hdr-dl.is-on + .coffee-btn span, html:not(.js) .hdr-dl + .coffee-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 640px) {
+  .btn.coffee-btn { width: 44px; padding: 0; }
+  .coffee-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 480px) { .hdr-dl.is-on + .coffee-btn { display: none; } } /* four buttons do not fit beside the logo */
+@media (min-width: 1100px) and (max-width: 1239px) { .nav ul { gap: 0; } }
 .hdr-dl { transition: opacity .2s, transform .2s, visibility .2s; }
-.js .hdr-dl { opacity: 0; visibility: hidden; transform: translateY(-4px); }
-.js .hdr-dl.is-on { opacity: 1; visibility: visible; transform: none; }
+.js .hdr-dl { position: absolute; opacity: 0; visibility: hidden; transform: translateY(-4px); }
+.js .hdr-dl.is-on { position: static; opacity: 1; visibility: visible; transform: none; }
 @media (max-width: 1099px) {
   .js .menu-btn { display: inline-flex !important; }
   .js .nav { display: none; position: absolute; left: 0; right: 0; top: 100%; margin: 0; max-height: calc(100vh - 64px); overflow-y: auto; background: var(--bg); border-bottom: 1px solid var(--line); padding: 8px 16px 16px; }

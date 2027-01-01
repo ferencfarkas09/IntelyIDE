@@ -125,6 +125,7 @@ ${ctx.noLang ? '' : `<li><a href="${href(ctx, switchPath)}" hreflang="${otherLan
 </nav>
 <div class="bar-actions">
 ${ctx.sticky ? `<a class="btn btn-sm hdr-dl" href="${esc(dl)}"${ga('download', 'header')}>${icons.download('sm')}<span>${rel.multi ? t.dl.buttonGeneric : t.dl.button}</span></a>` : ''}
+<a class="btn btn-sm coffee-btn" href="${esc(ctx.cfg.coffeeUrl)}"${external(ctx)}${ga('cta', 'header-coffee')}>${icons.coffee(20)}<span>${t.nav.coffee}</span></a>
 <button type="button" class="icon-btn js-only" id="theme-toggle"${ga('theme', 'header')} aria-pressed="false" aria-label="${t.ui.theme}">${icons.theme()}</button>
 <button type="button" class="icon-btn js-only menu-btn" aria-expanded="false" aria-controls="site-nav" aria-label="${t.ui.menu}">${icons.menu()}</button>
 </div>

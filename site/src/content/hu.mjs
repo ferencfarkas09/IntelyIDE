@@ -50,6 +50,7 @@ export default {
     pricing: 'Árak',
     faq: 'GYIK',
     github: 'GitHub',
+    coffee: 'Hívj meg egy kávéra',
     ide: ['IntelyIDE', 'Ingyenes, nyílt forráskódú IDE'],
     opti: ['IntelyOpti', 'Mac-optimalizáló · {{trial}} napos ingyenes próba'],
     ideCta: 'Ingyenes letöltés',

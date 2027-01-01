@@ -185,6 +185,11 @@ export const icons = {
       `class="icon-dl ${cls}" viewBox="0 0 48 48" width="48" height="48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"`,
       '<g class="icon-dl-arrow"><path d="M24 6v24"/><path d="M14 21l10 10 10-10"/></g><path d="M8 33v5a3 3 0 0 0 3 3h26a3 3 0 0 0 3-3v-5"/>',
     ),
+  coffee: (size = 20) =>
+    svg(
+      `viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`,
+      '<path d="M4 9h12v6.5a4.5 4.5 0 0 1-4.5 4.5h-3A4.5 4.5 0 0 1 4 15.5z"/><path d="M16 10.5h1.5a2.75 2.75 0 0 1 0 5.5H16"/><path d="M8 2.5v3M12 2.5v3"/>',
+    ),
   github: (size = 20) =>
     svg(
       `viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor"`,
