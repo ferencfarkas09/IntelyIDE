@@ -365,11 +365,12 @@ function tickList(t, list, open = 3) {
 <details class="more-ticks"><summary>${t.ui.moreDetails}</summary>${ul(list.slice(open))}</details>`;
 }
 
-/** "New in ...": this release, then the one before it in a section of its own, with the older points folded at the end. */
+/** "New in ...": this release, then the ones before it in sections of their own, with the older points folded at the end. */
 function whatsNew(ctx) {
   const n = ctx.t.whatsNew;
   const earlier = `<details class="more-ticks earlier"><summary>${n.earlierH}</summary><ul class="ticks">${n.earlier.map((x) => `<li>${x}</li>`).join('')}</ul></details>`;
-  return `${releaseSection(ctx, 'new', n)}\n${releaseSection(ctx, n.previous.id, n.previous, earlier)}`;
+  const before = n.previous.map((p, i) => releaseSection(ctx, p.id, p, i === n.previous.length - 1 ? earlier : ''));
+  return [releaseSection(ctx, 'new', n), ...before].join('\n');
 }
 
 /** One release: its cards, the changes that need words under them, and the fixes worth a line. */
