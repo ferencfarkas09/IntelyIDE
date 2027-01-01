@@ -12,6 +12,7 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 - Chrome: the run header can switch Chrome and the Agent terminal **on** for a run that is already there. New run fills in Chrome as it was at the last start with the same repositories.
 - A call refused by a protection built into the Claude CLI (`cc-plugin-privacy`) now says who refused it and offers **I'll run it**: the command is put at the prompt of a terminal and runs only when you press Enter.
 - Website: the IntelyIDE page has a "New in 1.17" section in English and Hungarian (fewer dead ends, your own Chrome, the Claude SDK with one button); the 1.16 section stays under it.
+- Website and README: a "Buy me a coffee" button at the top, in English and Hungarian on the website. It is a plain link; nothing is loaded from that page before you click.
 
 ### Changed
 
@@ -24,6 +25,11 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 - `jest --testPathIgnorePatterns "/.claude/"` was refused as an access to a protected folder.
 - Long commands were refused with "the policy decision took too long" on a busy computer.
 - A search with a brace group inside another one (`{src,app/{a,b}}/**`) failed in ripgrep; the same pattern is now handed on with one level.
+
+### Security
+
+- The pinned Claude Agent SDK tree carries `hono` 4.13.28 and `@hono/node-server` 2.1.13, which fix published advisories. An SDK installed by an earlier version no longer matches the pin: Settings > AI > Claude offers to install it again.
+- Development tools only, nothing that ships in the app: `ws` 8.23.4, `parse5` 8.1.1, `semver` 7.8.6 and 6.3.2, `engine.io` 6.6.13.
 
 ### Known limitations
 
