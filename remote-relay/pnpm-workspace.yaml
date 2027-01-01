@@ -6,3 +6,8 @@ allowBuilds:
   workerd: false
 minimumReleaseAgeExclude:
   - '@cloudflare/workers-types@5.20261003.1'
+# wrangler's miniflare pins undici 7.29.1 and ws 8.21.0, both with published advisories (undici GHSA-4w7w-5xrc-9h26 and others, ws GHSA-37g9-w4hg-h9qr).
+# Drop these two once the pinned wrangler ships patched versions.
+overrides:
+  undici: 7.30.5
+  ws: 8.23.1

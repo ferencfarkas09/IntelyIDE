@@ -111,6 +111,49 @@ export type ClientMsg =
 /**  Restarts the re-auth window: without `step_up` the Mac answers with a challenge, with it the assertion is verified. */
 { t: "reauth"; opId: string; stepUp?: StepUpProof | null } | { t: "signOut"; opId: string } | { t: "ping" };
 
+/**
+ *  What the sidecar tells the broker about a computer-surface call (it classifies, Rust decides). Never trusted for a verdict: a field
+ *  that is not a plain fact (`epoch`, `origin`, the text) cannot raise a grant.
+ */
+export type ComputerCall = {
+	/**  The epoch the session was started under. */
+	epoch: number,
+	/**  The page or target URL the call acts on, as the sidecar knows it (a navigate URL, or the tracked origin of the tab); absent = unknown. */
+	origin?: string | null,
+	/**  JavaScript, a form value or the terminal text. */
+	text?: string | null,
+	/**  An upload's local path. */
+	path?: string | null,
+	/**  The target field looks like a password, one-time code or card field (`form_input`). */
+	sensitiveField?: boolean,
+	/**  `browser_batch`: its actions, split. Empty for a batch the sidecar could not split. */
+	batch?: ComputerSub[],
+	/**  Terminal: the shell is at an idle prompt (the host fills this from the PTY and judges again right before typing). */
+	idle?: boolean | null,
+	/**  Terminal: the name of the tab and the folder, for the card. */
+	tab?: string | null,
+};
+
+/**  One action of a `browser_batch`. */
+export type ComputerSub = {
+	tool: string,
+	origin?: string | null,
+	text?: string | null,
+	path?: string | null,
+	sensitiveField?: boolean,
+};
+
+/**
+ *  What the card of a `peer_send` call tells the person about the run it would message: made by the host (never by the sidecar),
+ *  shown with the card and not part of the stored intent.
+ */
+export type ComputerView = {
+	chrome: boolean,
+	terminal: boolean,
+	/**  The epoch of the switches (moves on every revoke); the window shows it nowhere, a test reads it. */
+	epoch: number,
+};
+
 /**  What kind of thing a confirmable stop is about. */
 export type ConfirmKind = 
 /**  A secret-looking file inside a folder of the run (`.env`, `*.pem`, ...) that a file tool (Read, Grep) reads. */
@@ -130,7 +173,12 @@ export type ConfirmKind =
  */
 "tool" | 
 /**  A helper agent whose role (a repository role file without a set permission) is held read-only in an unattended run. */
-"roleCap";
+"roleCap" | 
+/**
+ *  The person's Chrome or the Agent terminal (`policy::computer`): an origin, a terminal session, a script in a page, a file upload.
+ *  Never lifted by "allow everything for this session"; a grant of this kind is made only by the answer on a computer card.
+ */
+"computer";
 
 /**  What a person could allow instead of the refusal. Rides on the refusal (`PolicyDecision::confirm`) and on the card. */
 export type ConfirmOffer = {
@@ -260,7 +308,12 @@ grant?: StopGrantScope | null } |
  *  What the person allowed for the whole session changed (host-made): "Allow everything for this session" was given, revoked, or
  *  ended by Stop, a mode switch or the end of the session. The run header shows "Accepting everything this session" while it is on.
  */
-{ kind: "permission.grants"; acceptAll?: boolean } | { kind: "question.request"; reqId: string; toolId?: string | null; prompt: string; options?: QuestionOption[] } | { kind: "plan"; items: PlanItem[] } | 
+{ kind: "permission.grants"; acceptAll?: boolean; 
+/**
+ *  What the run may use of the person's computer right now (Chrome, the Agent terminal): the run header's chip. Absent = unchanged
+ *  from what the window last knew (every older event); present on every host-made change of the switches.
+ */
+computer?: ComputerView | null } | { kind: "question.request"; reqId: string; toolId?: string | null; prompt: string; options?: QuestionOption[] } | { kind: "plan"; items: PlanItem[] } | 
 /**  A note the user added to a running agent, the lead or one sub-agent. One event per state, joined by `note_id`. */
 { kind: "note"; noteId: string; state: NoteState; 
 /**  The sub-agent's `Agent` tool call; absent for the lead. */
@@ -368,10 +421,6 @@ export type PairingView = {
 	sas: SasView | null,
 };
 
-/**
- *  What the card of a `peer_send` call tells the person about the run it would message: made by the host (never by the sidecar),
- *  shown with the card and not part of the stored intent.
- */
 export type PeerCard = {
 	/**  The target run's title. */
 	title: string,
@@ -694,6 +743,11 @@ export type ToolIntent = {
 	 *  passed every check.
 	 */
 	workflowCheck?: WorkflowCheck | null,
+	/**
+	 *  A call of the computer surfaces (Chrome, the Agent terminal): the facts the sidecar knows about it (see `policy::computer`). Skipped when
+	 *  absent, so every other intent is byte-identical to what it was.
+	 */
+	computer?: ComputerCall | null,
 	summary: string,
 };
 

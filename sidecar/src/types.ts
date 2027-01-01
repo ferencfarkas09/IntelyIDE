@@ -4,6 +4,8 @@
 import type {
   AuthMode,
   BatchEvent,
+  ComputerCall,
+  ComputerSub,
   Detection,
   EventKind,
   ModelInfo,
@@ -58,6 +60,8 @@ export type {
 } from '@intely/protocol';
 
 import type { NoteErrorCode } from './abstract.js';
+
+export type { ComputerCall, ComputerSub };
 
 export type ProviderId = string;
 
@@ -127,6 +131,8 @@ export interface SessionSpec {
   planDir?: string;
   /** `false` = leave the user's own ~/.claude/CLAUDE.md out of the prompt (Claude only). Absent = on. */
   includeUserMemory?: boolean;
+  /** "Let this run use Chrome / the Agent terminal": what the host switched on and the epoch it stamped on this session (Claude only). Absent = nothing. */
+  computer?: { chrome?: boolean; terminal?: boolean; epoch: number };
   /** `true` = offer the two peer tools (`peer_list`, `peer_send`) to the lead (Claude only). Absent = none. */
   peerTools?: boolean;
   /** `true` = append the token-saving habits (`agents.tokenHabits`) to the system prompt (Claude only). Absent = off. */
@@ -196,6 +202,8 @@ export interface HostServices {
   registerPid(pid: number): void;
   /** The host's side of the two peer tools (Claude only): the answers of `peer/list` and `peer/send`. */
   peer?: { list(agentId: string): Promise<unknown>; send(agentId: string, runId: string, text: string): Promise<unknown> };
+  /** The host's side of the Agent terminal tools (Claude only): the answers of `terminal/run`, `terminal/read` and `terminal/interrupt`. */
+  terminal?: { run(agentId: string, epoch: number, text: string): Promise<unknown>; read(agentId: string, epoch: number, lines: number): Promise<unknown>; interrupt(agentId: string, epoch: number): Promise<unknown> };
 }
 
 export interface DetectContext { claudeBin?: string }
@@ -249,6 +257,9 @@ export interface SidecarMsg {
   /** A note for the lead (no `parentToolId`) or the running sub-agent started by that `Agent`/`Task` call; delivered at its next tool call. */
   'peer/list': { body: { agentId: string }; reply: unknown };
   'peer/send': { body: { agentId: string; runId: string; text: string }; reply: unknown };
+  'terminal/run': { body: { agentId: string; epoch: number; text: string }; reply: unknown };
+  'terminal/read': { body: { agentId: string; epoch: number; lines: number }; reply: unknown };
+  'terminal/interrupt': { body: { agentId: string; epoch: number }; reply: unknown };
   'session/note': { body: { agentId: string; noteId: string; text: string; parentToolId?: string | null; from?: string }; reply: { ok: true } | { error: 'noSession' | 'unsupported' | NoteErrorCode; detail?: string } };
   /** The plan limits of the signed-in Claude account (limits.ts): no open session needed. */
   'usage/limits': { body: import('./limits.js').LimitsRequest; reply: import('./limits.js').LimitsReply };

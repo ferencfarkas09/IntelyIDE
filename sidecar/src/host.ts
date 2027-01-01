@@ -57,12 +57,17 @@ export class SidecarHost {
     const services: HostServices = {
       registerPid: (pid) => this.registerPid(entry, pid),
       peer: { list: (agentId) => this.proto.request('peer/list', { agentId }), send: (agentId, runId, text) => this.proto.request('peer/send', { agentId, runId, text }) },
+      terminal: {
+        run: (agentId, epoch, text) => this.proto.request('terminal/run', { agentId, epoch, text }),
+        read: (agentId, epoch, lines) => this.proto.request('terminal/read', { agentId, epoch, lines }),
+        interrupt: (agentId, epoch) => this.proto.request('terminal/interrupt', { agentId, epoch }),
+      },
     };
     const spec: SessionSpec = {
       agentId: b.agentId, provider: b.provider, role: b.role, cwd: b.cwd, addDirs: b.addDirs ?? [], env: b.env, mcp: (b.mcp ?? {}) as McpSet, auth: b.auth,
       ...(b.resume ? { resume: b.resume } : {}), ...(b.sessionId ? { sessionId: b.sessionId } : {}), ...(b.mock ? { mock: b.mock } : {}), ...(b.acp ? { acp: b.acp } : {}),
       ...(b.settingSources ? { settingSources: b.settingSources } : {}), ...(typeof b.denyRules === 'boolean' ? { denyRules: b.denyRules } : {}),
-      ...(b.delegates?.length ? { delegates: b.delegates } : {}), ...(b.planDir ? { planDir: b.planDir } : {}), ...(b.peerTools ? { peerTools: true } : {}),
+      ...(b.delegates?.length ? { delegates: b.delegates } : {}), ...(b.planDir ? { planDir: b.planDir } : {}), ...(b.peerTools ? { peerTools: true } : {}), ...(b.computer && (b.computer.chrome || b.computer.terminal) ? { computer: b.computer } : {}),
     };
     try {
       entry.session = await provider.open(spec, guard, this.proto, services);

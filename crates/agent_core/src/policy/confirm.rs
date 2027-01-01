@@ -36,6 +36,9 @@ wire_enums! {
         Tool,
         /// A helper agent whose role (a repository role file without a set permission) is held read-only in an unattended run.
         RoleCap,
+        /// The person's Chrome or the Agent terminal (`policy::computer`): an origin, a terminal session, a script in a page, a file upload.
+        /// Never lifted by "allow everything for this session"; a grant of this kind is made only by the answer on a computer card.
+        Computer,
     }
 }
 
@@ -185,7 +188,27 @@ pub const CLASSIFICATION: &[RuleClass] = &[
     confirm("fs.protected-arg", "a lockfile inside a folder of the run restored with `git checkout` or `git restore`", "it returns the committed file"),
     confirm("fs.outside-jail", "a file tool's write outside the run's folders, where a card can be raised", "the person chooses the folder on the card; protected and persistence places are refused before this rule"),
     confirm("cli.prompt-denied", "a prompt of the Claude CLI that Automatic and Bypass cannot answer", "the command is still judged by every other rule here; the CLI's text heuristics (braces with quotes, `cd` with a redirect, parser limits) are about its own matching"),
+    confirm("chrome.origin", "an origin the person has not allowed yet in this run (Chrome)", "the card names the exact origin; the agent acts with the person's own sign-ins there"),
+    confirm("chrome.sensitive-category", "a banking, payment, government, cloud-console, mail or chat site, or one the person added", "what is on the page goes to the model provider; once per call, never covered by a run-wide yes, asked in Bypass too"),
+    confirm("chrome.unknown-origin", "a call whose page the IDE cannot name", "once per call, asked in Bypass too"),
+    confirm("chrome.js", "a script run inside a page", "the card shows the whole code and what a scan found; once per call"),
+    confirm("chrome.file-upload", "a file that is neither protected nor secret, sent to a page", "the card names the file and the page; once per call, asked in Bypass too"),
+    confirm("chrome.network-read", "the network log of a page", "headers and bodies can hold tokens; once per call"),
+    confirm("chrome.record", "a recording of the browser", "everything visible is captured; once per call, asked in Bypass too"),
+    confirm("chrome.batch", "a batch that cannot be split into single actions", "once per call"),
+    confirm("term.session", "the first use of the Agent terminal in a run", "the card names the tab and the folder"),
     // ---- tier 1: never overridable ----
+    never("computer.off", "the run's switch for that surface (or the extras toggle) is off"),
+    never("computer.context", "a server run, a sandbox, the phone, a loop script step, a helper agent or an adapter without cards"),
+    never("computer.stale", "the call belongs to an earlier switch-on (Stop, a switch turned off, a mode change, a resume)"),
+    never("computer.unknown-tool", "a tool of these servers the policy does not list"),
+    never("computer.screen.unreachable", "whole-screen control is not available to the SDK path; the names stay refused"),
+    never("chrome.sensitive-origin", "password managers, browser-internal pages, local files, scripts, the Claude sign-in and the IDE's own addresses"),
+    never("chrome.password-field", "a password, one-time code or card field is never filled in"),
+    never("chrome.form-value", "a form value that names a git write, a secret or an IDE path"),
+    never("chrome.file-upload", "a protected or secret file, or a folder, sent to a page"),
+    never("term.control", "control characters, several lines or more than 4 KiB typed into the terminal"),
+    never("term.interactive", "typing into a program that is not an idle shell"),
     never("read.never-read", "everything else (every shell command that names a secret file, scripts and inline code included, and Glob and LS): credential folders and stores of other tools (~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, ~/.azure, ~/.op, ~/.config/gh, Library/Keychains), history files, .npmrc/.netrc/.git-credentials, private keys by name (id_rsa*, id_ed25519*), ~/.claude secrets and transcripts, the IDE state directory, wrangler credentials, tunnel and MCP temp folders, and any secret outside the run's folders"),
     never("fs.protected", "everything else: `.git`, `.husky`, `.claude`, refs/intely, a lockfile written or edited by hand (it can swap a dependency source: package managers write it), the IDE state and settings, code of enabled MCP servers, persistence places"),
     never("fs.protected-arg", "a shell command that names a protected path, `.env` files included (the file tools are the only question; the reason tells the agent to use them)"),
@@ -325,10 +348,11 @@ mod tests {
             include_str!("hardstop/scripts.rs"),
             include_str!("hardstop/protected_args.rs"),
             include_str!("hardstop/vars.rs"),
+            include_str!("computer.rs"),
         ];
         let mut found = std::collections::BTreeSet::new();
         for src in sources {
-            for call in ["hard_stop(\"", "stop(\"", "cf_stop(\"", "stop_confirmable(\"", "hard_stop_offer(eff, \""] {
+            for call in ["hard_stop(\"", "stop(\"", "cf_stop(\"", "stop_confirmable(\"", "hard_stop_offer(eff, \"", "computer_stop(\"", "cx.card(\""] {
                 for part in src.split(call).skip(1) {
                     if let Some(id) = part.split('"').next() {
                         // (the test module of this very file is not among the sources)
@@ -350,11 +374,14 @@ mod tests {
 
     #[test]
     fn a_tier_two_variant_always_has_a_tier_one_row_of_the_same_rule() {
+        // The rules of `policy::computer` are cards through and through: their tier-1 neighbours are rules of their own (`chrome.sensitive-origin`,
+        // `computer.*`, `term.control`, ...), so they have no tier-1 row under the same id. Anything else keeps the invariant.
+        const ONLY_CARD: &[&str] = &["chrome.origin", "chrome.sensitive-category", "chrome.unknown-origin", "chrome.js", "chrome.network-read", "chrome.record", "chrome.batch", "term.session"];
         for r in CLASSIFICATION.iter().filter(|r| r.tier == Tier::Confirm) {
             assert!(r.variant.is_some());
             let has_never = CLASSIFICATION.iter().any(|o| o.rule == r.rule && o.tier == Tier::Never && o.variant.is_none());
             // (cli.prompt-denied keeps its tier-1 part in `cli_reason_confirmable`)
-            assert!(has_never || r.rule == "cli.prompt-denied", "{}", r.rule);
+            assert!(has_never || r.rule == "cli.prompt-denied" || ONLY_CARD.contains(&r.rule), "{}", r.rule);
         }
     }
 

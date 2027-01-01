@@ -669,6 +669,16 @@
       "path": "site/src/content/hu.mjs",
       "rule": "email-address",
       "reason": "placeholder address in the Hungarian example text of the website's contact form (an example, not a contact point)"
+    },
+    {
+      "path": "crates/agent_core/tests/computer_policy.rs",
+      "rule": "url-credentials",
+      "reason": "fake user:pw userinfo on a password-manager URL, proving the computer-use policy refuses it even with credentials in the address"
+    },
+    {
+      "path": "crates/agent_core/tests/computer_policy.rs",
+      "rule": "email-address",
+      "reason": "fake user:pw userinfo on a password-manager URL, proving the computer-use policy refuses it even with credentials in the address"
     }
   ]
 }

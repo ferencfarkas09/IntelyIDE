@@ -303,11 +303,27 @@ pub struct Run {
     /// Until then the run counts as busy although its events do not say so yet: its session is being opened, or a message is on its way
     /// (the turn opens only when the sidecar's first event for it arrives). Keeps a run that is coming back from being taken for an idle one.
     pub busy_until: Option<std::time::Instant>,
+    /// What the person switched on for this run's Chrome and Agent terminal. Memory only (never in `Meta`, never on disk): a restarted app
+    /// starts with everything off. The live switches the session was opened with are in `ctx.computer`.
+    pub computer: ComputerRun,
+}
+
+/// The person's per-run choice (see [`Run::computer`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ComputerRun {
+    pub chrome: bool,
+    pub terminal: bool,
+    /// The host itself is restarting the session to apply a change of the switches: the next open keeps `chrome` and `terminal`. Every other
+    /// open (a resume after Stop, the idle reaper, an app start) begins with both off.
+    pub keep: bool,
+    /// A revoke happened while the live session still holds the Chrome flag or the terminal server: it is restarted without them at the
+    /// next idle point (until then the epoch makes every call refused).
+    pub restart: bool,
 }
 
 impl Run {
     pub fn new(meta: Meta, state: RunState, ctx: PolicyContext, quiet: bool) -> Self {
-        Self { meta, state, ctx, live: None, cancel: None, muted: false, quiet, mode_busy: false, mcp_ids: BTreeMap::new(), mcp_secret: BTreeSet::new(), rules_epoch: 0, peer_once: BTreeSet::new(), card_epoch: BTreeMap::new(), remote_fs: None, busy_until: None }
+        Self { meta, state, ctx, live: None, cancel: None, muted: false, quiet, mode_busy: false, mcp_ids: BTreeMap::new(), mcp_secret: BTreeSet::new(), rules_epoch: 0, peer_once: BTreeSet::new(), card_epoch: BTreeMap::new(), remote_fs: None, busy_until: None, computer: ComputerRun::default() }
     }
 
     /// Forgets everything that belongs to one session and only to it: the in-memory session allows (D10, never persisted) and the MCP
@@ -332,13 +348,41 @@ impl Run {
         self.ctx.saved.clear();
         self.ctx.saved_by_role.clear();
         self.ctx.stop_grants.clear();
+        // the session this epoch belonged to is gone: its calls (and any answer to one of its cards) are stale from now on
+        self.ctx.computer.chrome = false;
+        self.ctx.computer.terminal = false;
+        self.ctx.computer.all_chrome = false;
+        self.ctx.computer.all_terminal = false;
+        self.ctx.computer.epoch = self.ctx.computer.epoch.wrapping_add(1);
         std::mem::replace(&mut self.ctx.accept_all, false)
+    }
+
+    /// The person's switches go off and everything they allowed of the browser and the terminal ends: Stop, a mode change, the chip's
+    /// turn-off. The epoch moves first, so every call and every answer of the old state is refused from this moment. Returns whether
+    /// anything was on (the host then tells the window and restarts the session at the next idle point).
+    pub fn computer_revoke(&mut self) -> bool {
+        let was = self.computer.chrome || self.computer.terminal || self.ctx.computer.chrome || self.ctx.computer.terminal;
+        let had_session_part = self.ctx.computer.chrome || self.ctx.computer.terminal;
+        self.computer.chrome = false;
+        self.computer.terminal = false;
+        self.computer.keep = false;
+        self.ctx.computer.chrome = false;
+        self.ctx.computer.terminal = false;
+        self.ctx.computer.all_chrome = false;
+        self.ctx.computer.all_terminal = false;
+        self.ctx.computer.epoch = self.ctx.computer.epoch.wrapping_add(1);
+        self.ctx.stop_grants.retain(|g| g.kind != intely_agent_core::policy::confirm::ConfirmKind::Computer);
+        if had_session_part && self.live.is_some() {
+            self.computer.restart = true;
+        }
+        was
     }
 
     /// Stop (soft or hard) and the revoke on the run header end what the person allowed for the session: the "once", "like this" and "for
     /// this run" grants, the saved allows of the cards and "Allow everything". A plain follow-up message keeps them. Returns whether "Allow
     /// everything" was on (the host then tells the window that it is off).
     pub fn clear_session_grants(&mut self) -> bool {
+        self.computer_revoke();
         self.ctx.stop_grants.clear();
         self.ctx.saved.clear();
         self.ctx.saved_by_role.clear();

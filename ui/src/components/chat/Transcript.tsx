@@ -11,6 +11,7 @@ import { CONTINUE_TEXT, ErrorCard, PermissionCard, PlanCard, QuestionCard, REVEA
 import { PlanApprovalCard } from "./PlanApprovalCard";
 import { estimateRow } from "./rowSize";
 import { Markdown } from "./Markdown";
+import { TranscriptRun } from "./PluginRefusal";
 import { ToolCard } from "./Tools";
 import { NoteRow, noteFailure } from "./Notes";
 import { AgentAvatar, CopyButton, MessageMeta, clock } from "./Bubbles";
@@ -64,7 +65,7 @@ function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; o
       when={isExitPlan(p.intent)}
       fallback={<PermissionCard item={p} delegates={agentView(props.agentId)?.delegates} runTitle={(id) => agentRow(id)?.title} onAnswer={(d, extra) => void answerPermission(props.agentId, p.reqId, d, extra).catch(() => {})} />}
     >
-      <PlanApprovalCard item={p} mcp={agentRow(props.agentId)?.mcp} onAnswer={(d, extra) => void answerPermission(props.agentId, p.reqId, d, extra).catch(() => {})} />
+      <PlanApprovalCard item={p} agentId={props.agentId} mcp={agentRow(props.agentId)?.mcp} onAnswer={(d, extra) => void answerPermission(props.agentId, p.reqId, d, extra).catch(() => {})} />
     </Show>
   );
   /** A member of an activity group that is not a call or a thought: a settled request, drawn as its resolved line. */
@@ -417,7 +418,9 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
                     {(row) => (
                       <div class="transcript__row" data-index={index()} ref={(el) => queueMicrotask(() => virt.measureElement(el))} style={{ transform: `translateY(${startOf(index())}px)` }}>
                         <div class="transcript__col">
-                          <RowView agentId={props.agentId} row={row()} prev={rows()[index() - 1]} open={openState} live={props.view.turnActive && row().key === lastRowKey()} speaker={speaker()} lastErrorKey={lastError()} lastTurnKey={lastRowKey()} canRetry={idle() && !props.readOnly} retryText={retryText()} readOnly={props.readOnly} who={props.who} />
+                          <TranscriptRun.Provider value={() => (props.readOnly ? undefined : props.agentId)}>
+                            <RowView agentId={props.agentId} row={row()} prev={rows()[index() - 1]} open={openState} live={props.view.turnActive && row().key === lastRowKey()} speaker={speaker()} lastErrorKey={lastError()} lastTurnKey={lastRowKey()} canRetry={idle() && !props.readOnly} retryText={retryText()} readOnly={props.readOnly} who={props.who} />
+                          </TranscriptRun.Provider>
                         </div>
                       </div>
                     )}

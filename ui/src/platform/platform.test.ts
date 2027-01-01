@@ -10,6 +10,7 @@ describe("platform", () => {
     expect(detectPlatform({ userAgentData: { platform: "Windows" } })).toBe("windows");
     expect(detectPlatform({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" })).toBe("linux");
     expect(detectPlatform({})).toBe("linux");
+    expect(detectPlatform({ platform: "", userAgent: "Mozilla/5.0 (darwin) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/30.1.3" })).toBe("linux");
   });
 
   it("writes data-platform on <html> and reads it back", () => {

@@ -1,9 +1,11 @@
 import { lazy } from "solid-js";
 import { Bot } from "../../ui-kit";
 import { t } from "../../i18n";
+import { registerOverlay } from "../../platform/overlay";
 import { registerSettingsSection } from "../../platform/settings";
 
 export function register(): void {
+  registerOverlay({ id: "sdk-watch", component: lazy(() => import("./SdkWatcher")) });
   registerSettingsSection({
     id: "providers",
     order: 40,

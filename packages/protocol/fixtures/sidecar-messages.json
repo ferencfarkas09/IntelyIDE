@@ -584,6 +584,35 @@
   },
   {
     "body": {
+      "agentId": "a1",
+      "epoch": 3,
+      "text": "ls -la"
+    },
+    "id": 71,
+    "type": "terminal/run",
+    "v": 1
+  },
+  {
+    "body": {
+      "agentId": "a1",
+      "epoch": 3,
+      "lines": 60
+    },
+    "id": 72,
+    "type": "terminal/read",
+    "v": 1
+  },
+  {
+    "body": {
+      "agentId": "a1",
+      "epoch": 3
+    },
+    "id": 73,
+    "type": "terminal/interrupt",
+    "v": 1
+  },
+  {
+    "body": {
       "ok": true,
       "servers": [
         {

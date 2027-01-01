@@ -89,6 +89,10 @@ export interface Ipc extends IpcNamespaces {
   agentInterrupt(agentId: string): Promise<void>;
   /** The revoke on the run header: "Allow everything for this session" ends now. Resolves `true` when it was on. */
   agentRevokeAcceptAll(agentId: string): Promise<boolean>;
+  /** "Let this run use: Chrome / Terminal" (a click on this computer): turns one surface on or off for the run. Off is a revoke (the host first, then the session restarts). */
+  agentComputerSet(agentId: string, surface: "chrome" | "terminal", on: boolean): Promise<{ chrome: boolean; terminal: boolean; epoch: number }>;
+  /** The chip's "Stop computer use": every surface off. */
+  agentComputerRevoke(agentId: string): Promise<{ chrome: boolean; terminal: boolean; epoch: number }>;
   /**
    * Adds a note to the turn that is running: for the subagent started by the `Agent` call `parentToolId`, or for the lead when it is absent.
    * The agent reads it with its next tool call; `note` events report queued, delivered or dropped. Resolves with the note id; rejects with

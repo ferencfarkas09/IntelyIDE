@@ -10,6 +10,6 @@ elif ! cargo deny --version >/dev/null 2>&1; then
 elif [ "${CI:-}" = "true" ]; then
   step "cargo deny check" cargo deny --locked check
 else
-  step "cargo deny check" cargo deny --locked check --disable-fetch
+  step "cargo deny check" cargo deny --locked --offline check
 fi
 finish

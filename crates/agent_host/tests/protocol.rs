@@ -55,7 +55,7 @@ fn a_dropped_policy_reply_leaves_the_sidecar_without_an_answer_to_time_out_on() 
     let host = run_fake(cfg, &repo, &out);
     let r = wait_file(&out, 30);
     for k in ["hardStop", "absoluteGit", "unknownAgent", "garbage", "secondHardStop"] {
-        assert_eq!(r[k]["timeout"], true, "{k}: the host never answered, the sidecar's own 2 s timeout is what denies");
+        assert_eq!(r[k]["timeout"], true, "{k}: the host never answered, the sidecar's own 5 s timeout is what denies");
     }
     host.shutdown();
 }

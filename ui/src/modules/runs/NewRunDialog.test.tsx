@@ -13,6 +13,7 @@ import { resetNewRunSlots } from "../../platform/newRunSlots";
 import { installDomStubs } from "../../store/testing-u2";
 import { chordLabel, isMac } from "../../platform/keymap";
 import { loadWorkspace } from "../../store/workspace";
+import { setComputerEnabled } from "../computer/toggle";
 import { setPresetsEnabled } from "../presets/toggle";
 import { NewRunDialog } from "./NewRunDialog";
 import { setNewRunOpen } from "./state";
@@ -586,6 +587,40 @@ describe("<NewRunDialog> run picker", () => {
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect((spy.mock.calls[0][0] as Record<string, unknown>).model).toBeUndefined();
     await waitFor(async () => expect((await ipc.settings.get("runs")).lastPicks).toEqual({}), { timeout: 3000 });
+  });
+
+  it("offers Chrome as at the last start with the same repositories, never the terminal, and forgets it when it is switched off", async () => {
+    setComputerEnabled(true);
+    try {
+      await ipc.settings.set("runs", { chromeRepos: null });
+      const spy = vi.spyOn(ipc, "agentStart");
+      const chrome = (d: ReturnType<typeof within>) => d.getByRole("switch", { name: /^Chrome/ }) as HTMLInputElement;
+      const terminal = (d: ReturnType<typeof within>) => d.getByRole("switch", { name: /^(Agent )?[Tt]erminal/ }) as HTMLInputElement;
+      const isOn = (el: HTMLInputElement) => el.checked || el.getAttribute("aria-checked") === "true";
+      const first = await open();
+      await waitFor(() => expect(chrome(first)).toBeTruthy());
+      expect(isOn(chrome(first))).toBe(false);
+      fireEvent.click(chrome(first));
+      fireEvent.click(terminal(first));
+      await ready(first);
+      fireEvent.click(first.getByRole("button", { name: "Start run" }));
+      await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+      const sent = spy.mock.calls[0][0] as { repoIds: string[]; computer?: unknown };
+      expect(sent.computer).toEqual({ chrome: true, terminal: true });
+      await waitFor(async () => expect((await ipc.settings.get("runs")).chromeRepos).toEqual(sent.repoIds));
+      cleanup();
+      const second = await open();
+      await waitFor(() => expect(isOn(chrome(second))).toBe(true));
+      expect(isOn(terminal(second))).toBe(false);
+      fireEvent.click(chrome(second));
+      await ready(second);
+      fireEvent.click(second.getByRole("button", { name: "Start run" }));
+      await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+      expect(spy.mock.calls[1][0]).not.toHaveProperty("computer");
+      await waitFor(async () => expect((await ipc.settings.get("runs")).chromeRepos).toEqual([]));
+    } finally {
+      setComputerEnabled(false);
+    }
   });
 
   it("offers no ultracode for Auto, and blocks Start on a typed id that is not a Claude model", async () => {

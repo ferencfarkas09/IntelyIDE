@@ -85,13 +85,18 @@ pub struct ToolIntent {
     #[serde(default)]
     #[cfg_attr(feature = "specta", specta(skip))]
     pub args_unjudgeable: bool,
+    /// A call of the computer surfaces (Chrome, the Agent terminal): the facts the sidecar knows about it (see `policy::computer`). Skipped when
+    /// absent, so every other intent is byte-identical to what it was.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub computer: Option<super::computer::ComputerCall>,
     pub summary: String,
 }
 
 impl serde::Serialize for ToolIntent {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let present = [self.actor.is_some(), self.isolation.is_some(), self.subagent_flags.is_some(), self.workflow_check.is_some(), self.args_unjudgeable].iter().filter(|p| **p).count();
+        let present = [self.actor.is_some(), self.isolation.is_some(), self.subagent_flags.is_some(), self.workflow_check.is_some(), self.args_unjudgeable, self.computer.is_some()].iter().filter(|p| **p).count();
         let mut st = serializer.serialize_struct("ToolIntent", 11 + present)?;
         st.serialize_field("class", &self.class)?;
         st.serialize_field("tool", &self.tool)?;
@@ -117,6 +122,9 @@ impl serde::Serialize for ToolIntent {
         }
         if self.args_unjudgeable {
             st.serialize_field("argsUnjudgeable", &true)?;
+        }
+        if let Some(c) = &self.computer {
+            st.serialize_field("computer", c)?;
         }
         st.serialize_field("summary", &self.summary)?;
         st.end()
@@ -185,6 +193,7 @@ impl ToolIntent {
             workflow_check: None,
             args: Vec::new(),
             args_unjudgeable: false,
+            computer: None,
             summary: summary.into(),
         }
     }

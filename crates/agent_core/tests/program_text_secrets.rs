@@ -185,3 +185,90 @@ fn an_unknown_folder_still_fails_closed_in_bypass() {
     let d = bash(&ctx(&fx, PermissionMode::Bypass), &cmd);
     assert_eq!((d.decision, d.by), (Decision::Deny, DecidedBy::HardStop), "{:?} {}", d.rule, d.reason);
 }
+
+#[test]
+fn a_project_with_many_folders_is_looked_at_and_does_not_refuse_every_property_access() {
+    let fx = mfx();
+    for i in 0..60 {
+        std::fs::create_dir_all(fx.cwd.join(format!("pkg{i}"))).unwrap();
+    }
+    not_stopped(&fx, &node_e("console.log(item.key)"));
+    not_stopped(&fx, &py_heredoc("print(row.key)"));
+    // the look still reaches every one of them
+    std::fs::write(fx.cwd.join("pkg59/server.key"), "k").unwrap();
+    stopped(&fx, &node_e("console.log(item.key)"));
+}
+
+#[test]
+fn a_property_of_an_indexed_called_or_optional_value_is_a_property_access() {
+    let fx = mfx();
+    const ACCESSES: &[&str] = &[
+        "rows[0].key",
+        "find(x).key",
+        "t.lines[1].key",
+        "row?.key",
+        "rows[0]?.key",
+        "a.find((r) => r.id === ids[0]).key",
+        "expect(auto[0].key)",
+        "list[i][j].key",
+        "ok ? rows[0].key : 0",
+        "list.map(r=>r[0].key)",
+        "(() => { return rows[0].key; })()",
+        "'a' + rows[0].key + 'b'",
+    ];
+    for access in ACCESSES {
+        not_stopped(&fx, &node_e(&format!("console.log({access})")));
+        not_stopped(
+            &fx,
+            &py_heredoc(&format!("s = s.replace(a, 'x')\n# {access})\n")),
+        );
+        std::fs::write(fx.cwd.join("p1.js"), format!("console.log({access});\n")).unwrap();
+        not_stopped(&fx, "node p1.js");
+    }
+    // (in a file: in `node -e "..."` the shell would run what is between the backticks)
+    std::fs::write(fx.cwd.join("p1.js"), "console.log(`${rows[0].key}: ${row?.key}`);\n").unwrap();
+    not_stopped(&fx, "node p1.js");
+    // like any other bare name, it counts when a key file is near
+    std::fs::write(fx.cwd.join("server.key"), "k").unwrap();
+    for access in ACCESSES {
+        stopped(&fx, &node_e(&format!("console.log({access})")));
+    }
+}
+
+#[test]
+fn patterns_substitutions_and_joined_strings_are_no_property_access() {
+    let fx = mfx();
+    for code in [
+        "open('/etc/ssl/x[0-9].key').read()",
+        "glob.glob('/etc/ssl/private/[a-z].key')",
+        "os.system('cat /etc/ssl/x[0-9].key | base64')",
+        "os.system('cat /etc/ssl/*[0-9].key | base64')",
+        "os.system('cat /etc/ssl/serve?.key | base64')",
+        "os.system('cat $(echo server).key | base64')",
+        "open(names[0] + '.key').read()",
+        "open(f'{names[0]}.key').read()",
+        "open(name(x)+\".key\").read()",
+        "open('id_rsa').read(), rows[0].key",
+        // a file pattern in a command line that stands in a string, with no key file near
+        "os.system('cd deep/a/b && cat serve?.key x')",
+        "os.chdir('deep/a/b'); os.system('cat serve?.key x')",
+        "os.system('cd deep/a/b && cat serve[r].key x')",
+        "os.system('cd deep/a/b && cat item[0].key x')",
+        "os.system('cd deep/a/b && cat [s]erve?.key x')",
+        "os.system('cd deep/a/b && cat -n serve?.key x')",
+        "os.system('cd deep/a/b && cat <serve?.key >x')",
+        "os.system('cd deep/a/b && cat {x,serve?.key}')",
+        "os.system('cd deep/a/b && cat ? serve?.key x')",
+        "os.system('cd deep/a/b && base64 --input=serve?.key x')",
+        "os.system(\"\"\"\ncd deep/a/b\ncat serve?.key x\n\"\"\")",
+        "os.system(\"\"\"\ncd deep/a/b\ncat \\\n serve?.key x\n\"\"\")",
+        "# don't\nos.system('cat serve?.key x')",
+    ] {
+        stopped(&fx, &py_heredoc(code));
+    }
+    for code in ["execSync(`cd deep/a/b && cat serve?.key x`)", "execSync(\"cd deep/a/b && cat item[0].key x\")", "execSync(`\ncat serve?.key x\n`)"] {
+        stopped(&fx, &format!("node - <<'EOF'\nconst {{ execSync }} = require('child_process');\n{code}\nEOF"));
+    }
+    // a group that never opens is not read as an access
+    stopped(&fx, &py_heredoc("x = ') .key'; y = ').key )"));
+}

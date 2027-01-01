@@ -1,4 +1,5 @@
-import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { createSignal, For, lazy, Match, onCleanup, Show, Suspense, Switch, useContext } from "solid-js";
+import { agentRow } from "../../store/agents";
 import type { ConfirmOffer, LikePattern } from "../../store/agent-types";
 import type { ErrorItem, PermissionItem, PlanCardItem, QuestionItem, ThinkingItem, TurnItem } from "../../store/agent-reducer";
 import { thoughtSeconds } from "../../store/toolGroups";
@@ -6,6 +7,7 @@ import type { DelegateInfo, PermissionDecision, QuestionAnswer, SessionAllowKind
 import { Badge, Ban, Brain, Button, Check, ChevronRight, CircleAlert, CircleQuestionMark, Icon, Input, ListChecks, ShieldAlert, ShieldCheck, Spinner, TriangleAlert } from "../../ui-kit";
 import { t, type MessageKey } from "../../i18n";
 import { errorWording, intentActor, RISK } from "./format";
+import { TranscriptRun } from "./PluginRefusal";
 import { isRoleRule, refusalHeadline } from "./refusal";
 import { MODE_META, modeErrorText } from "./modes";
 import "./modes.css";
@@ -472,6 +474,7 @@ export const stopWhat = (c: ConfirmOffer): string => {
       return c.scope;
     case "command":
     case "tool":
+    case "computer":
       return afterRule(c.scope);
     case "roleCap":
       return c.role ?? "";
@@ -479,10 +482,10 @@ export const stopWhat = (c: ConfirmOffer): string => {
       return lastSegment(c.scope);
   }
 };
-const STOP_VERB = { secretFile: "read", secretEdit: "edit", cliPrompt: "cli", command: "cmd", tool: "tool", roleCap: "role" } as const satisfies Record<ConfirmOffer["kind"], string>;
+const STOP_VERB = { secretFile: "read", secretEdit: "edit", cliPrompt: "cli", command: "cmd", tool: "tool", roleCap: "role", computer: "computer" } as const satisfies Record<ConfirmOffer["kind"], string>;
 const stopVerb = (c: ConfirmOffer) => STOP_VERB[c.kind];
 /** The kinds of "ask more, block less": a refusal of a rule, not a secret file or a CLI prompt. */
-export const isAskableKind = (k: ConfirmOffer["kind"]): boolean => k === "command" || k === "tool" || k === "roleCap";
+export const isAskableKind = (k: ConfirmOffer["kind"]): boolean => k === "command" || k === "tool" || k === "roleCap" || k === "computer";
 
 /** Why a refusal of this rule is put to the person: one sentence per family of rules. */
 export function ruleFamily(rule: string): "outside" | "network" | "unjudgeable" | "destructive" | "env" | "lockfile" | "tool" | "unknownTool" | "subagent" | "role" {
@@ -634,7 +637,7 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
     return command() ?? (run ? t("peer.card.ask", { run }) : summary());
   };
   const stopLabel = (d: "deny" | "allowOnce" | "allowRun" | "allowEverything", c: ConfirmOffer) =>
-    d === "deny" ? t("stops.deny") : d === "allowOnce" ? t("stops.once") : d === "allowEverything" ? t("modes.allowEverything") : isAskableKind(c.kind) ? t("stops.run.like") : t(`stops.run.${c.kind}` as MessageKey);
+    d === "deny" ? t("stops.deny") : d === "allowOnce" ? t("stops.once") : d === "allowEverything" ? (c.kind === "computer" ? t("computer.card.everything") : t("modes.allowEverything")) : isAskableKind(c.kind) ? t("stops.run.like") : t(`stops.run.${c.kind}` as MessageKey);
   const confirmId = () => `perm-confirm-${props.item.reqId}`;
   return (
     <Show
@@ -840,8 +843,8 @@ export function PermissionCard(props: { item: PermissionItem; onAnswer: (decisio
                         class={d === "deny" ? "perm__deny" : undefined}
                         data-primary={d === "deny" ? "" : undefined}
                         data-testid={d === "allowRun" ? "stop-run" : d === "allowEverything" ? "perm-all" : undefined}
-                        title={d === "deny" ? t("stops.denyTip") : d === "allowEverything" ? t("modes.allowEverythingTip") : undefined}
-                        onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || (d === "deny" ? denyStop() : d === "allowOnce" ? answer("allowOnce") : d === "allowEverything" ? toStep("all") : askRun())}
+                        title={d === "deny" ? t("stops.denyTip") : d === "allowEverything" ? (stop()?.kind === "computer" ? t("computer.card.everythingTip") : t("modes.allowEverythingTip")) : undefined}
+                        onClick={(e: MouseEvent) => keyClickTooSoon(card, e) || (d === "deny" ? denyStop() : d === "allowOnce" ? answer("allowOnce") : d === "allowEverything" ? (stop()?.kind === "computer" ? answer("allowEverything") : toStep("all")) : askRun())}
                       >
                         {stopLabel(d, c())}
                       </Button>
@@ -1041,7 +1044,16 @@ export function ThinkingBlock(props: { item: ThinkingItem }) {
   );
 }
 
+/** The typed SDK errors of the sidecar (`sidecar/src/sdk.ts`), which start the message. */
+const SDK_ERROR = /\bsdk_(missing|incompatible|unverified|broken): /;
+const SdkInstall = lazy(() => import("../../modules/providers/SdkInstall").then((m) => ({ default: m.SdkInstall })));
+
 export function ErrorCard(props: { item: ErrorItem; canRetry: boolean; onRetry: () => void }) {
+  const run = useContext(TranscriptRun);
+  const here = () => {
+    const id = run();
+    return id !== undefined && !agentRow(id)?.location;
+  };
   const wording = () => errorWording(props.item.class, props.item.message);
   return (
     <div class="banner" data-tone="danger" role="alert">
@@ -1049,6 +1061,12 @@ export function ErrorCard(props: { item: ErrorItem; canRetry: boolean; onRetry: 
       <div class="banner__text">
         <div class="banner__title">{wording().title}</div>
         <div class="banner__hint ui-selectable">{wording().hint}</div>
+        {/* the run could not start because of the SDK on this computer: the way out is right here, not in a terminal */}
+        <Show when={SDK_ERROR.test(props.item.message) && here()}>
+          <Suspense>
+            <SdkInstall />
+          </Suspense>
+        </Show>
       </div>
       <Show when={props.canRetry && props.item.retryable}>
         <Button size="sm" variant="secondary" onClick={props.onRetry}>

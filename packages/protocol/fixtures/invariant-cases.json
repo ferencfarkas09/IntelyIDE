@@ -295,6 +295,7 @@
       {
         "acceptAll": false,
         "agentId": "a1",
+        "computer": null,
         "kind": "permission.grants",
         "provider": "claude",
         "raw": null,

@@ -59,7 +59,7 @@ fn env_flag(name: &str) -> bool {
 }
 
 /// Where the bundled sidecar lives: an explicit override, the app's resources, or (dev builds) the repo checkout.
-fn sidecar_js() -> PathBuf {
+pub(crate) fn sidecar_js() -> PathBuf {
     if let Some(p) = std::env::var_os("INTELY_SIDECAR") {
         return PathBuf::from(p);
     }
@@ -82,7 +82,7 @@ fn bundled_sidecar(exe_dir: &std::path::Path, windows: bool) -> PathBuf {
 }
 
 /// Variables from the process that every agent environment starts from; the login shell overlays them.
-fn process_basics() -> HashMap<String, String> {
+pub(crate) fn process_basics() -> HashMap<String, String> {
     std::env::vars().filter(|(k, _)| matches!(k.as_str(), "PATH" | "HOME" | "USER" | "LANG" | "NVM_DIR") || k.starts_with("LC_")).collect()
 }
 
@@ -153,6 +153,19 @@ impl AgentSlot {
             // runs at once, writers per repository and the memory of the runs come from the `agents` settings at every admission
             let limits_store = store.clone();
             cfg.limits = Some(intely_agent_host::limits_supplier(move || limits_store.get("agents").unwrap_or_default()));
+            // Settings > Computer use (the extras toggle `computer.use`, default OFF, and the person's own additions to the sensitive list):
+            // read at every decision, so turning it off reaches a run that is already working. The preview proxy and the remote gateway ports
+            // are tier-1 origins for the agent's browser. The Agent terminal tab (`cfg.terminal`) is not wired in this build yet: the host then
+            // refuses the Terminal switch with `terminalUnavailable`.
+            let extras_store = store.clone();
+            cfg.computer = Some(Arc::new(move || {
+                let extras = extras_store.get("extras").unwrap_or_default();
+                intely_agent_host::config::ComputerSettings {
+                    enabled: extras.get("computer.use").and_then(|v| v.as_bool()) == Some(true),
+                    sensitive_extra: extras.get("computer.sensitive").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|h| h.as_str().map(str::to_string)).take(200).collect()).unwrap_or_default(),
+                    ide_hosts: Vec::new(),
+                }
+            }));
             cfg.agent_defaults = Some(defaults_supplier(store));
         }
         // MCP servers a run selects: resolved (secrets included) only when a session opens; absent in a build without the module
@@ -492,6 +505,28 @@ pub async fn agent_interrupt(agents: State<'_, AgentSlot>, agent_id: String) -> 
 pub async fn agent_revoke_accept_all(agents: State<'_, AgentSlot>, agent_id: String) -> Res<bool> {
     let host = agents.host.clone();
     blocking(move || host.revoke_accept_all(&agent_id)).await
+}
+
+/// "Let this run use: Chrome / Terminal": one surface on or off for the run. Only a click in the main window of the IDE on this computer counts
+/// (the host answers `answerOnComputer` to any other); turning one off is a revoke (the host's epoch first, then the session restarts without it).
+#[tauri::command]
+pub async fn agent_computer_set(window: tauri::WebviewWindow, agents: State<'_, AgentSlot>, agent_id: String, surface: String, on: bool) -> Res<intely_agent_core::events::types::ComputerView> {
+    let host = agents.host.clone();
+    let on_computer = window.label() == "main";
+    let surface = match surface.as_str() {
+        "chrome" => intely_agent_core::policy::computer::Surface::Chrome,
+        "terminal" => intely_agent_core::policy::computer::Surface::Terminal,
+        // (the screen has no switch: it is a documented gap)
+        _ => intely_agent_core::policy::computer::Surface::Screen,
+    };
+    blocking(move || host.set_computer(&agent_id, surface, on, on_computer)).await
+}
+
+/// The chip's "Stop computer use": every surface off, host side first.
+#[tauri::command]
+pub async fn agent_computer_revoke(agents: State<'_, AgentSlot>, agent_id: String) -> Res<intely_agent_core::events::types::ComputerView> {
+    let host = agents.host.clone();
+    blocking(move || host.revoke_computer(&agent_id)).await
 }
 
 /// A click on a permission card. A card of a confirmable stop is lifted only by a click in the IDE's MAIN window: any other window (the

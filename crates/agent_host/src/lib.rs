@@ -7,6 +7,7 @@ pub mod host;
 pub mod remote;
 pub mod roles;
 pub mod run;
+pub mod sdk_setup;
 pub mod sidecar;
 
 pub use config::{automatic_memory_budget, limits_from_settings, limits_supplier, scrub_env, AcpMock, AgentDefaults, DefaultsSupplier, UserMemorySupplier, EnvSupplier, HostConfig, LaunchSupplier, PolicyFault, ProviderLaunch, RoleResolver, VersionSupplier};

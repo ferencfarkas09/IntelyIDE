@@ -73,6 +73,35 @@ function titleFor(repoId: string | undefined, cwd: string): string {
   }
 }
 
+/** How long a new shell may take to show its prompt (and switch bracketed paste on) before the command is left to the clipboard. */
+const PROMPT_WAIT_MS = 4000;
+
+/** A character that could end a paste early and so run what follows it: any control character but a line break and a tab. */
+const hasControl = (text: string) => [...text].some((c) => (c < " " && c !== "\n" && c !== "\t") || (c >= "\x7f" && c <= "\x9f"));
+
+/**
+ * Opens a terminal with `command` at its prompt and does NOT run it: the person reads it and presses Enter. `typed` = it is there. `paste` =
+ * it could not be put there safely (the shell takes no bracketed paste, so a line break would run the first line at once; or the text holds a
+ * control character): the caller offers the clipboard. `undefined` = no terminal.
+ */
+export async function prefillTerminal(opts: { repoId?: string; cwd?: string }, command: string, waitMs = PROMPT_WAIT_MS): Promise<"typed" | "paste" | undefined> {
+  const text = command.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  const id = await openTerminal(opts);
+  if (!id) return undefined;
+  if (hasControl(text)) return "paste";
+  const bracketed = () => views.get(id)?.term.modes?.bracketedPasteMode === true;
+  for (const until = Date.now() + waitMs; !bracketed() && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
+  const safe = bracketed();
+  if (!safe && (/[\n\t]/.test(text) || text.length > 800)) return "paste";
+  try {
+    await ipc.term.write(id, safe ? `\x1b[200~${text.replace(/\n/g, "\r")}\x1b[201~` : text);
+  } catch {
+    return "paste";
+  }
+  views.get(id)?.focus();
+  return "typed";
+}
+
 /** Opens a terminal (in a repo root, or `cwd`), makes it the active one and shows the bottom panel. Resolves to its id, or undefined when it could not start. */
 export async function openTerminal(opts: { repoId?: string; cwd?: string } = {}): Promise<string | undefined> {
   wire();

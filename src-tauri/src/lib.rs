@@ -122,6 +122,8 @@ pub fn run() {
             agents::agent_interrupt,
             agents::agent_answer_permission,
             agents::agent_revoke_accept_all,
+            agents::agent_computer_set,
+            agents::agent_computer_revoke,
             agents::agent_set_permission,
             agents::agent_modes,
             agents::agent_mcp_status,
@@ -237,6 +239,10 @@ pub fn run() {
             modules::settings::providers_set_enabled,
             modules::settings::providers_set_auth_mode,
             modules::settings::providers_doctor,
+            // ==== agent sdk commands (check after an update, plan, confirmed install) ====
+            modules::sdk::sdk_check,
+            modules::sdk::sdk_install_plan,
+            modules::sdk::sdk_install,
             // ==== wave4 providers commands (experimental switch, command confirmation, test run) ====
             modules::providers::providers_experimental_get,
             modules::providers::providers_experimental_set,

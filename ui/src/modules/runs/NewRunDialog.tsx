@@ -42,6 +42,8 @@ import { createComposerAttachments } from "../attachments/composer";
 import { promptWithAttachments, takePendingForNewRun } from "../attachments/newRunPrompt";
 import { effortChoice, isClaudeModelId, modelChoices, pickBlocker, pickRequest, restoredPick, ultracodeOffered, type RunPick } from "../runpicker/logic";
 import { runPickerEnabled } from "../runpicker/toggle";
+import { chromeRemembered, ComputerSwitches, rememberChrome, type ComputerPick } from "../computer/RunSwitches";
+import { computerEnabled } from "../computer/toggle";
 import "./runs.css";
 import "./newrun.css";
 
@@ -94,6 +96,11 @@ export function NewRunDialog() {
   // The run picker: what the provider offers (the live list once the CLI answered), the choice, and the one remembered from the last start.
   const [caps, setCaps] = createSignal<RoleProviderCaps[]>([]);
   const [runPick, setRunPick] = createSignal<RunPick>({});
+  /** "Let this run use: Chrome / Terminal": default off. Chrome follows the last start with the same repositories (`runs.chromeRepos`) until the person touches a switch; the terminal is never remembered. */
+  const [computerPick, setComputerPick] = createSignal<ComputerPick>({});
+  const [computerTouched, setComputerTouched] = createSignal(false);
+  const [chromeRepos, setChromeRepos] = createSignal<unknown>([]);
+  const computerOffered = () => !claudeAuto() && modeProvider() === "claude";
   const [pickTouched, setPickTouched] = createSignal(false);
   // The choice remembered from the last start, per provider and role (Auto included): `runs.lastPicks["claude:developer"]`.
   const [savedPicks, setSavedPicks] = createSignal<Record<string, { lastModel?: unknown; lastEffort?: unknown }>>({});
@@ -137,6 +144,7 @@ export function NewRunDialog() {
     permission: permission(),
     ...(McpRunPicker ? { mcpServers: mcpStartIds(mcpValue(), modeProvider()) } : {}),
     ...(pickSent() ? { pick: pickSent() } : {}),
+    ...(computerPick().chrome || computerPick().terminal ? { computer: computerPick() } : {}),
   });
   const att = createComposerAttachments({ key: "newrun", get label() { return t("attach.promptLabel"); }, provider: () => (mode() === "auto" ? autoProvider() : current()?.provider ?? "claude"), caps: () => "files", root: () => document.querySelector<HTMLElement>(".newrun") ?? undefined, priority: 95, active: newRunOpen });
   const choices = createMemo(() => providerChoices(current(), providers(), runnable(), enforcement()));
@@ -291,6 +299,8 @@ export function NewRunDialog() {
       setMcpValue([]);
       setRunPick({});
       setPickTouched(false);
+      setComputerPick({});
+      setComputerTouched(false);
       setCounts({ [THIS_MAC]: 1 });
       setNumbering(undefined);
       setTeam(undefined);
@@ -299,7 +309,7 @@ export function NewRunDialog() {
       void ipc.settings.get("agents").then((v) => setMacMax(typeof v.maxRuns === "number" && Number.isInteger(v.maxRuns) ? Math.max(1, Math.min(MAC_MAX, v.maxRuns)) : MAC_MAX), () => setMacMax(MAC_MAX));
       void ipc.settings.get("roles").then((v) => setNoticeDone(v.derivationNoticeDone === true), () => {});
       // The mode used last is this dialog's default (Bypass never is); a read failure leaves the initial default.
-      void ipc.settings.get("runs").then((v) => (setLastMode(startMode(v)), setSavedPicks(v.lastPicks && typeof v.lastPicks === "object" ? (v.lastPicks as Record<string, { lastModel?: unknown; lastEffort?: unknown }>) : {})), () => {});
+      void ipc.settings.get("runs").then((v) => (setLastMode(startMode(v)), setChromeRepos(v.chromeRepos), setSavedPicks(v.lastPicks && typeof v.lastPicks === "object" ? (v.lastPicks as Record<string, { lastModel?: unknown; lastEffort?: unknown }>) : {})), () => {});
       // From the backend's cache; nothing is started. A failure leaves the picker with the role's own provider.
       let live = false;
       void Promise.all([ipc.providers.list(), ipc.roles.capabilities(), ipc.providers.enforcement()]).then(
@@ -329,6 +339,10 @@ export function NewRunDialog() {
   createEffect(() => {
     if (!newRunOpen() || pickTouched() || caps().length === 0) return;
     setRunPick(restoredPick(savedPicks()[pickKey()] ?? {}, caps(), modeProvider()));
+  });
+  createEffect(() => {
+    if (!newRunOpen() || computerTouched()) return;
+    setComputerPick(computerEnabled() && chromeRemembered(chromeRepos(), repoIds()) ? { chrome: true } : {});
   });
   createEffect(
     on(modeProvider, (p) => {
@@ -397,6 +411,8 @@ export function NewRunDialog() {
       const { [pickKey()]: _old, ...rest } = savedPicks();
       return lastPick.model || lastPick.effort ? { ...rest, [pickKey()]: { lastModel: lastPick.model ?? null, lastEffort: lastPick.effort ?? null } } : rest;
     })();
+    // Chrome is remembered only when the person touched the switches, and only for a run that was offered them
+    const chromeNext = computerTouched() && computerOffered() && computerEnabled() ? rememberChrome(chromeRepos(), form.repoIds, form.computer?.chrome === true) : undefined;
     const typed = prompt().trim();
     const jobs: RunJob[] = whereShown() ? planRuns(placed(), rows(), team() ?? true) : [{ name: "", index: 1, of: 1 }];
     const numbered = jobs.length > 1 && (numbering() ?? true);
@@ -468,7 +484,7 @@ export function NewRunDialog() {
       const run = started[0];
       if (!revealed && started.length > 1) void selectAgent(run.agentId);
       if (failures.length > 0) toast.error(t("runs.where.someFailed", { count: failures.length }), lines.join("\n"));
-      void ipc.settings.set("runs", { lastMode, ...(lastPicks ? { lastPicks } : {}) }).catch(() => {});
+      void ipc.settings.set("runs", { lastMode, ...(lastPicks ? { lastPicks } : {}), ...(chromeNext ? { chromeRepos: chromeNext } : {}) }).catch(() => {});
       if (wanted && run.provider !== wanted) toast.warn(t("runs.new.otherProvider", { actual: run.provider, wanted }), t("runs.new.otherProviderDesc"));
       if (!revealed) {
         resetForm();
@@ -713,6 +729,7 @@ export function NewRunDialog() {
               disabled={busy()}
             />
           </Show>
+          <ComputerSwitches value={computerPick()} onChange={(next) => (setComputerTouched(true), setComputerPick(next))} offered={computerOffered()} bypass={permission() === "bypass"} disabled={busy()} />
           <Show when={McpRunPicker}>
             <div class="newrun__field newrun__mcp">
               <Dynamic component={McpRunPicker} value={mcpValue()} onChange={setMcpValue} provider={modeProvider()} mode={permission()} workspaceId={activeId()} disabled={busy()} />

@@ -43,6 +43,7 @@ import { register as prompts } from "./prompts";
 import { register as providers } from "./providers";
 import { register as release } from "./release";
 import { register as versions } from "./versions";
+import { register as computer } from "./computer";
 import { register as tokenSaver } from "./tokensaver";
 import { register as runpicker } from "./runpicker";
 import { register as reactnative } from "./reactnative";
@@ -53,6 +54,7 @@ import { register as roles } from "./roles";
 import { register as run } from "./run";
 import { register as runs } from "./runs";
 import { register as runSummary } from "./runsummary";
+import { register as planPage } from "./planpage";
 import { register as search } from "./search";
 import { register as sendToAgent } from "./sendtoagent";
 import { register as sentry } from "./sentry";
@@ -94,6 +96,7 @@ export const MODULES: readonly FeatureModule[] = [
   { id: "l10n", register: l10n },
   { id: "release", register: release },
   { id: "versions", register: versions },
+  { id: "computer", register: computer },
   { id: "runpicker", register: runpicker },
   { id: "reactnative", register: reactnative },
   { id: "mobilehealth", register: mobilehealth },
@@ -129,6 +132,7 @@ export const MODULES: readonly FeatureModule[] = [
   { id: "checkpoints", register: checkpoints },
   { id: "autotest", register: autotest },
   { id: "runsummary", register: runSummary },
+  { id: "planpage", register: planPage },
   { id: "loops", register: loops },
 ];
 

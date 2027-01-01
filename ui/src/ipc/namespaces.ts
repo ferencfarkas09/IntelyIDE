@@ -38,6 +38,7 @@ import { createTauriRemote, type RemoteIpc } from "./remote";
 import { createTauriRoles, type RolesIpc } from "./roles";
 import { createTauriRuns, type RunsIpc } from "./runs";
 import { createTauriRun, type RunIpc } from "./run";
+import { createMockSdk, createTauriSdk, type SdkIpc } from "./sdk";
 import { createTauriSearch, type SearchIpc } from "./search";
 import { createTauriSecrets, createTauriSettings, type SecretsIpc, type SettingsIpc } from "./settings";
 import { createTauriTerm, type TermIpc } from "./term";
@@ -62,6 +63,7 @@ export interface IpcNamespaces {
   run: RunIpc;
   settings: SettingsIpc;
   secrets: SecretsIpc;
+  sdk: SdkIpc;
   providers: ProvidersIpc;
   happy: HappyIpc;
   preview: PreviewIpc;
@@ -94,6 +96,7 @@ export function createTauriNamespaces(): IpcNamespaces {
     settings: createTauriSettings(),
     secrets: createTauriSecrets(),
     providers: createTauriProviders(),
+    sdk: createTauriSdk(),
     happy: createTauriHappy(),
     preview: createTauriPreview(),
     remote: createTauriRemote(),
@@ -130,6 +133,7 @@ export function createMockNamespaces(host?: MockBranchHost, workspaces?: Workspa
     settings,
     secrets: createMockSecrets(secretKeys),
     providers: createMockProviders(secretKeys),
+    sdk: createMockSdk(),
     happy: createMockHappy({ secretKeys }),
     preview: createMockPreview(),
     remote: createMockRemote(),

@@ -4,7 +4,7 @@ import type { EventKind } from "./generated/events";
 export const PROTOCOL_VERSION = 1;
 export const HEARTBEAT_MS = 2000;
 /** No policy reply within this time means deny. */
-export const POLICY_REPLY_TIMEOUT_MS = 2000;
+export const POLICY_REPLY_TIMEOUT_MS = 5000;
 export const LEASE_TTL_MS = 15_000;
 export const BATCH_MAX_EVENTS = 64;
 export const BATCH_MAX_MS = 33;

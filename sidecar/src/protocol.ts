@@ -3,7 +3,8 @@
 import type { Envelope, PolicyClient, PolicyDecision, PolicyRequest, ProviderId, SidecarMsg, WireEvent } from './types.js';
 
 export const HEARTBEAT_MS = 2000;
-export const POLICY_TIMEOUT_MS = 2000;
+/** The same value as POLICY_REPLY_TIMEOUT_MS of the host, which answers a little earlier. Long enough for a busy computer: a late answer is a refusal. */
+export const POLICY_TIMEOUT_MS = 5000;
 /** `--policy-timeout=<ms>` (a remote sidecar answers over a slower link), clamped to 1000..30000; absent or not a number: the default. */
 export function parsePolicyTimeout(argv: readonly string[]): number {
   const a = argv.find((x) => x.startsWith('--policy-timeout='));

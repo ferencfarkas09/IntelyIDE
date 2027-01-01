@@ -1,5 +1,59 @@
 [
   {
+    "version": "1.17.0",
+    "date": "2027-01-01",
+    "headline": {
+      "en": "Fewer calls refused by mistake, your own Chrome when a run needs it, and the Claude SDK installed with one button.",
+      "hu": "Kevesebb tévesen elutasított hívás, a saját Chrome-od, ha egy futásnak kell, és egy gombbal telepíthető Claude SDK."
+    },
+    "notes": [
+      {
+        "kind": "new",
+        "title": {
+          "en": "Install the Claude SDK with one button",
+          "hu": "A Claude SDK telepítése egy gombbal"
+        },
+        "text": {
+          "en": "Settings > AI > Claude, and the message of a run that could not start because of the SDK, now have Install it now. It shows what would be downloaded and installs it after your second click. After an app update the app checks once whether the SDK still fits and offers the same button.",
+          "hu": "A Beállítások > AI > Claude alatt és az SDK miatt el nem induló futás üzenetén megjelent a Telepítés most gomb. Megmutatja, mi töltődne le, és a második kattintásod után telepíti. Az app frissítése után egyszer ellenőrzi, hogy az SDK még megfelel-e, és felajánlja ugyanezt a gombot."
+        }
+      },
+      {
+        "kind": "improved",
+        "title": {
+          "en": "Your own Chrome, closer at hand",
+          "hu": "A saját Chrome-od, kéznél"
+        },
+        "text": {
+          "en": "With Settings > Computer use on, the header of a run can switch Chrome and the Agent terminal on for a run that is already there, and New run fills in Chrome as you last used it with the same repositories. A run that uses your Chrome no longer opens an empty browser of its own.",
+          "hu": "Ha a Beállítások > Számítógép használata be van kapcsolva, a futás fejlécében egy már meglévő futásnál is bekapcsolhatod a Chrome-ot és az Agent terminált, az Új futás pedig úgy tölti ki a Chrome-ot, ahogy ugyanazokkal a repókkal legutóbb használtad. A Chrome-odat használó futás többé nem nyit saját, üres böngészőt."
+        }
+      },
+      {
+        "kind": "new",
+        "title": {
+          "en": "I'll run it",
+          "hu": "Futtatom én"
+        },
+        "text": {
+          "en": "When a protection built into Claude itself refuses a call, the run now says so. The IDE cannot lift that refusal, but I'll run it puts the command at the prompt of a terminal, and it runs only when you press Enter.",
+          "hu": "Ha egy hívást magának a Claude-nak a beépített védelme utasít el, a futás ezt most ki is írja. Ezt az IDE nem tudja feloldani, de a Futtatom én gomb a parancsot egy terminál parancssorába teszi, és csak akkor fut le, ha Entert nyomsz."
+        }
+      },
+      {
+        "kind": "fixed",
+        "title": {
+          "en": "Fewer false refusals",
+          "hu": "Kevesebb téves elutasítás"
+        },
+        "text": {
+          "en": "Code such as item.key is no longer taken for a secret key file, a Jest run may skip the .claude folder, long commands get more time to be judged on a busy computer, and a file search with a group inside a group works. Real key files stay refused.",
+          "hu": "Az item.key-hez hasonló kódot többé nem nézi titkos kulcsfájlnak, a Jest-futtatás kihagyhatja a .claude mappát, leterhelt gépen több idő jut a hosszú parancsok elbírálására, és működik a fájlkeresés egymásba ágyazott csoporttal. A valódi kulcsfájlok tiltva maradnak."
+        }
+      }
+    ]
+  },
+  {
     "version": "1.16.0",
     "date": "2026-12-05",
     "headline": {

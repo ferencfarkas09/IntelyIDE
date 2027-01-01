@@ -1,12 +1,14 @@
-import { createSignal, createUniqueId, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, Show } from "solid-js";
 import type { PermissionItem } from "../../store/agent-reducer";
 import type { AnswerExtra } from "../../store/agents";
 import type { McpExposure, PermissionDecision, PermissionMode } from "../../store/agent-types";
-import { Badge, Ban, Button, Icon, ListChecks, ShieldCheck, TextArea } from "../../ui-kit";
+import { Badge, Ban, Button, FileText, Icon, ListChecks, ShieldCheck, TextArea } from "../../ui-kit";
 import { t } from "../../i18n";
 import { createCardState, focusRequest, guardKeys, keyClickTooSoon, MoreBelow, refocusAfterAnswer } from "./Cards";
 import { Markdown } from "./Markdown";
 import { ModeCards } from "./ModeCards";
+import { openPlanPage } from "../../modules/planpage/openers";
+import { planPageEnabled } from "../../modules/planpage/toggle";
 import { AFTER_PLAN, exposureOf, MODE_META, modeErrorText } from "./modes";
 import "./modes.css";
 
@@ -14,7 +16,18 @@ import "./modes.css";
  * The approval card of ExitPlanMode: the full plan, the mode to continue in (Ask, Accept edits or Automatic, never Bypass) and two
  * answers, Approve and Request changes. Approving moves the run out of Plan; rejecting keeps Plan and sends the note to the model.
  */
-export function PlanApprovalCard(props: { item: PermissionItem; onAnswer: (decision: PermissionDecision, extra?: AnswerExtra) => void; /** The run's MCP servers: what they would run unasked in Automatic. */ mcp?: readonly McpExposure[] }) {
+export function PlanApprovalCard(props: {
+  item: PermissionItem;
+  onAnswer: (decision: PermissionDecision, extra?: AnswerExtra) => void;
+  /** The run's MCP servers: what they would run unasked in Automatic. */
+  mcp?: readonly McpExposure[];
+  /** The run this card belongs to: with it (and the Plan view setting on) the card offers "Open plan". */
+  agentId?: string;
+  /** On the plan page: the plan text is the page itself, so the card keeps only the mode and the answers. */
+  compact?: boolean;
+  /** A note the page prepared (the person's comments); opens "Request changes" with it filled in. The person still presses Send. */
+  seedNote?: { text: string; n: number };
+}) {
   let card: HTMLElement | undefined;
   const uid = createUniqueId();
   const modes = (): PermissionMode[] => {
@@ -32,6 +45,30 @@ export function PlanApprovalCard(props: { item: PermissionItem; onAnswer: (decis
   const [revising, setRevising] = createSignal(false);
   const [note, setNote] = createSignal("");
   const exposure = () => exposureOf(props.mcp);
+  createEffect(() => {
+    const seed = props.seedNote;
+    if (seed) {
+      setNote(seed.text);
+      setRevising(true);
+    }
+  });
+  const canOpen = () => !!props.agentId && !props.compact && planPageEnabled() && !!props.item.plan;
+  const open = () => props.agentId && openPlanPage(props.agentId, props.item.reqId);
+  const openButton = () => (
+    <Show when={canOpen()}>
+      <Button size="sm" variant="ghost" icon={FileText} aria-label={t("planpage.openAria")} title="Ctrl/⌘+Shift+P" onClick={open}>
+        {t("planpage.open")}
+      </Button>
+    </Show>
+  );
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (canOpen() && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      open();
+      return;
+    }
+    keys.down(e);
+  };
 
   const keys = guardKeys(() => card);
   const state = createCardState();
@@ -74,6 +111,7 @@ export function PlanApprovalCard(props: { item: PermissionItem; onAnswer: (decis
               <summary>{t("modes.plan.show")}</summary>
               {planText()}
             </details>
+            {openButton()}
           </Show>
         </div>
       }
@@ -89,7 +127,8 @@ export function PlanApprovalCard(props: { item: PermissionItem; onAnswer: (decis
         role="group"
         aria-label={t("modes.plan.aria")}
         data-testid="plan-approval"
-        onKeyDown={keys.down}
+        data-compact={props.compact ? "" : undefined}
+        onKeyDown={onKeyDown}
         onKeyUp={keys.up}
       >
         <div class="perm__top">
@@ -97,10 +136,11 @@ export function PlanApprovalCard(props: { item: PermissionItem; onAnswer: (decis
             <Icon icon={ListChecks} size={14} />
             <span class="perm__title">{t("modes.plan.title")}</span>
             <Badge size="sm">{t(MODE_META.readOnly.label)}</Badge>
+            {openButton()}
           </header>
         </div>
         <div class="perm__body" ref={state.body} data-more={state.more() ? "" : undefined} aria-describedby={state.more() ? state.cueId : undefined}>
-          <Show when={props.item.plan} fallback={<p class="plan-approval__notice">{t("modes.plan.noText")}</p>}>
+          <Show when={!props.compact && props.item.plan} fallback={<Show when={!props.compact}><p class="plan-approval__notice">{t("modes.plan.noText")}</p></Show>}>
             {planText()}
             <Show when={props.item.planTruncated}>
               <p class="plan-approval__notice">{t("modes.plan.truncated")}</p>

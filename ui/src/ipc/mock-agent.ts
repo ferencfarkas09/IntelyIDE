@@ -688,6 +688,8 @@ interface MockAgent {
   confirms: Map<string, ConfirmOffer>;
   /** "Allow everything for this session" holds (like the host's `accept_all`). */
   acceptAll?: boolean;
+  /** "Let this run use": the switches and the epoch (memory only). */
+  computer?: { chrome: boolean; terminal: boolean; epoch: number };
 }
 
 /** What the card answered with: the decision, and for ExitPlanMode the mode to continue in or the note sent back. */
@@ -716,7 +718,7 @@ function checkMode(provider: string, mode: PermissionMode, confirmBypass: boolea
 
 type AgentApi = Pick<
   Ipc,
-  "agentRoles" | "agentsAutoInfo" | "agentStart" | "agentSend" | "agentInterrupt" | "agentRevokeAcceptAll" | "agentNote" | "agentAnswerPermission" | "agentSetPermission" | "agentModes" | "agentMcpStatus" | "agentMcpReconnect" | "agentAnswerQuestion" | "agentList" | "agentHistory" | "agentRewind" | "agentRepoFiles" | "onAgentEvents"
+  "agentRoles" | "agentsAutoInfo" | "agentStart" | "agentSend" | "agentInterrupt" | "agentRevokeAcceptAll" | "agentComputerSet" | "agentComputerRevoke" | "agentNote" | "agentAnswerPermission" | "agentSetPermission" | "agentModes" | "agentMcpStatus" | "agentMcpReconnect" | "agentAnswerQuestion" | "agentList" | "agentHistory" | "agentRewind" | "agentRepoFiles" | "onAgentEvents"
 >;
 
 /** Deterministic agent backend for the browser and tests. `scale` multiplies every delay (0 = as fast as the event loop allows). */
@@ -1019,12 +1021,36 @@ export function createMockAgents(scenarioName: string, scale: number): AgentApi 
       emit(agent, { kind: "permission.grants", acceptAll: false } as MockPayload);
       return true;
     },
+    // Like the host: a switch is memory only, turning one off moves the epoch, Stop turns everything off.
+    agentComputerSet: async (agentId, surface, on) => {
+      const agent = agents.get(agentId);
+      if (!agent) throw new Error("unknown agent");
+      const c = (agent.computer ??= { chrome: false, terminal: false, epoch: 1 });
+      c[surface] = on;
+      c.epoch += 1;
+      emit(agent, { kind: "permission.grants", acceptAll: agent.acceptAll === true, computer: { ...c } } as MockPayload);
+      return { ...c };
+    },
+    agentComputerRevoke: async (agentId) => {
+      const agent = agents.get(agentId);
+      if (!agent) throw new Error("unknown agent");
+      const c = (agent.computer ??= { chrome: false, terminal: false, epoch: 1 });
+      c.chrome = false;
+      c.terminal = false;
+      c.epoch += 1;
+      emit(agent, { kind: "permission.grants", acceptAll: agent.acceptAll === true, computer: { ...c } } as MockPayload);
+      return { ...c };
+    },
     agentInterrupt: async (agentId) => {
       const agent = agents.get(agentId);
       // like the host: Stop ends "Allow everything for this session"
       if (agent?.acceptAll) {
         agent.acceptAll = false;
         emit(agent, { kind: "permission.grants", acceptAll: false } as MockPayload);
+      }
+      if (agent?.computer && (agent.computer.chrome || agent.computer.terminal)) {
+        agent.computer = { chrome: false, terminal: false, epoch: agent.computer.epoch + 1 };
+        emit(agent, { kind: "permission.grants", acceptAll: agent.acceptAll === true, computer: { ...agent.computer } } as MockPayload);
       }
       if (!agent?.running) return;
       agent.cancelled = true;

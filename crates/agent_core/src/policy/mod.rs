@@ -2,6 +2,7 @@
 
 pub mod askable;
 pub mod autoallow;
+pub mod computer;
 pub mod confirm;
 pub mod decide;
 pub mod enforcement;

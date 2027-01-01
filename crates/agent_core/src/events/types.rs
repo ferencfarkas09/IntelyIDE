@@ -209,6 +209,14 @@ wire_types! {
     /// What the card of a `peer_send` call tells the person about the run it would message: made by the host (never by the sidecar),
     /// shown with the card and not part of the stored intent.
     #[serde(rename_all = "camelCase")]
+    pub struct ComputerView {
+        pub chrome: bool,
+        pub terminal: bool,
+        /// The epoch of the switches (moves on every revoke); the window shows it nowhere, a test reads it.
+        pub epoch: u32,
+    }
+
+    #[serde(rename_all = "camelCase")]
     pub struct PeerCard {
         /// The target run's title.
         pub title: String,
@@ -372,6 +380,12 @@ wire_types! {
         PermissionGrants {
             #[serde(default)]
             accept_all: bool,
+            /// What the run may use of the person's computer right now (Chrome, the Agent terminal): the run header's chip. Absent = unchanged
+            /// from what the window last knew (every older event); present on every host-made change of the switches.
+            #[serde(default)]
+            #[cfg_attr(not(feature = "specta"), serde(skip_serializing_if = "Option::is_none"))]
+            #[cfg_attr(feature = "specta", specta(optional))]
+            computer: Option<ComputerView>,
         },
         #[serde(rename = "question.request")]
         QuestionRequest {
