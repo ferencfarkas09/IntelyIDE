@@ -288,6 +288,7 @@ export function optiVars(cfg, lang) {
     yearly: money(o.yearlyPrice, lang, o.currency),
     lifetime: money(o.lifetimePrice, lang, o.currency),
     minMac: String(o.minMacOS),
+    mascotes: String(cfg.mascote.characters),
   };
 }
 

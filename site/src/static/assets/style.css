@@ -679,3 +679,10 @@ ol.cards { list-style: none; padding: 0; }
 .site-footer a { color: var(--ink-mute); }
 .site-footer a:hover { color: var(--ink); }
 .site-footer .linkbtn { color: var(--ink-mute); }
+
+/* ---- Mascote page ---------------------------------------------------- */
+.center > .lead { margin-inline: auto; }
+.shot [class^='mimg-'] { border-radius: var(--radius); }
+.shot .mimg-peek { aspect-ratio: 2240 / 850; object-fit: cover; object-position: bottom; } /* the picture is taller: its top cuts through a headline */
+.crew { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 20px; list-style: none; margin: 0; padding: 0; }
+.crew img { display: block; width: clamp(96px, 13vw, 160px); height: auto; }

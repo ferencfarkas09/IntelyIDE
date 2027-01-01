@@ -11,6 +11,12 @@
     "deeppattern": { "name": "DeepPattern.ai", "url": "https://deeppattern.ai", "logo": "deeppattern" },
     "happy": { "name": "Happy Solutions", "url": "https://happysolutions.hu", "logo": "happy-solutions" }
   },
+  "mascote": {
+    "demoUrl": "https://ferencfarkas09.github.io/mascote/",
+    "repoUrl": "https://github.com/ferencfarkas09/mascote",
+    "npmUrl": "https://www.npmjs.com/package/mascote-kit",
+    "characters": 184
+  },
   "checkout": {
     "enabled": false,
     "yearlyUrl": "",

@@ -13,6 +13,7 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 - A call refused by a protection built into the Claude CLI (`cc-plugin-privacy`) now says who refused it and offers **I'll run it**: the command is put at the prompt of a terminal and runs only when you press Enter.
 - Website: the IntelyIDE page has a "New in 1.17" section in English and Hungarian (fewer dead ends, your own Chrome, the Claude SDK with one button); the 1.16 section stays under it.
 - Website and README: a "Buy me a coffee" button at the top, in English and Hungarian on the website. It is a plain link; nothing is loaded from that page before you click.
+- Website: a page for Mascote, the free character kit for other people's apps, in English and Hungarian, with a card on the home page and links in the menu and the footer.
 
 ### Changed
 

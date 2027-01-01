@@ -17,6 +17,9 @@ export default {
       'Az IntelyOpti natív SwiftUI Mac-optimalizáló Intel Mac-ekre: tisztítás, Turbo, hálózati sebesség, Mac Health és MI-tanácsadó. Próbálj ki mindent ingyen {{trial}} napig.',
     dlTitle: 'Az IntelyIDE letöltése macOS-re',
     dlDesc: 'Az IntelyIDE letöltése macOS-re: verziók, ellenőrzőösszegek, kiadási jegyzet és telepítési segítség.',
+    mascoteTitle: 'Mascote: barátságos figurák az appodhoz',
+    mascoteDesc: 'A Mascote {{mascotes}} ingyenes, nyílt forráskódú figura Reacthez, React Native-hez, Node-hoz és sima HTML-hez. Köszönnek, biztatnak, és megmutatják a kimaradt mezőt.',
+    mascoteOgAlt: 'Mascote: kis figurák, amelyek köszönnek, biztatnak, és megmutatják a kimaradt mezőt.',
     privacyTitle: 'Adatvédelem | IntelyHome',
     privacyDesc: 'Mit gyűjt az intelyhome.com, az IntelyOpti próbaidőszak és az alkalmazások, miért, meddig, és hogyan kérhetsz törlést.',
     termsTitle: 'Feltételek | IntelyHome',
@@ -53,12 +56,14 @@ export default {
     coffee: 'Hívj meg egy kávéra',
     ide: ['IntelyIDE', 'Ingyenes, nyílt forráskódú IDE'],
     opti: ['IntelyOpti', 'Mac-optimalizáló · {{trial}} napos ingyenes próba'],
+    mascote: ['Mascote', 'Ingyenes figurák a saját appodhoz'],
     ideCta: 'Ingyenes letöltés',
     optiCta: 'Ingyenes próba indítása',
   },
   subnav: {
     ide: [['new', 'Újdonságok az 1.17-ben'], ['trust', 'Bizalom'], ['speed', 'Sebesség'], ['agents-fast', 'Ügynökök'], ['highlights', 'Röviden'], ['features', 'Funkciók'], ['open-source', 'Nyílt forrás'], ['install', 'Telepítés'], ['faq', 'GYIK']],
     opti: [['features', 'Funkciók'], ['modes', 'Pro módok'], ['advisor', 'MI-tanácsadó'], ['trial', 'Próba'], ['pricing', 'Árak'], ['security', 'Biztonság'], ['faq', 'GYIK']],
+    mascote: [['crew', 'Figurák'], ['start', 'Kezdés'], ['features', 'Mit csinál'], ['works', 'Hol működik'], ['manners', 'Jó modor'], ['faq', 'GYIK']],
   },
   cross: {
     title: 'Még az IntelyHome-tól',
@@ -84,8 +89,8 @@ export default {
       points: ['Egy dolgozó fejlesztő készítette', 'Aláírt és hitelesített kiadások', 'Nincsenek sötét minták'],
     },
     products: {
-      title: 'Két termék, egy mérce',
-      lead: 'Mindkettő natív Mac-alkalmazás, ugyanazokkal az ígéretekkel: elmondják, mit fognak tenni, megkérdezik, mielőtt bármi fontosat módosítanak, és a változtatások visszavonhatók.',
+      title: 'Három termék, egy mérce',
+      lead: 'Két natív Mac-app, és egy figurakészlet az általad épített appokhoz. A Mac-appok megmondják, mit fognak tenni, kérdeznek, mielőtt fontos dolgot módosítanának, és visszavonhatók.',
       ide: {
         tag: 'Ingyenes · nyílt forráskódú · GPL-3.0',
         h: 'IntelyIDE',
@@ -101,6 +106,15 @@ export default {
         cta: 'Ingyenes próba indítása',
         more: 'Az IntelyOpti-ról',
         shotAlt: 'Az IntelyOpti Smart Care irányítópultja a Mac egészségi pontszámával.',
+      },
+      mascote: {
+        tag: 'Ingyenes · nyílt forráskódú · MIT',
+        h: 'Mascote',
+        p: '{{mascotes}} kis figura az általad épített appokhoz. Köszönnek, biztatnak, és megmutatják a kimaradt mezőt Reactben, React Native-ben, Node-ban és sima HTML-ben.',
+        cta: 'Próbáld ki élőben',
+        more: 'A Mascote-ról',
+        shotAlt: 'Tizenöt Mascote-figura, köztük szakács, űrhajós, kalóz, nindzsa, lovag és tűzoltó.',
+        img: 'crew',
       },
     },
     why: {
@@ -817,7 +831,7 @@ export default {
   footer: {
     motion: { label: 'Animációk', on: 'be', off: 'ki', hint: 'A rendszered csökkentett mozgást kér; itt bekapcsolhatod az animációkat.' },
     credit: 'Az IntelyHome-ot Farkas Ferenc, egy fejlesztő készíti.',
-    license: 'Az IntelyIDE GPL-3.0-or-later licencű. Az IntelyOpti zárt forráskódú szoftver.',
+    license: 'Az IntelyIDE GPL-3.0-or-later licencű. Az IntelyOpti zárt forráskódú szoftver. A Mascote licence MIT.',
     trademarks:
       'Az IntelyIDE független projekt, nem áll kapcsolatban az Anthropickal, és az nem támogatja. A Claude az Anthropic védjegye. A macOS az Apple Inc. védjegye. Az egyéb termék- és cégnevek és logóik tulajdonosaikéi, és csak a csatlakoztatható eszközök megnevezésére szerepelnek. Kapcsolatot vagy támogatást nem jelentenek.',
     cols: { products: 'Termékek', company: 'IntelyHome', resources: 'Források' },
@@ -843,6 +857,102 @@ export default {
     accept: 'Elfogadom',
     decline: 'Elutasítom',
     settings: 'Süti beállítások',
+  },
+  mascote: {
+    hero: {
+      kicker: 'Ingyenes · nyílt forráskódú · MIT',
+      title: 'Adj az appodnak <span class="grad">barátságos arcot.</span>',
+      lead: 'A Mascote {{mascotes}} kis figura az általad épített appokhoz. Köszönnek, biztatnak, és megmutatják, melyik mező maradt ki. Egyetlen tag Reacthez, React Native-hez, Node-hoz és sima HTML-hez.',
+      demo: 'Próbáld ki élőben',
+      github: 'Megnyitás GitHubon',
+      points: ['Bármilyen projekthez ingyenes', 'Nincs függősége', 'Magyarul, angolul és németül'],
+      cardsLabel: 'A Mascote röviden',
+      cards: [
+        { icon: 'users', h: '{{mascotes}} figura', p: 'Állatok, robotok, növények, nasik és mások, 11 csoportban.' },
+        { icon: 'check', h: 'Segít az űrlapnál', p: 'Magától megtalálja az első hibás mezőt.' },
+        { icon: 'sliders', h: 'A te színeid', p: '2D vagy 3D, bármely két szín, hat hangulat.' },
+        { icon: 'sparkles', h: 'Saját figura is', p: 'Hozz egy rajzot, vagy rajzoltass egyet MI-vel.' },
+        { icon: 'heart', h: 'Jó modor', p: 'Nyugodt, akadálymentes, könnyen bezárható.' },
+      ],
+    },
+    crew: {
+      title: 'Ismerj meg párat közülük',
+      lead: 'Mindegyik vektoros rajz, ezért bármekkora méretben éles marad.',
+      items: [['miu', 'Miu, a cica integet'], ['bip', 'Bip, a robot mosolyog'], ['napi', 'Napi, a napraforgó mosolyog'], ['fagyi', 'Fagyi, a fagylalt integet'], ['rexi', 'Rexi, a dínó integet'], ['kavi', 'Kávi, a bögre mosolyog']],
+    },
+    start: {
+      title: 'Két lépés az első köszönésig',
+      lead: 'Telepítsd a csomagot, és tedd a taget oda, ahol a figurát látni szeretnéd.',
+      hello: 'Szia! De jó, hogy itt vagy.',
+      note: 'Az élő oldalon felöltöztethetsz egy figurát, és kimásolhatod a kész kódot.',
+      npm: 'mascote-kit az npm-en',
+    },
+    ways: {
+      title: 'Mit csinál az appodban',
+      lead: 'Állhat egy helyben, segíthet egy űrlapnál, vagy néha benézhet.',
+      items: [
+        {
+          id: 'inline', icon: 'heart', h: 'Ott áll, ahová teszed',
+          p: 'Egy üres listán, a kezdőképernyőn vagy a köszönőoldalon. Ha rákattintanak, egy másik szövegedet mondja.',
+          list: ['Lapos 2D vagy lágy 3D megjelenés', 'Te választod a test és a kiegészítő színét', 'Hat hangulat: nyugodt, vidám, integető, aggódó, meglepett és álmos'],
+          img: ['variants', 'Egy róka, egy robot és egy paradicsom, balra lapos 2D-ben, jobbra 3D-ben.'],
+        },
+        {
+          id: 'form-help', icon: 'check', h: 'Megmutatja, melyik mezővel van gond',
+          p: 'Add át neki az űrlapkezelőd hibaobjektumát. A figura az első hibás mezőhöz megy, megvárja, amíg gépelnek, továbblép a következőre, és örül, ha minden a helyén van.',
+          list: ['Megy React Hook Formmal, Formikkal vagy saját hibákkal', 'Elsőként a te szövegeid, ha nincs, akkor a beépítettek', 'A kattintás átmegy rajta a mezőkre'],
+          img: ['form', 'Egy rózsaszín nyuszi egy űrlap e-mail mezője mellett angolul mondja, hogy ez a cím kicsit sántít, elgurulhatott egy kukac vagy egy pont.'],
+        },
+        {
+          id: 'peek', icon: 'clock', h: 'Néha benéz',
+          p: 'Az oldal aljáról kukucskál be, mond valamit, aztán elmegy. Te döntöd el, milyen gyakran jöjjön, és melyik napszakban mit mondjon.',
+          list: ['30, 10 vagy 3 percenként, vagy ahogy megadod', 'Időzített szövegek, például „Jó étvágyat!” 11 és 13 óra között', 'Háttérben lévő lapon sosem jelenik meg'],
+          img: ['peek', 'Egy narancssárga cica néz be az oldal jobb alsó sarkában, és angolul jó reggelt és szép napot kíván.'],
+        },
+        {
+          id: 'own', icon: 'sparkles', h: 'Hozd a saját figurádat',
+          p: 'A saját figurád mindent megkap, amit a beépítettek: hangulatokat, látogatásokat, űrlapsegítséget és szövegbuborékot.',
+          list: ['SVG-ből, képből vagy JSON-fájlból', 'Vagy megrajzolja a Claude, a ChatGPT vagy a Gemini a saját API-kulcsoddal', 'Az arc nélküli logó kölcsönkérheti a miénket'],
+          img: ['own', 'Egy teáskanna JSON-fájlból, egy maci hangulatrétegekkel SVG-ből, és egy sima logó Mascote-arccal, mind vidáman és aggódva.'],
+        },
+        {
+          id: 'native', icon: 'phone', h: 'Ugyanaz a tag mobilappban',
+          p: 'React Native-ben és Expóban a react-native-svg rajzolja a figurákat, és ott is segítenek az űrlapoknál.',
+          list: ['React Native 0.72 vagy újabb', 'Teljes mintaapp a repóban'],
+          img: ['native', 'Két iPhone-képernyő: egy nyuszi az üres e-mail mezőre mutat, majd örül, amikor mindkét mező ki van töltve.'],
+        },
+      ],
+    },
+    works: {
+      title: 'Ott működik, ahol te dolgozol',
+      lead: 'Egy csomag, minden helyhez külön belépési ponttal.',
+      items: [
+        { icon: 'code', h: 'React és Next.js', p: 'React 18 vagy újabb. Típusos, és szerveroldali rendereléssel is megy.' },
+        { icon: 'phone', h: 'React Native és Expo', p: 'Ugyanaz a komponens, mellé a react-native-svg kell.' },
+        { icon: 'globe', h: 'HTML, Vue, Svelte, Angular', p: 'Egy saját HTML-elem: mascote-figure. A beállítások sima attribútumok.' },
+        { icon: 'server', h: 'Node', p: 'SVG-szövegként rajzol figurát e-mailekhez, profilképekhez és statikus oldalakhoz.' },
+      ],
+    },
+    manners: {
+      title: 'Jó modorral érkezik',
+      lead: 'Egy kabalafigura segítsen, ne legyen útban.',
+      items: [
+        { icon: 'keyboard', h: 'Akadálymentes', p: 'Minden figurának van neve a képernyőolvasókhoz, és minden elérhető billentyűzetről.' },
+        { icon: 'contrast', h: 'Nyugodt', p: 'Semmi nem mozog, ha a felhasználó kevesebb mozgást kért a rendszerében.' },
+        { icon: 'lock', h: 'Nem figyel meg', p: 'Nincs hálózati kérés, tárolás vagy követés. Csak a választható MI-rész beszél szolgáltatással, azzal, amelyiket te választod.' },
+        { icon: 'zap', h: 'Könnyű', p: 'Weben körülbelül 50 kB tömörítve, mind a {{mascotes}} figurával együtt.' },
+      ],
+    },
+    faq: {
+      title: 'Kérdések',
+      items: [
+        ['Tényleg ingyenes?', 'Igen. A Mascote nyílt forráskódú, MIT licencű, magán- és üzleti projektben is használhatod.'],
+        ['Kell hozzá API-kulcs?', 'Nem. A figurák és a szövegeik a csomagban vannak. Kulcs csak akkor kell, ha MI-vel rajzoltatnál figurát vagy íratnál szöveget.'],
+        ['Milyen nyelveken beszél?', 'A magyar, az angol és a német be van építve. Bármilyen más nyelvet hozzáadhatsz, és a saját szövegeid bármilyen nyelven lehetnek.'],
+        ['Ki lehet kapcsolni?', 'Igen. A benéző figurát be lehet zárni, és a kódod értesül róla, így távol is tarthatod.'],
+      ],
+    },
+    cta: { title: 'Találd meg a kedvencedet', p: 'Öltöztess fel egy figurát az élő oldalon, és másold ki a kódot.' },
   },
   opti: {
     hero: {
