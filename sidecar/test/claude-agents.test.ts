@@ -177,6 +177,24 @@ describe('the agents option', () => {
     await s.close();
   });
 
+  it('leaves the servers that open an empty browser out of a run that uses the person\'s Chrome, and only out of that', async () => {
+    const mcp = {
+      docs: { command: 'x' }, playwright: { command: 'npx', args: ['-y', '@playwright/mcp@latest'] }, 'chrome-devtools': { command: 'npx' },
+      web: { command: 'npx', args: ['-y', 'chrome-devtools-mcp@1.2.3'] }, pw: { command: '/opt/bin/mcp-server-playwright' }, notes: { command: 'npx', args: ['playwright-notes'] },
+    };
+    const names = async (over: Partial<SessionSpec>) => {
+      const { s } = await open({ mcp, ...over });
+      const list = Object.keys(fake.options.mcpServers);
+      await s.close();
+      return list;
+    };
+    expect(await names({ computer: { chrome: true, terminal: false, epoch: 1 } })).toEqual(['docs', 'notes']);
+    expect(await names({ computer: { chrome: false, terminal: true, epoch: 1 } })).toEqual(Object.keys(mcp));
+    // an API key run never gets Chrome, so it keeps its servers
+    expect(await names({ computer: { chrome: true, terminal: false, epoch: 1 }, auth: { mode: 'apiKey', key: 'k' } as SessionSpec['auth'] })).toEqual(Object.keys(mcp));
+    expect(await names({})).toEqual(Object.keys(mcp));
+  });
+
   it('announces the roles once as session.info (without the prompts)', async () => {
     const { s, out } = await open({ delegates: THREE });
     const info = out.find((e) => e.kind === 'session.info' && 'delegates' in e) as Extract<WireEvent, { kind: 'session.info' }>;

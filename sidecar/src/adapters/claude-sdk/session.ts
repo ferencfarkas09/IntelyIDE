@@ -14,7 +14,7 @@ import type {
 } from '../../types.js';
 import { capsFor, toModelInfo } from './caps.js';
 import { effortOf, NoteError } from '../../abstract.js';
-import { assertInit, checkCredential, type CliModel, expectedMcpServers, findModel, initSessionInfo, isolationLeak, isWriterMode, mcpState, permissionModeFor } from './facts.js';
+import { assertInit, checkCredential, type CliModel, expectedMcpServers, findModel, initSessionInfo, isolationLeak, isWriterMode, mcpState, permissionModeFor, withoutOwnBrowsers } from './facts.js';
 import { CANARY_MARK, ToolGate } from './gate.js';
 import { mapRaw, type MapState, newMapState, type Raw } from './map.js';
 import { IDE_COMPUTER_NOTE, IDE_MCP_NOTE, IDE_PEER_NOTE, IDE_PLAN_NOTE, IDE_SESSION_NOTE, systemAppend } from './notes.js';
@@ -159,6 +159,7 @@ export class ClaudeSession implements AgentSession {
     this.nativeId = spec.resume?.nativeId ?? spec.sessionId ?? randomUUID();
     this.delegates = spec.delegates?.length ? spec.delegates : undefined;
     this.mode = spec.role.permission;
+    this.mcp = spec.mcp as Record<string, unknown> | undefined;
   }
 
   static async open(spec: SessionSpec, sink: EventSink, policy: PolicyClient, host: HostServices, tap?: (m: Raw) => void): Promise<ClaudeSession> {
@@ -190,6 +191,7 @@ export class ClaudeSession implements AgentSession {
     const chromeOk = spec.computer?.chrome === true && spec.auth.mode === 'subscription';
     const terminalOk = spec.computer?.terminal === true && !!this.host.terminal;
     if (wantsComputer) this.computer = { epoch: spec.computer!.epoch, chrome: chromeOk, terminal: terminalOk, tabs: new TabTracker() };
+    if (this.computer?.chrome) this.mcp = withoutOwnBrowsers(this.mcp);
     this.gate = new ToolGate({
       agentId: spec.agentId, provider: spec.provider, policy: this.policy, sink: this.sink, denied: this.state.denied,
       delegating, noQuestions: (spec.role.disallowedTools ?? []).includes('AskUserQuestion'), onCanary: () => this.canary(), onBreach: () => { void this.interrupt().catch(() => undefined); },
@@ -208,18 +210,18 @@ export class ClaudeSession implements AgentSession {
       permissionMode: permissionModeFor(role.permission),
       settingSources: spec.settingSources ?? [],
       strictMcpConfig: true,
-      mcpServers: { ...(spec.mcp as Options['mcpServers']), ...(peer ? { [PEER_SERVER]: peer } : {}), ...(terminal ? { [TERMINAL_SERVER]: terminal } : {}) },
+      mcpServers: { ...(this.mcp as Options['mcpServers']), ...(peer ? { [PEER_SERVER]: peer } : {}), ...(terminal ? { [TERMINAL_SERVER]: terminal } : {}) },
       // Claude in Chrome: the CLI starts its own bridge with `--chrome`; only when the person switched it on for this run and signed in with claude.ai
       ...(this.computer?.chrome ? { extraArgs: { chrome: null } } : {}),
       settings: settingsOverlay(spec.env, spec.denyRules ?? true, false, spec.addDirs, spec.planDir, role.ultracode === true) as Options['settings'],
       // an empty list (Rust sends one for "no restriction") means the IDE default set (see DEFAULT_TOOLS), not no tools at all
-      tools: sessionTools(role, this.delegates, Object.keys(spec.mcp ?? {}).length > 0),
+      tools: sessionTools(role, this.delegates, Object.keys(this.mcp ?? {}).length > 0),
       disallowedTools: [...new Set([...(role.disallowedTools ?? []), ...ALWAYS_HIDDEN_TOOLS, ...(delegating ? LEAD_HIDDEN_AGENT_TYPES : [])])],
       ...(role.maxTurns ? { maxTurns: role.maxTurns } : {}),
       ...(role.maxBudgetUsd ? { maxBudgetUsd: role.maxBudgetUsd } : {}),
       // the D12 note rides on EVERY session, also when the role has no prompt; the plan note too (a session can enter Plan live);
       // the token habits (`agents.tokenHabits`, off unless switched on) come last, after the project instructions, at most once
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: systemAppend([role.systemPrompt, IDE_SESSION_NOTE, IDE_PLAN_NOTE, Object.keys(spec.mcp ?? {}).length > 0 ? IDE_MCP_NOTE : '', peer ? IDE_PEER_NOTE : '', this.computer?.chrome || this.computer?.terminal ? IDE_COMPUTER_NOTE : '', projectInstructions([spec.cwd, ...spec.addDirs], { includeUserMemory: spec.includeUserMemory !== false, env: spec.env.vars })], spec.tokenHabits === true) },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: systemAppend([role.systemPrompt, IDE_SESSION_NOTE, IDE_PLAN_NOTE, Object.keys(this.mcp ?? {}).length > 0 ? IDE_MCP_NOTE : '', peer ? IDE_PEER_NOTE : '', this.computer?.chrome || this.computer?.terminal ? IDE_COMPUTER_NOTE : '', projectInstructions([spec.cwd, ...spec.addDirs], { includeUserMemory: spec.includeUserMemory !== false, env: spec.env.vars })], spec.tokenHabits === true) },
       // The extra directories, the settings and MCP are re-passed on every open, including resume (they do not restore by themselves).
       // The directories travel inside `settings` (see settingsOverlay): the `--add-dir` flag would load the user's plugins and hooks.
       ...(spec.resume ? { resume: spec.resume.nativeId } : { sessionId: this.nativeId }),
@@ -253,6 +255,8 @@ export class ClaudeSession implements AgentSession {
     void this.pump();
   }
 
+  /** The MCP servers this session starts: the run's own, less those with a browser of their own when it uses the person's Chrome. */
+  private mcp: Record<string, unknown> | undefined;
   private hasPeer = false;
   private hasTerminal = false;
   /** What this session may use of the person's computer, with the epoch the host stamped on it; absent = nothing. */
@@ -261,7 +265,7 @@ export class ClaudeSession implements AgentSession {
   /** The MCP servers this session may legitimately show in its init report: the spec's own and the IDE's in-process peer server (when the run has the peer tools). One list for the isolation check and for the facts, so they cannot disagree. */
   private expectedMcp(): string[] {
     // exactly these IDE-made names, and only when the switch is on: the isolation check still ends a session that shows any other server
-    return [...expectedMcpServers(this.spec.mcp as Record<string, unknown> | undefined, this.hasPeer ? PEER_SERVER : null), ...(this.hasTerminal ? [TERMINAL_SERVER] : []), ...(this.computer?.chrome ? [CHROME_SERVER] : [])];
+    return [...expectedMcpServers(this.mcp, this.hasPeer ? PEER_SERVER : null), ...(this.hasTerminal ? [TERMINAL_SERVER] : []), ...(this.computer?.chrome ? [CHROME_SERVER] : [])];
   }
 
   /**

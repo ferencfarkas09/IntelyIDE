@@ -362,9 +362,15 @@ function tickList(t, list, open = 3) {
 <details class="more-ticks"><summary>${t.ui.moreDetails}</summary>${ul(list.slice(open))}</details>`;
 }
 
-/** "New in ...": its cards, the changes that need words under them, and the fixes worth a line. */
+/** "New in ...": this release, then the one before it in a section of its own, with the older points folded at the end. */
 function whatsNew(ctx) {
   const n = ctx.t.whatsNew;
+  const earlier = `<details class="more-ticks earlier"><summary>${n.earlierH}</summary><ul class="ticks">${n.earlier.map((x) => `<li>${x}</li>`).join('')}</ul></details>`;
+  return `${releaseSection(ctx, 'new', n)}\n${releaseSection(ctx, n.previous.id, n.previous, earlier)}`;
+}
+
+/** One release: its cards, the changes that need words under them, and the fixes worth a line. */
+function releaseSection(ctx, id, n, after = '') {
   const cards = n.cards.map((c) => `<li class="card ncard">${iconTile(c.icon)}<h3>${c.h}</h3><p>${c.p}</p><a href="#${c.to}"${ga('cta', `new-${c.to}`)}>${c.more}<span class="sr"> ${c.h}</span></a></li>`).join('');
   const details = n.items
     .map((f) => `<article class="detail" id="${f.id}" aria-labelledby="${f.id}-h">
@@ -375,15 +381,15 @@ ${f.note ? `<p class="note">${f.note}</p>` : ''}
 ${f.shot.length ? frame(picture(ctx.root, f.shot[0], f.shot[1], { sizes: '(min-width: 1200px) 510px, 92vw' })) : ''}
 </article>`)
     .join('\n');
-  return `<section class="section" id="new" aria-labelledby="new-h">
+  return `<section class="section" id="${id}" aria-labelledby="${id}-h">
 <div class="wrap">
-${secHead('new-h', n)}
+${secHead(`${id}-h`, n)}
 <ul class="cards ncards">${cards}</ul>
 <div class="new-detail">
 ${details}
 </div>
 <div class="fixes" id="${n.fixesId}"><h3>${n.fixesH}</h3><ul>${n.fixes.map((x) => `<li>${x}</li>`).join('')}</ul></div>
-<details class="more-ticks earlier"><summary>${n.earlierH}</summary><ul class="ticks">${n.earlier.map((x) => `<li>${x}</li>`).join('')}</ul></details>
+${after}
 </div>
 </section>`;
 }

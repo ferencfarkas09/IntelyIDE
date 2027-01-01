@@ -4,7 +4,7 @@
 //!   with an **epoch** that moves on every revoke. A call or an answer of an older epoch is refused by the broker (`computer.stale`), so a
 //!   turn-off, a Stop or a mode change is real on the host the moment it happens; the sidecar session is restarted without the Chrome flag
 //!   and the terminal server at the next idle point so the tools are gone as well.
-//! * Never remembered: a restarted app, a resume after Stop and the idle reaper all begin with both switches off.
+//! * The host remembers nothing (New run may fill in Chrome, which the person sees): a restarted app, a resume after Stop and the idle reaper all begin with both switches off.
 //! * The terminal: the sidecar's `terminal/*` calls land here. The host judges again right before it types (epoch, one plain line, idle
 //!   shell, the run is not being stopped) and only then asks the [`AgentTerminal`] port, which owns the visible tab.
 

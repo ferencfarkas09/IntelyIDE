@@ -28,7 +28,7 @@ When an `ExitPlanMode` request arrives (and for any resolved plan card), the tra
 
 Layout of the page:
 
-1. Header: title (first `#` heading or "Plan"), run name, time, state chip (Pending, Approved in <mode>, Revision requested, Superseded), size.
+1. Header: title (first `#` heading or "Plan"), run name, time, state chip: Pending, Approved in {mode}, Revision requested or Superseded; size.
 2. Outline (left, collapses to a menu on narrow widths): the headings, keyboard navigable.
 3. Body: real typographic hierarchy (the design-system scale, 65ch measure, no new fonts); every `##`/`###` section is a collapsible `<details>`-style disclosure (button with `aria-expanded`, all open by default; Expand all / Collapse all). Tables get a horizontal scroller with a focusable region. Code blocks get a copy button (UI-only, local clipboard).
 4. **Steps checklist**: a task list (`- [ ]`/`- [x]`, or a numbered list under a heading matching Steps/Plan/Implementation, or the Hungarian equivalents) becomes a checklist. Status follows the run: each step is `todo`, `doing`, `done`, `skipped`. Sources, in this order: the agent's own `TodoWrite` plan entries (`ev.type === "plan"` items already in the reducer, matched to steps by normalised text, then by order if counts match), else nothing (the checklist stays static, never guessed). The person cannot tick a box; status is read-only and derived.

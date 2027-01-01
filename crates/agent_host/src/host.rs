@@ -3,7 +3,7 @@
 //!
 //! Rules this file enforces:
 //! * the sidecar is started lazily, on the first run;
-//! * `policy/decide` is judged by `agent_core::policy` and answered within 2 s, otherwise (or on any doubt) denied;
+//! * `policy/decide` is judged by `agent_core::policy` and answered within 5 s, otherwise (or on any doubt) denied;
 //! * events are appended to the log before they are published (append-before-publish);
 //! * leases and process groups go through `intely_agent_gate`, a dead sidecar loses all of them;
 //! * the sidecar can only send the message types dispatched below, nothing else is routed.
@@ -3262,7 +3262,7 @@ impl Inner {
                 let _ = tx.send(decide_wire(ctx.as_ref(), &body));
             });
             // the sidecar gives up after its own timeout and denies on its own; answering first keeps the audit trail honest
-            let decision = rx.recv_timeout(Duration::from_millis(wait_ms)).unwrap_or_else(|_| fail_closed("the policy decision took too long"));
+            let decision = rx.recv_timeout(Duration::from_millis(wait_ms)).unwrap_or_else(|_| fail_closed("the policy decision took too long (the computer is busy, or the command names a great many files); run it again, in smaller parts if it is long"));
             // a message to another run: the target decides what the card may offer (see `adjust_peer`)
             let decision = match (peer, body_for_peer) {
                 (Some(inner), Some((from, to))) => inner.adjust_peer(&lock(&inner.state), &from, &to, decision),

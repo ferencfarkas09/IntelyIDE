@@ -182,7 +182,7 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub ultracode: Option<bool>,
-        /// "Let this run use: Chrome / Terminal" (the New run switches; default off, never remembered, ignored unless Settings > Computer use is on
+        /// "Let this run use: Chrome / Terminal" (the New run switches; default off, ignored unless Settings > Computer use is on
         /// and the run is a local Claude run). Absent = both off.
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]

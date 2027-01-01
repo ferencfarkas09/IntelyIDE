@@ -3,7 +3,10 @@ import { t } from "../../i18n";
 import { ChoiceCard } from "../../ui-kit";
 import { computerEnabled } from "./toggle";
 
-/** What New run asks for ("Let this run use"): memory only, default off, never remembered. */
+/**
+ * What New run asks for ("Let this run use"). Default off. Chrome is offered as it was at the last start with the same repositories (see
+ * `chromeRemembered`); the terminal is never remembered.
+ */
 export type ComputerPick = { chrome?: boolean; terminal?: boolean };
 
 /** The two switches of the New run dialog. Shown only when Settings > Computer use is on and the run is a local Claude run. */
@@ -21,6 +24,16 @@ export function ComputerSwitches(props: { value: ComputerPick; onChange: (next: 
     </Show>
   );
 }
+
+/** Whether the last run started with these repositories used Chrome: on only when that holds for every one of them. */
+export const chromeRemembered = (saved: unknown, repoIds: readonly string[]): boolean =>
+  repoIds.length > 0 && Array.isArray(saved) && repoIds.every((id) => saved.includes(id));
+
+/** `runs.chromeRepos` after a start: the repositories of the run are added or taken out, the others stay. */
+export const rememberChrome = (saved: unknown, repoIds: readonly string[], on: boolean): string[] => {
+  const rest = (Array.isArray(saved) ? saved : []).filter((id): id is string => typeof id === "string" && !repoIds.includes(id));
+  return on ? [...rest, ...repoIds].slice(-200) : rest;
+};
 
 /** The request fields: only what was switched on, so a plain run is byte-identical to before. */
 export const computerRequest = (p: ComputerPick): { computer?: { chrome: boolean; terminal: boolean } } =>

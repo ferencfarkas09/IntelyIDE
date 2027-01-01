@@ -8,7 +8,7 @@ import { emptyView, reduceEvents } from "../../store/agent-reducer";
 import { installDomStubs } from "../../store/testing-u2";
 import type { AgentRow } from "../../store/agents";
 import { startRequest } from "../runs/newRunLogic";
-import { ComputerSwitches, computerRequest } from "./RunSwitches";
+import { chromeRemembered, ComputerSwitches, computerRequest, rememberChrome } from "./RunSwitches";
 import ComputerSection from "./ComputerSection";
 import { computerEnabled, normalizeHost, setComputerEnabled } from "./toggle";
 
@@ -92,6 +92,43 @@ describe("the run header chip", () => {
     await waitFor(() => expect(off).toHaveBeenCalledWith("a1", "chrome", false));
     fireEvent.click(screen.getByTestId("computer-revoke"));
     await waitFor(() => expect(stop).toHaveBeenCalledWith("a1"));
+  });
+});
+
+describe("turning a surface on from the run header", () => {
+  const header = (over: Partial<AgentRow>) => render(() => <RunHeader agent={row(over)} stopping={false} onInterrupt={() => {}} onRewind={() => {}} />);
+
+  it("is offered only while the extra is on, for a local Claude run, and only for what is off", async () => {
+    const set = vi.spyOn(ipc, "agentComputerSet").mockResolvedValue({ chrome: true, terminal: false, epoch: 2 });
+    const off = header({});
+    expect(screen.queryByTestId("computer-on-chrome")).toBeNull();
+    off.unmount();
+    setComputerEnabled(true);
+    for (const over of [{ location: "server-1" }, { provider: "codex" }] as Partial<AgentRow>[]) {
+      const other = header(over);
+      expect(screen.queryByTestId("computer-on-chrome")).toBeNull();
+      other.unmount();
+    }
+    const on = header({ computer: { chrome: true, terminal: false, epoch: 1 } });
+    expect(screen.queryByTestId("computer-on-chrome")).toBeNull();
+    expect(screen.getByTestId("computer-on-terminal")).toBeTruthy();
+    on.unmount();
+    header({});
+    expect(set).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("computer-on-chrome"));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", "chrome", true));
+  });
+});
+
+describe("Chrome of the last start", () => {
+  it("is on only when every chosen repository had it, and a start changes only its own repositories", () => {
+    expect(chromeRemembered(["a", "b"], ["a"])).toBe(true);
+    expect(chromeRemembered(["a", "b"], ["a", "c"])).toBe(false);
+    expect(chromeRemembered(["a"], [])).toBe(false);
+    for (const junk of [undefined, null, "a", { a: true }]) expect(chromeRemembered(junk, ["a"])).toBe(false);
+    expect(rememberChrome(["a", "b"], ["b", "c"], true)).toEqual(["a", "b", "c"]);
+    expect(rememberChrome(["a", "b", 3], ["b"], false)).toEqual(["a"]);
+    expect(rememberChrome(undefined, ["a"], true)).toEqual(["a"]);
   });
 });
 

@@ -111,7 +111,7 @@ Notes on the table:
 | The Web & Node tools, Try it | One HTTP request to 127.0.0.1 or ::1 only, on the port of a dev server you started from the Scripts panel; the address is checked to be loopback before anything is sent | `crates/webtools/src/tryit.rs` |
 | The Web & Node tools, dependency check (off until you confirm) | `npm outdated` / `npm audit` run on a private copy of `package.json`, after a confirmation that says it contacts the npm registry (`registry.npmjs.org`; never a registry that the repository names, and the project's own `.npmrc` is not read) | `crates/webtools/src/npmrun.rs` |
 | The Windows installer (the unsigned beta) | At install time only, the Microsoft WebView2 bootstrapper that is embedded in the installer may download the WebView2 runtime from Microsoft if the computer has none; the app makes no such request afterwards | `src-tauri/tauri.windows.conf.json` |
-| The confirm-first Claude Agent SDK installer in the packaged app | `registry.npmjs.org`, nothing else | `sidecar/src/sdk-install.ts` |
+| The confirm-first Claude Agent SDK installer in the packaged app ("Install it now", or the same program in a terminal) | `registry.npmjs.org`, nothing else | `sidecar/src/sdk-install.ts` |
 
 Programs that IntelyIDE starts (`claude` and other agent CLIs, `git`, `ssh`, `npm`, `wrangler`) have their own network and telemetry behaviour. IntelyIDE sets `WRANGLER_SEND_METRICS=false` for the `wrangler` it starts (`crates/relay_deploy/src/wrangler.rs`) and does not change `claude`'s analytics settings. Fonts are bundled with the app (`@fontsource-variable/inter` and `@fontsource-variable/jetbrains-mono`, see `ui/package.json`); nothing is loaded from a CDN.
 
@@ -121,7 +121,7 @@ When the agent proposes a plan, Plan view (Settings > Plan view, "Page" by defau
 
 ## Your Chrome and the Agent terminal (Settings > Computer use)
 
-Off by default, and switched on per run, never remembered. When you switch Chrome on for a run, that run acts in your real browser, signed in as you. What leaves this computer then:
+Off by default, and switched on per run. New run offers Chrome again for the repositories you last used it with; the terminal is never remembered. When you switch Chrome on for a run, that run acts in your real browser, signed in as you. What leaves this computer then:
 
 - **To the model provider (Anthropic)**: what the agent reads: the text of pages, accessibility trees, console messages, network request text and screenshots, and the tab titles and addresses it lists. A banking, payment, government, mail or chat page asks you first, every time, even in Bypass; password managers, `chrome://` pages, local files and the Claude sign-in pages are never opened. Do not switch Chrome on while a page you would not want to share is open in a tab the agent may list.
 - **To the extension's own service**: the Claude in Chrome extension talks to `bridge.claudeusercontent.com`; that is Anthropic's component, not IntelyIDE's, and it asks about sites on its own as well.

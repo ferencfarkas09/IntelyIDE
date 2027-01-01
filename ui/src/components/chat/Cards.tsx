@@ -1,4 +1,5 @@
-import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { createSignal, For, lazy, Match, onCleanup, Show, Suspense, Switch, useContext } from "solid-js";
+import { agentRow } from "../../store/agents";
 import type { ConfirmOffer, LikePattern } from "../../store/agent-types";
 import type { ErrorItem, PermissionItem, PlanCardItem, QuestionItem, ThinkingItem, TurnItem } from "../../store/agent-reducer";
 import { thoughtSeconds } from "../../store/toolGroups";
@@ -6,6 +7,7 @@ import type { DelegateInfo, PermissionDecision, QuestionAnswer, SessionAllowKind
 import { Badge, Ban, Brain, Button, Check, ChevronRight, CircleAlert, CircleQuestionMark, Icon, Input, ListChecks, ShieldAlert, ShieldCheck, Spinner, TriangleAlert } from "../../ui-kit";
 import { t, type MessageKey } from "../../i18n";
 import { errorWording, intentActor, RISK } from "./format";
+import { TranscriptRun } from "./PluginRefusal";
 import { isRoleRule, refusalHeadline } from "./refusal";
 import { MODE_META, modeErrorText } from "./modes";
 import "./modes.css";
@@ -1042,7 +1044,16 @@ export function ThinkingBlock(props: { item: ThinkingItem }) {
   );
 }
 
+/** The typed SDK errors of the sidecar (`sidecar/src/sdk.ts`), which start the message. */
+const SDK_ERROR = /\bsdk_(missing|incompatible|unverified|broken): /;
+const SdkInstall = lazy(() => import("../../modules/providers/SdkInstall").then((m) => ({ default: m.SdkInstall })));
+
 export function ErrorCard(props: { item: ErrorItem; canRetry: boolean; onRetry: () => void }) {
+  const run = useContext(TranscriptRun);
+  const here = () => {
+    const id = run();
+    return id !== undefined && !agentRow(id)?.location;
+  };
   const wording = () => errorWording(props.item.class, props.item.message);
   return (
     <div class="banner" data-tone="danger" role="alert">
@@ -1050,6 +1061,12 @@ export function ErrorCard(props: { item: ErrorItem; canRetry: boolean; onRetry: 
       <div class="banner__text">
         <div class="banner__title">{wording().title}</div>
         <div class="banner__hint ui-selectable">{wording().hint}</div>
+        {/* the run could not start because of the SDK on this computer: the way out is right here, not in a terminal */}
+        <Show when={SDK_ERROR.test(props.item.message) && here()}>
+          <Suspense>
+            <SdkInstall />
+          </Suspense>
+        </Show>
       </div>
       <Show when={props.canRetry && props.item.retryable}>
         <Button size="sm" variant="secondary" onClick={props.onRetry}>

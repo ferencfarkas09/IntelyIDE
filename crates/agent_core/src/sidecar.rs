@@ -17,7 +17,7 @@ use crate::providers::{AuthMode, Effort, PermissionMode};
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const HEARTBEAT_MS: u32 = 2000;
-pub const POLICY_REPLY_TIMEOUT_MS: u32 = 2000;
+pub const POLICY_REPLY_TIMEOUT_MS: u32 = 5000;
 pub const LEASE_TTL_MS: u32 = 15_000;
 pub const BATCH_MAX_EVENTS: u32 = 64;
 pub const BATCH_MAX_MS: u32 = 33;

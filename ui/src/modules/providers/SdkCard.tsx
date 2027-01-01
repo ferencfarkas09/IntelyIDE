@@ -5,11 +5,12 @@ import { ipc } from "../../ipc";
 import { errorText } from "../../store/snapshots";
 import { Button, Copy, RefreshCw, toast, TriangleAlert } from "../../ui-kit";
 import type { ProviderInfo } from "../../ipc/providers";
+import { SdkInstall } from "./SdkInstall";
 import { DEFAULT_RESOURCES_DIR, sdkIssue, sdkSetupCommands, type SdkIssue } from "./logic";
 
 const NOTES = ["private", "verified", "npm", "terms", "safe"] as const;
 
-/** Shown inside the Claude card while the Agent SDK is missing, of another version, unverified or broken. Nothing here installs anything: it shows the commands of the installer that ships inside the app. */
+/** Shown inside the Claude card while the Agent SDK is missing, of another version, unverified or broken. "Install it now" runs the installer that ships inside the app after a second click on what it would download; the same commands are there for a terminal. */
 export function SdkCard(props: { issue: SdkIssue; onChange: (next: ProviderInfo) => void }) {
   const id = createUniqueId();
   const [busy, setBusy] = createSignal(false);
@@ -48,6 +49,7 @@ export function SdkCard(props: { issue: SdkIssue; onChange: (next: ProviderInfo)
           <span>{t("providers.sdk.detail")}</span> <code>{props.issue.detail}</code>
         </p>
       </Show>
+      <SdkInstall onDone={() => void recheck()} />
       <p class="sdkcard__steps-title">{t("providers.sdk.stepsTitle")}</p>
       <pre class="sdkcard__code" dir="ltr" tabIndex={0} aria-label={t("providers.sdk.stepsAria")}>{commands()}</pre>
       <ul class="sdkcard__notes">

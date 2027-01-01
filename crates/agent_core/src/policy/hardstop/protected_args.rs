@@ -66,6 +66,67 @@ pub(super) fn candidates(t: &str) -> Vec<&str> {
     out
 }
 
+/// The options of Jest whose values are patterns of paths to leave out, not files (each takes every word up to the next option).
+const JEST_IGNORE_OPTIONS: &[&str] = &[
+    "testpathignorepatterns",
+    "modulepathignorepatterns",
+    "coveragepathignorepatterns",
+    "watchpathignorepatterns",
+    "transformignorepatterns",
+];
+
+/// Which of `rest` are ignore patterns of Jest in the usual spelling `/name/` (`--testPathIgnorePatterns "/.claude/" "/node_modules/"`).
+/// Read as a path that is a folder at the root of the file system, which no project has; a value of any other shape (`.claude/settings.json`,
+/// `/Users/x/.claude/`) and the same words given to any other program stay judged as files.
+pub(super) fn jest_ignore_values(base: &str, rest: &[Word]) -> Vec<usize> {
+    let runs_jest = base == "jest"
+        || (matches!(base, "node" | "nodejs")
+            && rest
+                .iter()
+                .find(|w| !w.text.starts_with('-'))
+                .is_some_and(|w| {
+                    !w.dynamic
+                        && (w.text.ends_with("node_modules/jest/bin/jest.js")
+                            || w.text.ends_with("node_modules/.bin/jest"))
+                }));
+    let mut out = Vec::new();
+    if !runs_jest {
+        return out;
+    }
+    let root_name = |v: &str| {
+        let inner = v
+            .strip_prefix('/')
+            .and_then(|v| v.strip_suffix('/'))
+            .unwrap_or("");
+        let plain = !inner.is_empty()
+            && inner != ".."
+            && inner
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        plain && !crate::policy::fsview::exists(std::path::Path::new(v))
+    };
+    let mut open = false;
+    for (i, w) in rest.iter().enumerate() {
+        if let Some(opt) = w.text.strip_prefix("--") {
+            let (name, value) = opt
+                .split_once('=')
+                .map_or((opt, None), |(n, v)| (n, Some(v)));
+            let ours = !w.dynamic
+                && JEST_IGNORE_OPTIONS
+                    .contains(&name.replace('-', "").to_ascii_lowercase().as_str());
+            open = ours && value.is_none();
+            if ours && value.is_some_and(root_name) {
+                out.push(i);
+            }
+        } else if w.text.starts_with('-') {
+            open = false;
+        } else if open && !w.dynamic && root_name(&w.text) {
+            out.push(i);
+        }
+    }
+    out
+}
+
 impl<'a> Walker<'a> {
     /// `base` is the program (`git` for the arguments after the subcommand), `words` its words (command word first
     /// unless it is `git`, whose `args` come without it).
@@ -98,8 +159,9 @@ impl<'a> Walker<'a> {
         if reads_only && !code_runner {
             return;
         }
-        for w in rest {
-            if w.dynamic {
+        let patterns = jest_ignore_values(base, rest);
+        for (i, w) in rest.iter().enumerate() {
+            if w.dynamic || patterns.contains(&i) {
                 continue;
             }
             let t = w.text.as_str();

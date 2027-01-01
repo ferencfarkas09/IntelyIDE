@@ -81,6 +81,23 @@ export function expectedMcpServers(specMcp: Record<string, unknown> | undefined,
   return [...Object.keys(specMcp ?? {}), ...(peerServer ? [peerServer] : [])];
 }
 
+/** Packages that start a browser of their own: an empty profile, where the person is signed in nowhere. */
+const OWN_BROWSER_PACKAGES = /(^|[\\/@])(playwright[\\/]mcp|mcp-server-playwright|chrome-devtools-mcp)(@|$|[\\/.])/;
+const OWN_BROWSER_NAMES = new Set(['playwright', 'chrome-devtools']);
+
+/**
+ * The run's MCP servers without the ones that open their own empty browser. A run that may use the person's Chrome gets this list: with both
+ * kinds on offer the model often took the empty browser, where nobody is signed in. Every other server stays.
+ */
+export function withoutOwnBrowsers(specMcp: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!specMcp) return specMcp;
+  const own = (name: string, c: unknown) => {
+    const { command, args } = (c ?? {}) as { command?: unknown; args?: unknown };
+    return OWN_BROWSER_NAMES.has(name) || [command, ...(Array.isArray(args) ? args : [])].some((a) => typeof a === 'string' && OWN_BROWSER_PACKAGES.test(a));
+  };
+  return Object.fromEntries(Object.entries(specMcp).filter(([name, c]) => !own(name, c)));
+}
+
 /**
  * The fail-closed form of the isolation check: a user plugin (its PreToolUse hooks can hold gigabytes and can refuse tools) or a
  * foreign MCP server in the init report means the session is NOT isolated from the user's Claude setup. Returns the reason or null.

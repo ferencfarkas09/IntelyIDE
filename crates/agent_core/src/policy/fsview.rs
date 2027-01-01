@@ -140,9 +140,10 @@ impl Drop for Restore {
 
 type Cache<K, V> = Mutex<HashMap<K, Option<V>>>;
 
-/// Remembers the answers of a non-local view for the length of one scope. A decision looks at the same few paths again and again (the
-/// home, the working directory, the parents of every operand) and each look of a remote view is a round trip; the files do not change
-/// while one command is being judged. The next decision enters a new scope and asks again.
+/// Remembers the answers of a view for the length of one scope. A decision looks at the same few paths again and again (the home, the
+/// working directory, the parents of every operand and of every token of a script): each look of a remote view is a round trip, and on
+/// this machine thousands of repeated looks are what made a long command miss the reply limit on a busy computer. One judgement sees one
+/// state of the files; the next decision enters a new scope and asks again.
 struct Memo {
     inner: Arc<dyn FsView>,
     meta: Cache<PathBuf, FsMeta>,
@@ -193,14 +194,10 @@ impl FsView for Memo {
 }
 
 /// Runs `f` with `fs` as the view of this thread (`None` = this machine). Scopes nest; the previous view is restored afterwards.
-/// A view other than this machine's is asked at most once per path inside the scope (see `Memo`).
+/// A view that is passed in is asked at most once per path inside the scope (see `Memo`); `None` looks at the disk every time.
 pub fn with_fs<R>(fs: Option<Arc<dyn FsView>>, f: impl FnOnce() -> R) -> R {
     let fs = fs.map(|inner| -> Arc<dyn FsView> {
-        if inner.is_local() {
-            inner
-        } else {
-            Arc::new(Memo { inner, meta: Cache::default(), lmeta: Cache::default(), link: Cache::default(), real: Cache::default(), lossy: Cache::default(), dir: Cache::default(), text: Cache::default() })
-        }
+        Arc::new(Memo { inner, meta: Cache::default(), lmeta: Cache::default(), link: Cache::default(), real: Cache::default(), lossy: Cache::default(), dir: Cache::default(), text: Cache::default() })
     });
     let prev = CURRENT.with(|c| std::mem::replace(&mut *c.borrow_mut(), fs));
     let prev_failed = FAILED.with(|f| f.replace(Some(false)));

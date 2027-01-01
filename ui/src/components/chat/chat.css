@@ -511,6 +511,11 @@
 .act-block .msg__copy { top: 4px; inset-inline-end: 4px; }
 .act-block:hover .msg__copy, .act-block:focus-within .msg__copy { opacity: 1; }
 .act-call__body .dpv { min-width: 0; }
+/* A call refused by a plugin inside the Claude CLI: who refused, and the person's own way on. */
+.plugin-refusal { display: grid; gap: 6px; padding: 8px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-ctl); background: var(--surface-inset); color: var(--text-2); font-size: var(--text-sm); }
+.plugin-refusal p { margin: 0; overflow-wrap: anywhere; }
+.plugin-refusal__title { display: flex; align-items: center; gap: 6px; color: var(--text-1); font-weight: 600; }
+.plugin-refusal__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (prefers-reduced-motion: reduce) { .act .ui-spinner { animation: none !important; } .act__chev, .act-call__chev { transition: none; } }
 /* Compact view: a delegation keeps its card, one step quieter (a thin line, no fill). */
 .transcript[data-activity="compact"] .tool-card:not([data-nested]) { border-color: var(--border-subtle); background: transparent; }

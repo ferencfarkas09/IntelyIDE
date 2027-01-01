@@ -1,11 +1,11 @@
-// `--policy-timeout=<ms>`: parsed and clamped to 1000..30000 (default 2000), and it is the wait of ProtocolClient for policy/decide.
+// `--policy-timeout=<ms>`: parsed and clamped to 1000..30000 (default 5000), and it is the wait of ProtocolClient for policy/decide.
 import { describe, expect, it } from 'vitest';
 import { parsePolicyTimeout, POLICY_TIMEOUT_MS, ProtocolClient } from '../src/protocol.js';
 
 describe('parsePolicyTimeout', () => {
-  it('defaults to 2000 when absent or unreadable', () => {
-    expect(POLICY_TIMEOUT_MS).toBe(2000);
-    for (const argv of [[], ['--providers=mock'], ['--policy-timeout='], ['--policy-timeout=abc'], ['--policy-timeout=NaN'], ['--policy-timeout=Infinity']]) expect(parsePolicyTimeout(argv)).toBe(2000);
+  it('defaults to 5000 when absent or unreadable', () => {
+    expect(POLICY_TIMEOUT_MS).toBe(5000);
+    for (const argv of [[], ['--providers=mock'], ['--policy-timeout='], ['--policy-timeout=abc'], ['--policy-timeout=NaN'], ['--policy-timeout=Infinity']]) expect(parsePolicyTimeout(argv)).toBe(5000);
   });
   it('uses the value and clamps it to 1000..30000', () => {
     expect(parsePolicyTimeout(['--policy-timeout=5000'])).toBe(5000);

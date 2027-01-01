@@ -4,6 +4,34 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.17.0] - 2027-01-01
+
+### Added
+
+- Claude Agent SDK: **Install it now** in Settings > AI > Claude and on the error of a run that could not start because of the SDK. It shows what would be downloaded and installs it after a second click, with the installer that ships in the app; no terminal is needed. Once after an update the app checks whether the installed SDK still fits and offers the same button.
+- Chrome: the run header can switch Chrome and the Agent terminal **on** for a run that is already there. New run fills in Chrome as it was at the last start with the same repositories.
+- A call refused by a protection built into the Claude CLI (`cc-plugin-privacy`) now says who refused it and offers **I'll run it**: the command is put at the prompt of a terminal and runs only when you press Enter.
+- Website: the IntelyIDE page has a "New in 1.17" section in English and Hungarian (fewer dead ends, your own Chrome, the Claude SDK with one button); the 1.16 section stays under it.
+
+### Changed
+
+- A run that uses your Chrome starts without the MCP servers that open an empty browser of their own (Playwright, Chrome DevTools).
+- The host may take 5 seconds (was 2) to judge a call before it is refused, and looks at each file only once per decision.
+
+### Fixed
+
+- Code with `item.key`, `rows[0].key` or `row?.key` was refused as a secret file in every project with more than 32 folders at its root, or when the value was indexed. Real key files stay refused.
+- `jest --testPathIgnorePatterns "/.claude/"` was refused as an access to a protected folder.
+- Long commands were refused with "the policy decision took too long" on a busy computer.
+- A search with a brace group inside another one (`{src,app/{a,b}}/**`) failed in ripgrep; the same pattern is now handed on with one level.
+
+### Known limitations
+
+- Computer use: Chrome needs the Claude in Chrome extension and a Claude subscription sign-in, and it stays off until Settings > Computer use is on. New run shows the Chrome switch for every mode except Auto; for an Auto run use the switch in the run header.
+- A refusal by the Claude CLI's own protection cannot be lifted from the IDE, for one call or for the session. **I'll run it** hands the command to you.
+- **Install it now** needs Node 24 or newer on the computer and installs the pinned version only.
+- Everything that 1.16.0 said still applies, unless it is listed above.
+
 ## [1.16.0] - 2026-12-11
 
 ### Added
@@ -457,7 +485,8 @@ First public release. This is alpha software.
 - Providers other than Claude, Happy, MongoDB Studio and Remote are proven only against mocks or on a local machine.
 - Version 0.1.0 still stores its state in the folder `IntelySwitchIDE` and uses Keychain services named after the earlier bundle identifier; a switch to `com.intelyhome.intelyide` with a migration is planned.
 
-[Unreleased]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.16.0...HEAD
+[Unreleased]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.17.0...HEAD
+[1.17.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.14.0...v1.14.1

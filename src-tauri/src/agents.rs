@@ -59,7 +59,7 @@ fn env_flag(name: &str) -> bool {
 }
 
 /// Where the bundled sidecar lives: an explicit override, the app's resources, or (dev builds) the repo checkout.
-fn sidecar_js() -> PathBuf {
+pub(crate) fn sidecar_js() -> PathBuf {
     if let Some(p) = std::env::var_os("INTELY_SIDECAR") {
         return PathBuf::from(p);
     }
@@ -82,7 +82,7 @@ fn bundled_sidecar(exe_dir: &std::path::Path, windows: bool) -> PathBuf {
 }
 
 /// Variables from the process that every agent environment starts from; the login shell overlays them.
-fn process_basics() -> HashMap<String, String> {
+pub(crate) fn process_basics() -> HashMap<String, String> {
     std::env::vars().filter(|(k, _)| matches!(k.as_str(), "PATH" | "HOME" | "USER" | "LANG" | "NVM_DIR") || k.starts_with("LC_")).collect()
 }
 

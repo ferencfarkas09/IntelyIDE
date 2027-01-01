@@ -173,7 +173,7 @@
   },
   "heartbeatMs": 2000,
   "leaseTtlMs": 15000,
-  "policyReplyTimeoutMs": 2000,
+  "policyReplyTimeoutMs": 5000,
   "protocolVersion": 1,
   "sdkToolCoverage": [
     {

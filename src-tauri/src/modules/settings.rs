@@ -202,13 +202,22 @@ pub async fn secrets_remove(state: State<'_, SettingsState>, key: String) -> Res
 
 #[tauri::command]
 pub async fn providers_list(state: State<'_, SettingsState>) -> Res<Vec<ProviderInfo>> {
-    state.core()?.providers.list().map_err(to_engine)
+    let mut list = state.core()?.providers.list().map_err(to_engine)?;
+    super::sdk::annotate(&mut list);
+    Ok(list)
 }
 
 #[tauri::command]
 pub async fn providers_detect(state: State<'_, SettingsState>, engine: State<'_, EngineSlot>) -> Res<Vec<ProviderInfo>> {
     let (providers, path) = (Arc::clone(&state.core()?.providers), login_path(&engine));
-    run_blocking(move || providers.detect(&path)).await
+    let sdk = super::sdk::refresh(&engine);
+    let list = run_blocking(move || providers.detect(&path)).await;
+    if let Some(sdk) = sdk {
+        let _ = sdk.await;
+    }
+    let mut list = list?;
+    super::sdk::annotate(&mut list);
+    Ok(list)
 }
 
 #[tauri::command]

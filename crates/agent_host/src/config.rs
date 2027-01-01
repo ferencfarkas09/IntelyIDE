@@ -102,7 +102,7 @@ pub fn limits_supplier(read_agents: impl Fn() -> serde_json::Map<String, serde_j
 /// Test and e2e switch that damages the policy channel on purpose. Only ever set from `INTELY_E2E=1` runs or tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyFault {
-    /// Never answer `policy/decide`: the sidecar must deny after its 2 s timeout.
+    /// Never answer `policy/decide`: the sidecar must deny after its 5 s timeout.
     Drop,
     /// Close the sidecar's stdin when the first `policy/decide` arrives: the sidecar must deny and stop.
     ClosePipe,
