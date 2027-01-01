@@ -14,6 +14,7 @@ A desktop Git client for working across several repositories at once, with codin
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/ferencfarkas09/IntelyIDE)](https://github.com/ferencfarkas09/IntelyIDE/releases)
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](#requirements)
+[![Buy me a coffee](https://img.shields.io/badge/buy_me_a_coffee-ffd76a?logo=buymeacoffee&logoColor=161b33)](https://buymeacoffee.com/fecnysmith)
 
 > [!NOTE]
 > IntelyIDE 1.3 is a stable release. The installed app starts in normal (writable) mode: like any Git client it can commit, push and save files in the repositories you open, and agent runs can edit files there. The protections described under "Safety model" are layered and best-effort, not a guarantee, and the in-app enforcement chip reads "Weak" until you run the proof suite on your machine. Use it on repositories you can restore, and do not leave agents running unattended. When started from source with `pnpm dev:app` it is read-only instead (it refuses commits, pushes, saves, agent runs and network access).

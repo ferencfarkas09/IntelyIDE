@@ -1,0 +1,5 @@
+# Own pnpm root: this test stand-in keeps its own lockfile so the root pnpm-lock.yaml is not touched.
+packages: []
+# socket.io's engine.io pins ws 8.21, which has published advisories (fixed in 8.23.4). Drop this once socket.io asks for a patched version.
+overrides:
+  ws: 8.23.4

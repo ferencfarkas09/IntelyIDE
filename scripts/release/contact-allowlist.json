@@ -10,6 +10,7 @@
   },
   "githubOtherPaths": {
     "/ferencfarkas09/IntelyOpti-releases": "public release repository of the separate IntelyOpti product, linked from its pages on the website",
+    "/ferencfarkas09/mascote": "public repository of the maintainer's Mascote kit, linked from its page on the website",
     "/rust-lang/crates.io-index": "cargo-deny registry index (deny.toml)",
     "/rhysd/actionlint": "pinned actionlint release download (CI)",
     "/rsms/inter": "upstream of the bundled Inter font (OFL text)",
@@ -75,6 +76,7 @@
     "a.b.workers.dev": "placeholder relay host in tests",
     "r.example.workers.dev": "placeholder relay host in tests",
     "get.example.dev": "placeholder host in mock data",
+    "buymeacoffee.com": "the maintainer's own donation page (buymeacoffee.com/fecnysmith), linked from the website header and the README at the maintainer's request; nothing is loaded from it",
     "deeppattern.ai": "website of DeepPattern, a service IntelyIDE connects to; linked from the website's Works with section at the maintainer's request, nothing is loaded from it",
     "api.githubcopilot.com": "address of the GitHub MCP server offered in the MCP catalog; contacted only after the person adds that entry and pastes a token of their own"
   },

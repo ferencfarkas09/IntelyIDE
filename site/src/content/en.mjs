@@ -18,6 +18,9 @@ export default {
       'IntelyOpti is a native SwiftUI Mac optimizer for Intel Macs: cleanup, Turbo, network speed, Mac Health and an AI Advisor. Try everything free for {{trial}} days.',
     dlTitle: 'Download IntelyIDE for macOS',
     dlDesc: 'Download IntelyIDE for macOS: versions, checksums, release notes and install help.',
+    mascoteTitle: 'Mascote: friendly characters for your app',
+    mascoteDesc: 'Mascote is a free, open-source set of {{mascotes}} characters for React, React Native, Node and plain HTML. They greet, cheer and point at the form field your user missed.',
+    mascoteOgAlt: 'Mascote: little characters that greet, cheer and point at the field you missed.',
     privacyTitle: 'Privacy | IntelyHome',
     privacyDesc: 'What intelyhome.com, the IntelyOpti trial and the apps collect, why, how long, and how to ask for deletion.',
     termsTitle: 'Terms | IntelyHome',
@@ -51,14 +54,17 @@ export default {
     pricing: 'Pricing',
     faq: 'FAQ',
     github: 'GitHub',
+    coffee: 'Buy me a coffee',
     ide: ['IntelyIDE', 'Free and open source IDE'],
     opti: ['IntelyOpti', 'Mac optimizer · {{trial}}-day free trial'],
+    mascote: ['Mascote', 'Free characters for your own app'],
     ideCta: 'Download free',
     optiCta: 'Start free trial',
   },
   subnav: {
     ide: [['new', 'New in 1.17'], ['trust', 'Trust'], ['speed', 'Speed'], ['agents-fast', 'Agents'], ['highlights', 'At a glance'], ['features', 'Features'], ['open-source', 'Open source'], ['install', 'Install'], ['faq', 'FAQ']],
     opti: [['features', 'Features'], ['modes', 'Pro Modes'], ['advisor', 'AI Advisor'], ['trial', 'Trial'], ['pricing', 'Pricing'], ['security', 'Security'], ['faq', 'FAQ']],
+    mascote: [['crew', 'Characters'], ['start', 'Start'], ['features', 'What it does'], ['works', 'Where it works'], ['manners', 'Good manners'], ['faq', 'FAQ']],
   },
   cross: {
     title: 'More from IntelyHome',
@@ -84,8 +90,8 @@ export default {
       points: ['Made by a working developer', 'Signed and notarized builds', 'No dark patterns'],
     },
     products: {
-      title: 'Two products, one standard',
-      lead: 'Both are native Mac apps with the same promises: they tell you what they will do, they ask before they change anything that matters, and they can be undone.',
+      title: 'Three products, one standard',
+      lead: 'Two native Mac apps, and a kit of characters for the apps you build. The Mac apps tell you what they will do, ask before they change anything that matters, and can be undone.',
       ide: {
         tag: 'Free · open source · GPL-3.0',
         h: 'IntelyIDE',
@@ -101,6 +107,15 @@ export default {
         cta: 'Start free trial',
         more: 'About IntelyOpti',
         shotAlt: 'IntelyOpti Smart Care dashboard showing the Mac health score.',
+      },
+      mascote: {
+        tag: 'Free · open source · MIT',
+        h: 'Mascote',
+        p: '{{mascotes}} little characters for the apps you build. They greet, cheer and point at the field your user missed, in React, React Native, Node and plain HTML.',
+        cta: 'Try it live',
+        more: 'About Mascote',
+        shotAlt: 'Fifteen Mascote characters, among them a chef, an astronaut, a pirate, a ninja, a knight and a firefighter.',
+        img: 'crew',
       },
     },
     why: {
@@ -817,7 +832,7 @@ export default {
   footer: {
     motion: { label: 'Animations', on: 'on', off: 'off', hint: 'Your system asks for reduced motion; turn animations on here.' },
     credit: 'IntelyHome is made by Ferenc Farkas, a developer.',
-    license: 'IntelyIDE is licensed under GPL-3.0-or-later. IntelyOpti is proprietary software.',
+    license: 'IntelyIDE is licensed under GPL-3.0-or-later. IntelyOpti is proprietary software. Mascote is licensed under MIT.',
     trademarks:
       'IntelyIDE is an independent project and is not affiliated with or endorsed by Anthropic. Claude is a trademark of Anthropic. macOS is a trademark of Apple Inc. Other product and company names, and their logos, belong to their owners and are shown only to name tools you can connect. No affiliation or endorsement is implied.',
     cols: { products: 'Products', company: 'IntelyHome', resources: 'Resources' },
@@ -843,6 +858,102 @@ export default {
     accept: 'Accept',
     decline: 'Decline',
     settings: 'Cookie settings',
+  },
+  mascote: {
+    hero: {
+      kicker: 'Free · open source · MIT',
+      title: 'Give your app a <span class="grad">friendly face.</span>',
+      lead: 'Mascote is a set of {{mascotes}} little characters for the apps you build. They greet, cheer and point at the field your user missed. One tag for React, React Native, Node and plain HTML.',
+      demo: 'Try it live',
+      github: 'View on GitHub',
+      points: ['Free for any project', 'No dependencies', 'English, Hungarian and German'],
+      cardsLabel: 'Mascote at a glance',
+      cards: [
+        { icon: 'users', h: '{{mascotes}} characters', p: 'Animals, robots, plants, snacks and more, in 11 groups.' },
+        { icon: 'check', h: 'Points at form errors', p: 'It finds the first wrong field by itself.' },
+        { icon: 'sliders', h: 'Your colours', p: '2D or 3D, any two colours, six moods.' },
+        { icon: 'sparkles', h: 'Or your own figure', p: 'Bring a drawing, or let an AI draw one.' },
+        { icon: 'heart', h: 'Good manners', p: 'Calm, accessible and easy to close.' },
+      ],
+    },
+    crew: {
+      title: 'Meet a few of them',
+      lead: 'All of them are drawn as vectors, so they stay sharp at every size.',
+      items: [['miu', 'Miu the cat, waving'], ['bip', 'Bip the robot, smiling'], ['napi', 'Napi the sunflower, smiling'], ['fagyi', 'Fagyi the ice cream, waving'], ['rexi', 'Rexi the dinosaur, waving'], ['kavi', 'Kávi the mug, smiling']],
+    },
+    start: {
+      title: 'Two steps to the first hello',
+      lead: 'Install the package, put the tag where you want the character to stand.',
+      hello: 'Hi! So glad you are here.',
+      note: 'The live page lets you dress up a character and copy the finished code.',
+      npm: 'mascote-kit on npm',
+    },
+    ways: {
+      title: 'What it does in your app',
+      lead: 'It can stand still, help with a form or drop by now and then.',
+      items: [
+        {
+          id: 'inline', icon: 'heart', h: 'It stands where you put it',
+          p: 'On an empty list, a welcome screen or a thank-you page. Press it and it says another of your texts.',
+          list: ['Flat 2D or soft 3D look', 'Body and accent colour of your choice', 'Six moods: idle, happy, waving, worried, surprised and sleepy'],
+          img: ['variants', 'A fox, a robot and a tomato, on the left in flat 2D, on the right in 3D.'],
+        },
+        {
+          id: 'form-help', icon: 'check', h: 'It points at the field that needs attention',
+          p: 'Hand over the errors object of your form library. The character goes to the first wrong field, waits while someone types, moves on to the next one, and is happy when everything is in place.',
+          list: ['Works with React Hook Form, Formik or your own errors', 'Your texts first, built-in ones when you have none', 'Clicks go through to your fields'],
+          img: ['form', 'A pink bunny next to the e-mail field of a form says: This e-mail address is limping a little. An @ or a dot must have rolled away.'],
+        },
+        {
+          id: 'peek', icon: 'clock', h: 'It drops by now and then',
+          p: 'It peeks in at the bottom of the page, says something and leaves. You decide how often, and what it says at which time of day.',
+          list: ['Every 30, 10 or 3 minutes, or your own number', 'Timed texts, such as "Enjoy your lunch!" between 11:00 and 13:00', 'Never shows up in a background tab'],
+          img: ['peek', 'An orange cat peeks in at the bottom right corner of a page and says: Good morning! Ready for a great day?'],
+        },
+        {
+          id: 'own', icon: 'sparkles', h: 'Bring your own character',
+          p: 'Your own figure gets what the built-in ones have: moods, visits, form help and speech bubbles.',
+          list: ['From an SVG, a picture or a JSON file', 'Or drawn by Claude, ChatGPT or Gemini with your own API key', 'A logo without a face can borrow ours'],
+          img: ['own', 'A teapot from a JSON file, a bear from an SVG file with mood layers, and a plain logo that got a Mascote face, each happy and worried.'],
+        },
+        {
+          id: 'native', icon: 'phone', h: 'The same tag in a phone app',
+          p: 'In React Native and Expo the characters are drawn with react-native-svg, and they help with forms there too.',
+          list: ['React Native 0.72 or newer', 'A complete example app in the repository'],
+          img: ['native', 'Two iPhone screens: a bunny points at the empty e-mail field, then is happy when both fields are filled in.'],
+        },
+      ],
+    },
+    works: {
+      title: 'Works where you work',
+      lead: 'One package, with an entry for each place.',
+      items: [
+        { icon: 'code', h: 'React and Next.js', p: 'React 18 or newer. Typed, and it works with server rendering.' },
+        { icon: 'phone', h: 'React Native and Expo', p: 'The same component, with react-native-svg next to it.' },
+        { icon: 'globe', h: 'HTML, Vue, Svelte, Angular', p: 'A custom element: mascote-figure. Settings are plain attributes.' },
+        { icon: 'server', h: 'Node', p: 'Draws a character as SVG text, for e-mails, avatars and static pages.' },
+      ],
+    },
+    manners: {
+      title: 'Good manners included',
+      lead: 'A mascot should help, not get in the way.',
+      items: [
+        { icon: 'keyboard', h: 'Accessible', p: 'Every figure has a name for screen readers, and everything works from the keyboard.' },
+        { icon: 'contrast', h: 'Calm', p: 'Nothing moves when the user prefers reduced motion.' },
+        { icon: 'lock', h: 'Private', p: 'No network requests, no storage, no tracking. Only the optional AI part talks to a service, the one you choose.' },
+        { icon: 'zap', h: 'Light', p: 'About 50 kB gzipped on the web, with all {{mascotes}} characters in it.' },
+      ],
+    },
+    faq: {
+      title: 'Questions',
+      items: [
+        ['Is it really free?', 'Yes. Mascote is open source under the MIT licence, for personal and commercial projects alike.'],
+        ['Do I need an API key?', 'No. The characters and their texts are in the package. You need a key only if you want an AI to draw a figure or write texts for you.'],
+        ['Which languages does it speak?', 'English, Hungarian and German are built in. You can add any other language, and your own texts can be in any language.'],
+        ['Can people turn it off?', 'Yes. A character that drops by can be closed, and your code is told about it, so you can keep it away.'],
+      ],
+    },
+    cta: { title: 'Find your favourite', p: 'Dress up a character on the live page and copy the code.' },
   },
   opti: {
     hero: {

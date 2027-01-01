@@ -2,11 +2,11 @@
   "schema": 1,
   "generator": {
     "tool": "scripts/licenses/gen.mjs",
-    "cargoLockSha256": "b8a438befb5c1dc3a9b096916e6aa71ef2f73f0b672a2ea7e6778e59eeccdaae",
+    "cargoLockSha256": "f03ae649baff9148c724730c22690065b189d34efe317e29f248d532944b8840",
     "pnpmLockSha256": {
-      "root": "ef19e2a3e05e8f95743d2671bb5fe1daedd95c56e9b8f0ef41a1b9bd302460fc",
-      "remote-web": "628d20ebdaa78e7c2c5791a1bbb5f0f7b9e3fb3df95db00db2b97f814783eff5",
-      "remote-relay": "cc5e10bbaf4eb2467ceda6e000339de15fe784987eefcd1e7af66c26c975f277"
+      "root": "a5b2265884cf21f1ff9d230d2c5262da9e0e01890939163a4bebe4607e47c933",
+      "remote-web": "8d1c8dca484948931a62215944fe79b51b503b78a9070e8b282bfd09ade432e2",
+      "remote-relay": "6fdf831de2f6cb6c60f89e5ac34252abc81856263888b1b26505e2bbdce435a7"
     },
     "platforms": [
       "x86_64-apple-darwin",
@@ -4496,10 +4496,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:getrandom@0.4.3",
+      "id": "cargo:getrandom@0.4.4",
       "kind": "cargo",
       "name": "getrandom",
-      "version": "0.4.3",
+      "version": "0.4.4",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -4517,7 +4517,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/rust-random/getrandom",
-      "sourceUrl": "https://crates.io/crates/getrandom/0.4.3",
+      "sourceUrl": "https://crates.io/crates/getrandom/0.4.4",
       "verdict": "ok"
     },
     {
@@ -5672,10 +5672,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:libc@0.2.191",
+      "id": "cargo:libc@0.2.192",
       "kind": "cargo",
       "name": "libc",
-      "version": "0.2.191",
+      "version": "0.2.192",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -5692,7 +5692,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/rust-lang/libc",
-      "sourceUrl": "https://crates.io/crates/libc/0.2.191",
+      "sourceUrl": "https://crates.io/crates/libc/0.2.192",
       "verdict": "ok"
     },
     {
@@ -6029,26 +6029,26 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:minisign-verify@0.3.0",
+      "id": "cargo:minisign-verify@0.3.2",
       "kind": "cargo",
       "name": "minisign-verify",
-      "version": "0.3.0",
+      "version": "0.3.2",
       "expression": "MIT",
       "chosen": [
         "MIT"
       ],
       "copyright": [
-        "Copyright (c) 2019-2025 Frank Denis"
+        "Copyright (c) 2019-2026 Frank Denis"
       ],
       "textIds": [
-        "730351aefc7d"
+        "3c074df33c33"
       ],
       "shippedIn": [
         "app"
       ],
       "distributed": true,
       "homepage": "https://github.com/jedisct1/rust-minisign-verify",
-      "sourceUrl": "https://crates.io/crates/minisign-verify/0.3.0",
+      "sourceUrl": "https://crates.io/crates/minisign-verify/0.3.2",
       "verdict": "ok"
     },
     {
@@ -6110,10 +6110,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:mio@1.2.3",
+      "id": "cargo:mio@1.2.6",
       "kind": "cargo",
       "name": "mio",
-      "version": "1.2.3",
+      "version": "1.2.6",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -6129,7 +6129,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/tokio-rs/mio",
-      "sourceUrl": "https://crates.io/crates/mio/1.2.3",
+      "sourceUrl": "https://crates.io/crates/mio/1.2.6",
       "verdict": "ok"
     },
     {
@@ -6203,10 +6203,10 @@
       "verdict": "attention"
     },
     {
-      "id": "cargo:mongodb@3.10.2",
+      "id": "cargo:mongodb@3.11.0",
       "kind": "cargo",
       "name": "mongodb",
-      "version": "3.10.2",
+      "version": "3.11.0",
       "expression": "Apache-2.0",
       "chosen": [
         "Apache-2.0"
@@ -6220,15 +6220,15 @@
       ],
       "distributed": true,
       "homepage": "https://www.mongodb.com/docs/drivers/rust",
-      "sourceUrl": "https://crates.io/crates/mongodb/3.10.2",
+      "sourceUrl": "https://crates.io/crates/mongodb/3.11.0",
       "generic": true,
       "verdict": "attention"
     },
     {
-      "id": "cargo:mongodb-internal-macros@3.10.2",
+      "id": "cargo:mongodb-internal-macros@3.11.0",
       "kind": "cargo",
       "name": "mongodb-internal-macros",
-      "version": "3.10.2",
+      "version": "3.11.0",
       "expression": "Apache-2.0",
       "chosen": [
         "Apache-2.0"
@@ -6242,7 +6242,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/mongodb/mongo-rust-driver",
-      "sourceUrl": "https://crates.io/crates/mongodb-internal-macros/3.10.2",
+      "sourceUrl": "https://crates.io/crates/mongodb-internal-macros/3.11.0",
       "generic": true,
       "verdict": "attention"
     },
@@ -7056,10 +7056,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:plist@1.10.4",
+      "id": "cargo:plist@1.11.0",
       "kind": "cargo",
       "name": "plist",
-      "version": "1.10.4",
+      "version": "1.11.0",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -7075,7 +7075,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/ebarnard/rust-plist",
-      "sourceUrl": "https://crates.io/crates/plist/1.10.4",
+      "sourceUrl": "https://crates.io/crates/plist/1.11.0",
       "verdict": "ok"
     },
     {
@@ -7968,10 +7968,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:rustix@1.1.6",
+      "id": "cargo:rustix@1.1.7",
       "kind": "cargo",
       "name": "rustix",
-      "version": "1.1.6",
+      "version": "1.1.7",
       "expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -7988,14 +7988,14 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/bytecodealliance/rustix",
-      "sourceUrl": "https://crates.io/crates/rustix/1.1.6",
+      "sourceUrl": "https://crates.io/crates/rustix/1.1.7",
       "verdict": "ok"
     },
     {
-      "id": "cargo:rustls@0.23.46",
+      "id": "cargo:rustls@0.23.49",
       "kind": "cargo",
       "name": "rustls",
-      "version": "0.23.46",
+      "version": "0.23.49",
       "expression": "Apache-2.0 OR ISC OR MIT",
       "chosen": [
         "MIT"
@@ -8014,7 +8014,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/rustls/rustls",
-      "sourceUrl": "https://crates.io/crates/rustls/0.23.46",
+      "sourceUrl": "https://crates.io/crates/rustls/0.23.49",
       "verdict": "ok"
     },
     {
@@ -8810,10 +8810,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:sha2@0.11.1",
+      "id": "cargo:sha2@0.11.3",
       "kind": "cargo",
       "name": "sha2",
-      "version": "0.11.1",
+      "version": "0.11.3",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -8833,7 +8833,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/RustCrypto/hashes",
-      "sourceUrl": "https://crates.io/crates/sha2/0.11.1",
+      "sourceUrl": "https://crates.io/crates/sha2/0.11.3",
       "verdict": "ok"
     },
     {
@@ -9652,10 +9652,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:tar@0.4.46",
+      "id": "cargo:tar@0.4.47",
       "kind": "cargo",
       "name": "tar",
-      "version": "0.4.46",
+      "version": "0.4.47",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -9672,7 +9672,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/composefs/tar-rs",
-      "sourceUrl": "https://crates.io/crates/tar/0.4.46",
+      "sourceUrl": "https://crates.io/crates/tar/0.4.47",
       "verdict": "ok"
     },
     {
@@ -9890,10 +9890,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:thiserror@2.0.21",
+      "id": "cargo:thiserror@2.0.24",
       "kind": "cargo",
       "name": "thiserror",
-      "version": "2.0.21",
+      "version": "2.0.24",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -9908,7 +9908,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/dtolnay/thiserror",
-      "sourceUrl": "https://crates.io/crates/thiserror/2.0.21",
+      "sourceUrl": "https://crates.io/crates/thiserror/2.0.24",
       "verdict": "ok"
     },
     {
@@ -9934,10 +9934,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:thiserror-impl@2.0.21",
+      "id": "cargo:thiserror-impl@2.0.24",
       "kind": "cargo",
       "name": "thiserror-impl",
-      "version": "2.0.21",
+      "version": "2.0.24",
       "expression": "MIT OR Apache-2.0",
       "chosen": [
         "MIT"
@@ -9952,7 +9952,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/dtolnay/thiserror",
-      "sourceUrl": "https://crates.io/crates/thiserror-impl/2.0.21",
+      "sourceUrl": "https://crates.io/crates/thiserror-impl/2.0.24",
       "verdict": "ok"
     },
     {
@@ -10098,10 +10098,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:tokio@1.54.1",
+      "id": "cargo:tokio@1.55.0",
       "kind": "cargo",
       "name": "tokio",
-      "version": "1.54.1",
+      "version": "1.55.0",
       "expression": "MIT",
       "chosen": [
         "MIT"
@@ -10117,7 +10117,7 @@
       ],
       "distributed": true,
       "homepage": "https://tokio.rs",
-      "sourceUrl": "https://crates.io/crates/tokio/1.54.1",
+      "sourceUrl": "https://crates.io/crates/tokio/1.55.0",
       "verdict": "ok"
     },
     {
@@ -10931,10 +10931,10 @@
       "verdict": "ok"
     },
     {
-      "id": "cargo:uuid@1.29.3",
+      "id": "cargo:uuid@1.30.0",
       "kind": "cargo",
       "name": "uuid",
-      "version": "1.29.3",
+      "version": "1.30.0",
       "expression": "Apache-2.0 OR MIT",
       "chosen": [
         "MIT"
@@ -10952,7 +10952,7 @@
       ],
       "distributed": true,
       "homepage": "https://github.com/uuid-rs/uuid",
-      "sourceUrl": "https://crates.io/crates/uuid/1.29.3",
+      "sourceUrl": "https://crates.io/crates/uuid/1.30.0",
       "verdict": "ok"
     },
     {

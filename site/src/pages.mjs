@@ -103,6 +103,7 @@ function header(ctx, path) {
 <ul class="submenu" id="products-menu" aria-labelledby="products-btn">
 <li><a href="${to('intelyide')}"${current('intelyide')}${ga('nav', 'product-ide')}><strong>${t.nav.ide[0]}</strong><span>${t.nav.ide[1]}</span></a></li>
 <li><a href="${to('intelyopti')}"${current('intelyopti')}${ga('nav', 'product-opti')}><strong>${t.nav.opti[0]}</strong><span>${t.nav.opti[1]}</span></a></li>
+<li><a href="${to('mascote')}"${current('mascote')}${ga('nav', 'product-mascote')}><strong>${t.nav.mascote[0]}</strong><span>${t.nav.mascote[1]}</span></a></li>
 </ul>
 </li>`;
   const links = [
@@ -125,6 +126,7 @@ ${ctx.noLang ? '' : `<li><a href="${href(ctx, switchPath)}" hreflang="${otherLan
 </nav>
 <div class="bar-actions">
 ${ctx.sticky ? `<a class="btn btn-sm hdr-dl" href="${esc(dl)}"${ga('download', 'header')}>${icons.download('sm')}<span>${rel.multi ? t.dl.buttonGeneric : t.dl.button}</span></a>` : ''}
+<a class="btn btn-sm coffee-btn" href="${esc(ctx.cfg.coffeeUrl)}"${external(ctx)}${ga('cta', 'header-coffee')}>${icons.coffee(20)}<span>${t.nav.coffee}</span></a>
 <button type="button" class="icon-btn js-only" id="theme-toggle"${ga('theme', 'header')} aria-pressed="false" aria-label="${t.ui.theme}">${icons.theme()}</button>
 <button type="button" class="icon-btn js-only menu-btn" aria-expanded="false" aria-controls="site-nav" aria-label="${t.ui.menu}">${icons.menu()}</button>
 </div>
@@ -238,6 +240,7 @@ function footer(ctx) {
   const products = col(t.footer.cols.products, [
     [href(ctx, pagePath(lang, 'intelyide')), t.nav.ide[0], 'ide'],
     [href(ctx, pagePath(lang, 'intelyopti')), t.nav.opti[0], 'opti'],
+    [href(ctx, pagePath(lang, 'mascote')), t.nav.mascote[0], 'mascote'],
     [href(ctx, dlPath(lang)), l.download, 'download'],
     [`${href(ctx, pagePath(lang, 'intelyopti'))}#get`, l.trial, 'trial'],
   ]);
@@ -643,6 +646,121 @@ ${crossBand(ctx, 'opti')}`;
   });
 }
 
+/** Pictures of the Mascote kit (assets/img/mascote, taken from its own repository), with their real sizes so the page does not jump. */
+const MASCOTE_DIMS = { crew: [2560, 1584], form: [2240, 1660], peek: [2240, 850], own: [2560, 580], variants: [2560, 560], native: [2048, 1216] };
+function mascoteImg(ctx, name, alt) {
+  const [w, h] = MASCOTE_DIMS[name];
+  return `<img class="mimg-${name}" src="${ctx.root}assets/img/mascote/${name}.webp" alt="${esc(alt)}" width="${w}" height="${h}" loading="lazy" decoding="async">`;
+}
+
+/** The Mascote kit: a free, open source package of characters for other people's apps. */
+function mascote(ctx) {
+  const { t, cfg, lang } = ctx;
+  const m = t.mascote;
+  const k = cfg.mascote;
+  const buttons = (where, cls = '') => `<div class="cta-row${cls}"><a class="btn btn-grad btn-lg" href="${esc(k.demoUrl)}"${external()}${ga('cta', `mascote-${where}-demo`)}>${m.hero.demo}</a><a class="btn btn-ghost btn-lg" href="${esc(k.repoUrl)}"${external()}${ga('cta', `mascote-${where}-github`)}>${icons.github(18)}<span>${m.hero.github}</span></a></div>`;
+  const cards = (items) => `<ul class="cards">${items.map((i) => `<li class="card">${iconTile(i.icon)}<h3>${i.h}</h3><p>${i.p}</p></li>`).join('')}</ul>`;
+  const crew = m.crew.items.map(([id, alt]) => `<li><img src="${ctx.root}assets/img/mascote/${id}.svg" alt="${esc(alt)}" width="160" height="160" loading="lazy" decoding="async"></li>`).join('');
+  const ways = m.ways.items
+    .map((f) => `<article class="feature" id="${f.id}" aria-labelledby="${f.id}-h">
+<div class="feature-text">
+${iconTile(f.icon)}
+<h3 id="${f.id}-h">${f.h}</h3>
+<p>${f.p}</p>
+<ul class="ticks">${f.list.map((x) => `<li>${x}</li>`).join('')}</ul>
+</div>
+<div class="feature-media">${frame(mascoteImg(ctx, f.img[0], f.img[1]))}</div>
+</article>`)
+    .join('\n');
+  const faq = m.faq.items.map(([q, a]) => `<details class="faq-item"><summary>${q}</summary><p>${a}</p></details>`).join('\n');
+  const hero = heroSplit(ctx, {
+    kicker: m.hero.kicker, title: m.hero.title, lead: m.hero.lead, cards: m.hero.cards, cardsLabel: m.hero.cardsLabel,
+    copy: `${buttons('hero')}
+<ul class="points">${m.hero.points.map((x) => `<li>${checkIcon}${x}</li>`).join('')}</ul>`,
+  });
+  const body = `${hero}
+
+<section class="section tight" id="crew" aria-labelledby="crew-h">
+<div class="wrap center">
+<h2 id="crew-h">${m.crew.title}</h2>
+<p class="lead">${m.crew.lead}</p>
+<ul class="crew">${crew}</ul>
+</div>
+</section>
+
+<section class="section soft" id="start" aria-labelledby="start-h">
+<div class="wrap narrow">
+<h2 id="start-h">${m.start.title}</h2>
+<p class="lead">${m.start.lead}</p>
+<pre tabindex="0"><code>npm install mascote-kit</code></pre>
+<pre tabindex="0"><code>${esc(`import { Mascote } from 'mascote-kit';
+
+<Mascote character="miu" variant="3d" message="${m.start.hello}" />`)}</code></pre>
+<p class="note">${m.start.note} <a href="${esc(k.npmUrl)}"${external()}${ga('cta', 'mascote-npm')}>${m.start.npm}</a></p>
+</div>
+</section>
+
+<section class="section" id="features" aria-labelledby="features-h">
+<div class="wrap">
+<h2 id="features-h">${m.ways.title}</h2>
+<p class="lead">${m.ways.lead}</p>
+${ways}
+</div>
+</section>
+
+<section class="section soft" id="works" aria-labelledby="works-h">
+<div class="wrap"><h2 id="works-h">${m.works.title}</h2><p class="lead">${m.works.lead}</p>
+${cards(m.works.items)}</div>
+</section>
+
+<section class="section" id="manners" aria-labelledby="manners-h">
+<div class="wrap"><h2 id="manners-h">${m.manners.title}</h2><p class="lead">${m.manners.lead}</p>
+${cards(m.manners.items)}</div>
+</section>
+
+<section class="section soft" id="faq" aria-labelledby="faq-h">
+<div class="wrap narrow"><h2 id="faq-h">${m.faq.title}</h2>
+${faq}
+</div>
+</section>
+
+<section class="section final-cta" aria-labelledby="final-h">
+<div class="wrap narrow center">
+<h2 id="final-h">${m.cta.title}</h2>
+<p class="lead">${m.cta.p}</p>
+${buttons('final', ' cta-center')}
+</div>
+</section>`;
+  return shell(ctx, {
+    title: t.meta.mascoteTitle,
+    desc: t.meta.mascoteDesc,
+    path: pagePath(lang, 'mascote'),
+    body,
+    ogImage: 'og-mascote.png',
+    ogAlt: t.meta.mascoteOgAlt,
+    subnav: t.subnav.mascote,
+    ld: mascoteLd(ctx),
+  });
+}
+
+function mascoteLd(ctx) {
+  const { cfg, t, lang } = ctx;
+  const data = {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareSourceCode',
+    name: 'Mascote',
+    description: t.meta.mascoteDesc,
+    codeRepository: cfg.mascote.repoUrl,
+    license: `${cfg.mascote.repoUrl}/blob/main/LICENSE`,
+    programmingLanguage: 'TypeScript',
+    inLanguage: lang,
+    url: ctx.abs(pagePath(lang, 'mascote')),
+    author: { '@type': 'Person', name: 'Ferenc Farkas' },
+    publisher: { '@type': 'Organization', name: 'IntelyHome', url: cfg.orgUrl },
+  };
+  return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
+}
+
 function optiLd(ctx) {
   const { cfg, t, opti, lang } = ctx;
   const o = cfg.intelyopti;
@@ -688,7 +806,7 @@ function home(ctx0) {
 <p>${product.p}</p>
 <div class="cta-row"><a class="btn btn-grad" href="${esc(primary.href)}"${ga(primary.kind, `home-${kind}`)}>${primary.icon ?? ''}<span>${product.cta}</span></a><a class="btn btn-ghost" href="${primary.more}"${ga('cta', `home-${kind}-more`)}>${product.more}</a></div>
 </div>
-<div class="pcard-shot">${frame(picture(ctx.root, shot, product.shotAlt, { sizes: '(min-width: 1000px) 520px, 92vw' }))}</div>
+<div class="pcard-shot">${frame(product.img ? mascoteImg(ctx, product.img, product.shotAlt) : picture(ctx.root, shot, product.shotAlt, { sizes: '(min-width: 1000px) 520px, 92vw' }))}</div>
 </article>`;
   const showcase = h.showcase.items
     .map((i) => `<figure class="shot-card">${frame(picture(ctx.root, i.slot, i.alt, { sizes: '(min-width: 1000px) 540px, 92vw' }))}<figcaption><span class="pill">${i.kind === 'ide' ? 'IntelyIDE' : 'IntelyOpti'}</span> ${i.cap}</figcaption></figure>`)
@@ -710,6 +828,7 @@ function home(ctx0) {
 <div class="pcards">
 ${card('ide', h.products.ide, 'hero', { href: dlUrl, kind: 'download', icon: icons.download('sm'), more: ideUrl })}
 ${card('opti', h.products.opti, 'opti-dashboard', { href: `${optiUrl}#get`, kind: 'cta', more: optiUrl })}
+${card('mascote', h.products.mascote, '', { href: cfg.mascote.demoUrl, kind: 'cta', more: href(ctx, pagePath(lang, 'mascote')) })}
 </div>
 </div>
 </section>
@@ -1126,4 +1245,4 @@ function notFound(ctx) {
   return shell(ctx, { title: t.meta.notFoundTitle, desc: t.meta.notFoundDesc, path: '/404.html', body, noindex: true, alternates: false });
 }
 
-export const pages = { home, ide, opti, privacy, terms, download, notFound };
+export const pages = { home, ide, opti, mascote, privacy, terms, download, notFound };

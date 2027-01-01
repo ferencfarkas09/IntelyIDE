@@ -29,7 +29,7 @@ const abs = (path) => `${cfg.siteUrl}${cfg.basePath}${path}`;
 rmSync(dist, { recursive: true, force: true });
 cpSync(join(root, 'src/static'), dist, { recursive: true });
 
-const PAGES = [['', 'home'], ['intelyide', 'ide'], ['intelyopti', 'opti'], ['download', 'download'], ['privacy', 'privacy'], ['terms', 'terms']];
+const PAGES = [['', 'home'], ['intelyide', 'ide'], ['intelyopti', 'opti'], ['mascote', 'mascote'], ['download', 'download'], ['privacy', 'privacy'], ['terms', 'terms']];
 const langs = [
   { raw: en, prefix: '/', dir: '' },
   { raw: hu, prefix: '/hu/', dir: 'hu/' },
