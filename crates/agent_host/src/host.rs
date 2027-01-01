@@ -2985,13 +2985,13 @@ impl Inner {
         }
     }
 
-    /// The pictures of a batch's tool results go into the attachment store; the events keep references to them.
+    /// The pictures of a batch's tool results go into their store; the events keep references to them.
     fn store_pictures(&self, agent_id: &str, batch: &mut [BatchEvent]) {
         let mut store: Option<intely_attachments::Store> = None;
         for b in batch {
             let Some(blobs) = b.blobs.take() else { continue };
             let EventKind::ToolResult { images, .. } = &mut b.kind else { continue };
-            let store = store.get_or_insert_with(|| intely_attachments::Store::new(self.cfg.data_dir.join(crate::run::ATTACHMENTS_DIR)));
+            let store = store.get_or_insert_with(|| intely_attachments::Store::new(self.cfg.data_dir.join(crate::pictures::DIR)));
             *images = crate::pictures::store_all(store, agent_id, &blobs);
         }
     }

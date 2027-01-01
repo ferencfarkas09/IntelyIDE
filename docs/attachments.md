@@ -59,7 +59,7 @@ Dedupe by SHA-256 within a draft ("already attached"). Names are sanitised to on
 - Transcripts store only metadata (`id, name, mime, size, kind, sha256`), never contents or paths.
 
 ## Pictures of tool results
-Pictures an agent's tools return use the same store, in a folder of their own per run: `attachments/run-<agentId>`.
+Pictures an agent's tools return use the same kind of store in a directory of its own, with a folder per run: `<state>/pictures/run-<agentId>`. Unlike `attachments/` it is not a context directory: no agent can read it, not even in a later run, because a screenshot can show anything you had open.
 - The sidecar takes the image blocks out of a tool result (`sidecar/src/pictures.ts`, for Claude, Codex and ACP) and hands their bytes to the host once, as `blobs` beside the event.
 - The host (`crates/agent_host/src/pictures.rs`) decides by the bytes, not by the name or the stated type: PNG, JPEG, GIF and WebP, 5 MB each, 12 per result; anything else is dropped. When a run reaches the size limit of its folder, its oldest pictures make room.
 - Events, the run log and the transcript carry only the reference (`tool.result.images`), never the bytes. Phones and shared team runs get neither.

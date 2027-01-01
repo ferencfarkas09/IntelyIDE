@@ -14,29 +14,33 @@ type Res<T> = Result<T, EngineError>;
 
 pub struct AttachmentsState {
     pub store: Store,
+    /// Pictures the tools of runs returned (`intely_agent_host::pictures`): only read here, and never open to an agent.
+    pictures: Store,
 }
 
 fn to_err(e: intely_attachments::AttachError) -> EngineError {
     EngineError::new(e.code, e.message)
 }
 
-pub fn state_root() -> PathBuf {
+fn state_dir() -> PathBuf {
     std::env::var_os("INTELY_DATA_DIR")
         .map(PathBuf::from)
         .or_else(intely_agent_core::events::log::JsonlEventLog::default_base_dir)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("attachments")
 }
 
-/// Called once from `setup` (track marker in `lib.rs`): creates the state and sweeps drafts older than 7 days.
+/// Called once from `setup` (track marker in `lib.rs`): creates the state and sweeps drafts and the pictures of runs older than 7 days.
 pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let store = Store::new(state_root());
-    let sweeper = store.clone();
+    let store = Store::new(state_dir().join("attachments"));
+    let pictures = Store::new(state_dir().join(intely_agent_host::pictures::DIR));
+    let sweepers = [store.clone(), pictures.clone()];
     tauri::async_runtime::spawn_blocking(move || {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        sweeper.cleanup(now, STALE_AFTER_MS);
+        for s in sweepers {
+            s.cleanup(now, STALE_AFTER_MS);
+        }
     });
-    app.manage(AttachmentsState { store });
+    app.manage(AttachmentsState { store, pictures });
     Ok(())
 }
 
@@ -109,12 +113,15 @@ pub async fn attachment_list(state: State<'_, AttachmentsState>, draft_id: Strin
 
 #[tauri::command]
 pub async fn attachment_read(state: State<'_, AttachmentsState>, draft_id: Option<String>, id: String) -> Result<Response, EngineError> {
-    // A transcript only knows the attachment id; a composer knows its draft.
-    let draft = match draft_id {
-        Some(d) => d,
-        None => state.store.locate(&id).map_err(to_err)?.draft_id,
+    // A transcript only knows the id, of a file of a message or of a picture a tool returned; a composer knows its draft.
+    let (store, draft) = match draft_id {
+        Some(d) => (&state.store, d),
+        None => match state.store.locate(&id) {
+            Ok(m) => (&state.store, m.draft_id),
+            Err(_) => (&state.pictures, state.pictures.locate(&id).map_err(to_err)?.draft_id),
+        },
     };
-    state.store.read(&draft, &id).map(Response::new).map_err(to_err)
+    store.read(&draft, &id).map(Response::new).map_err(to_err)
 }
 
 #[tauri::command]

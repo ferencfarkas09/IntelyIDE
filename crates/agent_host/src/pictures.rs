@@ -1,12 +1,15 @@
 //! Pictures a tool returned (a screenshot, an image file it read): the sidecar sends their bytes next to the `tool.result`, this
-//! module puts them into the attachment store and the event keeps references only. They live in the run's own folder of the
-//! store, so the transcript reads them like the pictures of a message and the store's seven-day sweep removes them.
+//! module stores them and the event keeps references only. The store has the shape of the attachment store (a folder per run, the
+//! seven-day sweep) but a directory of its own, [`DIR`]: `attachments/` is readable by the agent of every run, and a screenshot one
+//! run took of your browser is nobody else's business.
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use intely_agent_core::events::types::{AttachmentRef, ImageBlob};
 use intely_attachments::{Store, MAX_IMAGE_BYTES};
 
+/// `<state dir>/pictures`. Not a context directory of any run: the jail refuses it to agents like the rest of the state directory.
+pub const DIR: &str = "pictures";
 /// Pictures kept of one tool result; a tool that returns more shows the first ones.
 pub const MAX_PER_RESULT: usize = 12;
 

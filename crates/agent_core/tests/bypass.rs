@@ -884,6 +884,14 @@ fn the_attachment_store_is_a_read_only_context_directory() {
     assert_eq!((d.decision, d.by), (Decision::Deny, DecidedBy::HardStop));
     let d = decide_tool(&c, "Read", serde_json::json!({ "file_path": format!("{s}/enforcement.json") }));
     assert_eq!((d.decision, d.by), (Decision::Deny, DecidedBy::HardStop));
+    // the pictures other runs' tools returned (agent_host::pictures::DIR) are no context either, whatever the tool and the mode
+    let picture = format!("{s}/pictures/run-1/abc/picture.png");
+    for mode in [PermissionMode::ReadOnly, PermissionMode::Edit, PermissionMode::Bypass] {
+        c.mode = mode;
+        let d = decide_tool(&c, "Read", serde_json::json!({ "file_path": picture }));
+        assert_eq!((d.decision, d.by), (Decision::Deny, DecidedBy::HardStop), "reading a picture of another run, {mode:?}");
+        assert_eq!(bash(&c, &format!("cp '{picture}' .")).by, DecidedBy::HardStop, "copying a picture of another run, {mode:?}");
+    }
 }
 
 #[test]
