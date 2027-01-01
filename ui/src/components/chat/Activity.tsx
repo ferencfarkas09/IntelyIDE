@@ -8,6 +8,7 @@ import { ThinkingBlock } from "./Cards";
 import { CopyButton } from "./Bubbles";
 import { diffLines } from "./diffLines";
 import { fmtDuration } from "./format";
+import { PluginRefusalNote } from "./PluginRefusal";
 import { DiffPreview, KIND_ICON, splitPath } from "./Tools";
 
 /**
@@ -157,6 +158,7 @@ export function ActivityCall(props: { item: ToolItem; state: OpenState }) {
       </button>
       <Show when={open()}>
         <div class="act-call__body">
+          <PluginRefusalNote item={props.item} />
           <Show when={longCommand() ? command() : undefined}>
             {(c) => (
               <div class="act-block" role="group" aria-label={t("activity.command")}>

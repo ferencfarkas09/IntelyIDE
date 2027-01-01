@@ -4,9 +4,10 @@ import { revokeAcceptAll, revokeComputer, setComputerSurface, type AgentRow } fr
 import { foreignReason, isForeign } from "../../store/agentScope";
 import { repoConfig } from "../../store/workspace";
 import { providerName } from "../../modules/providers/catalog";
+import { computerEnabled } from "../../modules/computer/toggle";
 import { LocationChip } from "../../modules/servers/LocationChip";
 import { ProviderMark } from "../../modules/providers/ProviderMark";
-import { Badge, Ban, FileSearch, IconButton, RepoBadge, Rewind, ShieldAlert, ShieldCheck, Square, StatusDot, toast, Tooltip, X } from "../../ui-kit";
+import { Badge, Ban, FileSearch, Globe, IconButton, RepoBadge, Rewind, ShieldAlert, ShieldCheck, Square, SquareTerminal, StatusDot, toast, Tooltip, X } from "../../ui-kit";
 import { t, type MessageKey } from "../../i18n";
 import { costLabel, effortChip, fmtTokens, modelLabel, platformTier, TIER_LABEL, TIER_TITLE, TIER_TONE } from "./format";
 import { McpChip } from "./McpChip";
@@ -182,6 +183,29 @@ export function RunHeader(props: { agent: AgentRow; stopping: boolean; onInterru
               <IconButton icon={Ban} size="sm" variant="ghost" label={t("computer.chip.stop")} tooltip={t("computer.chip.stop")} data-testid="computer-revoke" onClick={() => void revokeComputer(a().agentId).catch(() => toast.error(t("computer.chip.stopFailed")))} />
             </span>
           )}
+        </Show>
+        {/* The same switches for a run that is already there: offered only while Settings > Computer use is on, for a local Claude run. A click here
+            is the person's own; the host checks the rest and restarts the session with the tools when the run is idle. */}
+        <Show when={computerEnabled() && !foreign() && !a().location && a().provider === "claude"}>
+          <For each={[["chrome", Globe], ["terminal", SquareTerminal]] as const}>
+            {([surface, icon]) => {
+              const what = () => t(`computer.chip.${surface}`);
+              const label = () => t("computer.chip.on", { what: what() });
+              return (
+                <Show when={!a().computer?.[surface]}>
+                  <IconButton
+                    icon={icon}
+                    size="sm"
+                    variant="ghost"
+                    label={label()}
+                    tooltip={a().permission === "bypass" ? `${label()}. ${t("computer.switch.warnBypass")}` : label()}
+                    data-testid={`computer-on-${surface}`}
+                    onClick={() => void setComputerSurface(a().agentId, surface, true).catch(() => toast.error(t("computer.chip.onFailed", { what: what() })))}
+                  />
+                </Show>
+              );
+            }}
+          </For>
         </Show>
         <McpChip agent={a()} />
         <Tooltip label={tierTitle()}>

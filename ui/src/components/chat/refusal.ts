@@ -26,6 +26,22 @@ export function refusalOf(output: string | null | undefined): Refusal | undefine
   return reason ? { reason, ...(rule ? { rule } : {}) } : undefined;
 }
 
+export interface PluginRefusal {
+  /** The plugin inside the CLI that said no, e.g. `cc-plugin-privacy`. */
+  plugin: string;
+  tool: string;
+  reason: string;
+}
+
+/**
+ * `Permission to use Bash denied by plugin cc-plugin-privacy: <reason>`: a refusal of a plugin that is built into the Claude CLI. It is not
+ * the IDE's, and no answer of the IDE lifts it; the person can run the command themselves.
+ */
+export function pluginRefusalOf(output: string | null | undefined): PluginRefusal | undefined {
+  const m = /^Permission to use (\S{1,80}) denied by plugin ([\w.@/-]{1,80}):\s*(\S[\s\S]*)$/.exec((output ?? "").trim());
+  return m ? { tool: m[1], plugin: m[2], reason: m[3] } : undefined;
+}
+
 /** The rules whose cause the model or the person can name in a few words. The rest show the first sentence of the reason. */
 const HEADLINES: ReadonlyArray<[prefix: string, key: MessageKey]> = [
   ["exec.auto.outside-jail", "chat.refusal.outsideJail"],

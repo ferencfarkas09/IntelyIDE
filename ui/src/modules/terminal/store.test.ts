@@ -102,3 +102,33 @@ describe("terminal store", () => {
     open.mockRestore();
   });
 });
+
+describe("a command put at the prompt", () => {
+  const sent = async (command: string, bracketed: boolean) => {
+    const write = vi.spyOn(ipc.term, "write").mockResolvedValue(undefined as never);
+    const going = store.prefillTerminal({ cwd: "/work/demo" }, command, bracketed ? 1000 : 60);
+    await flush();
+    if (bracketed) Object.assign(views[0].term, { modes: { bracketedPasteMode: true } });
+    const result = await going;
+    const out = write.mock.calls.map((c) => c[1]);
+    write.mockRestore();
+    return { result, out };
+  };
+
+  it("is pasted as one piece once the shell takes a paste, and never with an Enter of its own", async () => {
+    expect(await sent("python3 - <<'E'\nprint(1)\nE\n\n", true)).toEqual({ result: "typed", out: ["\x1b[200~python3 - <<'E'\rprint(1)\rE\x1b[201~"] });
+  });
+
+  it("is typed without an Enter into a shell with no bracketed paste, when it is one short line", async () => {
+    expect(await sent("npm test\n", false)).toEqual({ result: "typed", out: ["npm test"] });
+  });
+
+  it("is left to the clipboard when typing it could run something at once", async () => {
+    expect(await sent("echo a\necho b", false)).toEqual({ result: "paste", out: [] });
+    expect(await sent("echo a\tb", false)).toEqual({ result: "paste", out: [] });
+  });
+
+  it("with a control character is never typed: it could end the paste and run the rest", async () => {
+    for (const bad of ["echo a\x1b[201~\rrm x", "echo a\rrm x", "echo \x03 x", "echo \x9b201~"]) expect(await sent(bad, true)).toEqual({ result: "paste", out: [] });
+  });
+});

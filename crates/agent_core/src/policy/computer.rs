@@ -54,7 +54,7 @@ wire_types! {
         /// The extras toggle `computer.use` (Settings). Off = nothing is offered and every call is refused.
         #[serde(default)]
         pub enabled: bool,
-        /// The per-run switches (default off, never remembered).
+        /// The per-run switches (default off; the host never turns one on by itself).
         #[serde(default)]
         pub chrome: bool,
         #[serde(default)]

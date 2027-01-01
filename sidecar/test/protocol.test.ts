@@ -53,11 +53,11 @@ describe('policy/decide fails closed (providers-plan 5.5)', () => {
     expect(Date.now() - t0).toBeLessThan(500);
   });
 
-  it('defaults to a 2 s timeout', async () => {
+  it('defaults to a 5 s timeout', async () => {
     vi.useFakeTimers();
     const { c } = pair();
     const p = c.decide(policyReq);
-    await vi.advanceTimersByTimeAsync(1999);
+    await vi.advanceTimersByTimeAsync(4999);
     let settled = false;
     void p.then(() => { settled = true; });
     await vi.advanceTimersByTimeAsync(0);

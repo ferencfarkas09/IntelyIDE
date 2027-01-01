@@ -317,6 +317,12 @@ impl PolicyContext {
         self.fs = Some(fs);
         self
     }
+
+    /// The files this decision looks at: the server's for a run there, else this machine's. Passed to [`fsview::with_fs`], which asks it once
+    /// per path, so a long command does not read the same folders thousands of times.
+    fn view(&self) -> Arc<dyn FsView> {
+        self.fs.clone().unwrap_or_else(|| Arc::new(fsview::LocalFs))
+    }
 }
 
 fn verdict(decision: Decision, by: DecidedBy, rule: &str, reason: impl Into<String>) -> PolicyDecision {
@@ -471,7 +477,7 @@ pub fn session_allow_for(ctx: &PolicyContext, intent: &ToolIntent) -> Option<(Sa
         return None;
     }
     // the same files as the decision looked at (a run on a server: the server's), and nothing is offered on a half-seen tree
-    fsview::with_fs(ctx.fs.clone(), || {
+    fsview::with_fs(Some(ctx.view()), || {
         let (d, eff_mode) = judge(ctx, intent, "", "claude", STRICT_BACKGROUND);
         if d.decision != Decision::Ask || !matches!(eff_mode, PermissionMode::Ask | PermissionMode::Edit) || fsview::failed() {
             return None;
@@ -504,7 +510,7 @@ pub fn decide(ctx: &PolicyContext, req: &PolicyRequest) -> PolicyDecision {
 /// [`decide`] with `STRICT_BACKGROUND` spelled out (tests exercise both settings).
 pub fn decide_with(ctx: &PolicyContext, req: &PolicyRequest, strict_background: bool) -> PolicyDecision {
     // every look at a file (symlinks, globs, scripts) goes to the run's own file system, on the thread that does the judging
-    fsview::with_fs(ctx.fs.clone(), || {
+    fsview::with_fs(Some(ctx.view()), || {
         let (d, eff_mode) = judge(ctx, &req.intent, &req.tool_id, &req.provider, strict_background);
         let d = accept_all_asks(ctx, &req.intent, &req.provider, eff_mode, d);
         let d = settle_unattended(ctx, eff_mode, d);

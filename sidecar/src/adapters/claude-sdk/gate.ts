@@ -12,6 +12,7 @@ import { CHROME_SERVER, type ComputerCtx, noteChromeCall } from './computer-tool
 import { intentFor as rawIntentFor } from './intent.js';
 import type { Raw } from './map.js';
 import { PLAN_FILE_HINT } from './notes.js';
+import { readableSearch } from './search-glob.js';
 
 export const DENY_MARK = 'INTELY-HARDSTOP';
 
@@ -440,7 +441,10 @@ export class ToolGate {
     if (SPAWN_TOOLS.has(input.tool_name)) {
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: this.o.delegating ? rewriteAgentInput(input.tool_input) : foregroundAgentInput(input.tool_input), ...note } };
     }
-    return context ? { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', ...note } } : { continue: true };
+    // a file pattern ripgrep cannot read is respelled; without a `permissionDecision` the CLI takes the input and still applies its own rules
+    const search = readableSearch(input.tool_name, input.tool_input);
+    if (!context && !search) return { continue: true };
+    return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', ...(search ? { updatedInput: search } : {}), ...note } };
   };
 
   readonly canUseTool: CanUseTool = async (toolName, input, o) => {
@@ -464,7 +468,7 @@ export class ToolGate {
       this.audit(toolId, toolName, input, d, actor);
       return { behavior: 'deny', message: this.denyText(d, toolName, input) };
     }
-    const forward = SPAWN_TOOLS.has(toolName) ? (this.o.delegating ? rewriteAgentInput(input) : foregroundAgentInput(input)) : input;
+    const forward = SPAWN_TOOLS.has(toolName) ? (this.o.delegating ? rewriteAgentInput(input) : foregroundAgentInput(input)) : (readableSearch(toolName, input) ?? input);
     if (d.decision === 'allow') {
       const refusal = await this.refuseCliPrompt(toolId, toolName, input, o, actor);
       if (refusal) return refusal;

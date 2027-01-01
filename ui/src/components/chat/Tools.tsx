@@ -4,6 +4,8 @@ import type { NoteItem, ToolItem } from "../../store/agent-reducer";
 import type { DelegateInfo, ToolKind, ToolStatus } from "../../store/agent-types";
 import { Badge, Ban, Brain, Button, Check, ChevronRight, CircleAlert, Globe, Icon, Layers, Pencil, Search, Spinner, SquareTerminal, Trash2, ArrowRight, FileSearch, Wrench, X } from "../../ui-kit";
 import { diffLines } from "./diffLines";
+import { PluginRefusalNote } from "./PluginRefusal";
+import { pluginRefusalOf } from "./refusal";
 import { t } from "../../i18n";
 import { lazyLabels } from "../lazyLabels";
 import { fmtDuration, modelLabel, subagentRole } from "./format";
@@ -129,7 +131,7 @@ export function ToolCard(props: {
   const subagent = () => (props.children?.length ?? 0) > 0;
   // Edits show their diff and failures show why, as soon as that arrives; until the user toggles, everything else stays one line.
   const [manual, setManual] = createSignal<boolean | undefined>(undefined);
-  const open = () => manual() ?? (!!props.item.diff || props.item.status === "error");
+  const open = () => manual() ?? (!!props.item.diff || props.item.status === "error" || !!pluginRefusalOf(props.item.output));
   const expandable = () => hasBody() || subagent();
   /** Lines added and removed by an edit: on the card's one line, so a folded card still says how big the change is. */
   const delta = createMemo(() => {
@@ -193,6 +195,7 @@ export function ToolCard(props: {
         </div>
       </Show>
       <Show when={open() && expandable()}>
+        <PluginRefusalNote item={props.item} />
         <Show when={hasBody()}>
           <ToolBody item={props.item} />
         </Show>

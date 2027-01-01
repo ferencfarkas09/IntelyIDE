@@ -25,7 +25,7 @@ import type {
 } from "./agent-types";
 import type { AttachmentRef, PermissionOption, PlanItem } from "@intely/protocol";
 import { toolSummary } from "../components/chat/format";
-import { refusalOf, type Refusal } from "../components/chat/refusal";
+import { pluginRefusalOf, refusalOf, type Refusal } from "../components/chat/refusal";
 
 interface ItemBase {
   /** Unique within the transcript; also the virtualiser key. */
@@ -325,7 +325,8 @@ function applyOne(v: AgentView, ev: AgentEvent): AgentView {
       break;
     case "tool.result":
       if (ev.status === "denied") attachRefusal(v, ev.toolId, ev.output);
-      update<ToolItem>(TOOL(ev.toolId), (t) => ({ ...t, status: ev.status, output: ev.output ?? t.output, diff: ev.diff ? { path: ev.diff.path, old: ev.diff.old ?? null, new: ev.diff.new } : t.diff, durationMs: ev.durationMs ?? t.durationMs }));
+      // (a plugin of the CLI that refuses a call reports a plain error: it is a blocked call, not a command that failed)
+      update<ToolItem>(TOOL(ev.toolId), (t) => ({ ...t, status: ev.status === "error" && pluginRefusalOf(ev.output) ? "denied" : ev.status, output: ev.output ?? t.output, diff: ev.diff ? { path: ev.diff.path, old: ev.diff.old ?? null, new: ev.diff.new } : t.diff, durationMs: ev.durationMs ?? t.durationMs }));
       break;
     case "permission.request":
       push({

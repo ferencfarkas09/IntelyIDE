@@ -30,7 +30,7 @@ Method: installed the two pins into a scratch folder with `npm ci --ignore-scrip
 Settings > Computer use (extras toggle computer.use, default off)
         |  says: this install MAY offer the three switches
         v
-New run dialog / run header:  "Let this run use:  [ ] Chrome  [ ] Terminal  [ ] My screen"   (per run, default off, not remembered)
+New run dialog / run header:  "Let this run use:  [ ] Chrome  [ ] Terminal  [ ] My screen"   (per run, default off; since 1.17 New run fills in Chrome as at the last start with the same repositories)
         |  host stores RunComputer { chrome, terminal, screen } in the run record (memory only)
         v
 sidecar session start: extraArgs {chrome:null} only if chrome is on AND auth = subscription AND the actor is the local lead

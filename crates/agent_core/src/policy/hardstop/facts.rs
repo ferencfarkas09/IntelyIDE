@@ -205,6 +205,88 @@ fn bare_name(t: &str) -> bool {
     !t.is_empty() && !t.contains(['/', '\\']) && !t.starts_with('~') && t != "." && t != ".."
 }
 
+/// The name to judge a fragment such as `.key` by, when it is a property access on an indexed, called or optional value: `rows[0].key`,
+/// `find(x).key`, `row?.key` become `rows.key`, `find.key`, `row.key`, which then count like any other bare name (only when such a file is
+/// near). `None` leaves the fragment as it is, a stop: the end of a name put together from strings (`'server' + '.key'`), a file pattern
+/// (`/etc/ssl/x[0-9].key`, `serve?.key` after a path), a shell substitution (`$(name).key`) or anything that is not clearly an access.
+fn indexed_property(code: &str, tok: &str) -> Option<String> {
+    const MAX_BACK: usize = 2000;
+    let ext = tok.strip_prefix('.')?;
+    if ext.is_empty()
+        || !ext.chars().all(|c| c.is_ascii_alphanumeric())
+        || !paths::secret_by_extension_only(&format!("item{tok}"))
+    {
+        return None;
+    }
+    let start = (tok.as_ptr() as usize).checked_sub(code.as_ptr() as usize)?;
+    let (mut before, after) = (code.get(..start)?, code.get(start + tok.len()..)?);
+    // the end of a string literal, of a pattern or of the text itself is no access
+    if after
+        .chars()
+        .next()
+        .map_or(true, |c| matches!(c, '\'' | '"' | '`' | '*' | '\\' | '?'))
+    {
+        return None;
+    }
+    let optional = before.strip_suffix('?');
+    before = optional.unwrap_or(before);
+    let mut groups = 0;
+    while let Some(close) = before
+        .chars()
+        .next_back()
+        .filter(|c| matches!(c, ')' | ']'))
+    {
+        let open = if close == ')' { '(' } else { '[' };
+        let mut depth = 0usize;
+        let mut at = None;
+        for (i, c) in before.char_indices().rev().take(MAX_BACK) {
+            if c == close {
+                depth += 1;
+            } else if c == open {
+                depth -= 1;
+                if depth == 0 {
+                    at = Some(i);
+                    break;
+                }
+            }
+        }
+        before = &before[..at?];
+        groups += 1;
+    }
+    if groups == 0 && optional.is_none() {
+        return None;
+    }
+    let head_at = before
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| {
+            c.is_alphanumeric() || matches!(c, '_' | '.' | '/' | '~' | '@' | '+' | '-' | '%')
+        })
+        .last()
+        .map_or(before.len(), |(i, _)| i);
+    let head = &before[head_at..];
+    if head.contains(['/', '~', '%', '@'])
+        || before[..head_at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| matches!(c, '*' | '?' | '$' | '\\' | '}' | '/' | '\'' | '"' | '`'))
+    {
+        return None;
+    }
+    let name = head
+        .rsplit(['+', '-'])
+        .next()
+        .unwrap_or("")
+        .trim_matches('.');
+    if name.is_empty() && groups == 0 {
+        return None;
+    }
+    Some(format!(
+        "{}{tok}",
+        if name.is_empty() { "item" } else { name }
+    ))
+}
+
 /// A token of program text names something that exists, or sits in a directory that does (a URL route such as `/api/users`
 /// does not): only those count as a path the program could open.
 fn plausible(p: &Path) -> bool {
@@ -402,7 +484,11 @@ impl<'a> Walker<'a> {
 
     fn ext_files_near(&self, ext: &str) -> bool {
         const MAX_ENTRIES: usize = 4000;
-        const MAX_SUBFOLDERS: usize = 32;
+        // (a real project has 30 to 60 folders at its root: a cap of 32 made every `item.key` of such a project a "secret file")
+        const MAX_SUBFOLDERS: usize = 400;
+        /// Over all folders looked into: the look stays a small part of the time a decision has.
+        const MAX_TOTAL: usize = 40_000;
+        let mut total = 0;
         let suffix = format!(".{ext}");
         let mut roots = vec![self.cwd.clone()];
         if self.jail.cwd != self.cwd {
@@ -430,7 +516,8 @@ impl<'a> Walker<'a> {
             }
             for s in subs {
                 let Some(inner) = fsview::read_dir(&root.join(s)) else { return true };
-                if inner.len() > MAX_ENTRIES || inner.iter().any(|e| e.name.to_ascii_lowercase().ends_with(&suffix)) {
+                total += inner.len();
+                if inner.len() > MAX_ENTRIES || total > MAX_TOTAL || inner.iter().any(|e| e.name.to_ascii_lowercase().ends_with(&suffix)) {
                     return true;
                 }
             }
@@ -500,7 +587,8 @@ impl<'a> Walker<'a> {
         if super::follows_links(base, rest) {
             self.issue("an option that follows symbolic links, which can lead out of the run's folders");
         }
-        let patterns = pattern_operands(base, rest);
+        let mut patterns = pattern_operands(base, rest);
+        patterns.extend(super::protected_args::jest_ignore_values(base, rest));
         // `git check-ignore .env` prints a name, it does not read the file.
         let names_only = base == "git" && git_names_only(rest);
         let mut after_dd = false;
@@ -564,7 +652,13 @@ impl<'a> Walker<'a> {
                         self.probe(t);
                     }
                     for tok in code_tokens(t) {
-                        self.note_candidate(tok, code_runner, true, !names_only);
+                        let access = indexed_property(t, tok);
+                        self.note_candidate(
+                            access.as_deref().unwrap_or(tok),
+                            code_runner,
+                            true,
+                            !names_only,
+                        );
                     }
                 }
                 continue;
@@ -785,7 +879,8 @@ impl<'a> Walker<'a> {
             if self.a.hard_stop.is_some() {
                 return;
             }
-            self.script_token(tok, script_dir.as_deref());
+            let access = indexed_property(body, tok);
+            self.script_token(access.as_deref().unwrap_or(tok), script_dir.as_deref());
         }
         if let Some(why) = self.script_risk(label, body) {
             self.a.script_risks.push(format!("{label}: {why}"));
