@@ -62,6 +62,7 @@ pub fn summary(agent: &str) -> AgentSummary {
         switchable_modes: Vec::new(),
         mcp: Vec::new(),
         location: None,
+        account: None,
     }
 }
 

@@ -308,8 +308,10 @@ async fn a_failing_relay_records_a_short_code_and_a_growing_count() {
 
 // ------------------------------------------------------------------ the slot: set_relay, apply_relay
 
+/// Seen just now by the real clock, which a slot goes by: a phone unused for 30 days is dropped by the next tick of a slot that is on.
 fn dev(n: usize) -> Device {
-    Device { id: format!("dev{n}"), name: format!("Phone {n}"), static_pub: format!("{n:064x}"), passkey: None, capability: Capability::View, created_at: 1, last_seen_at: 1, last_reauth_at: 1, token_hash: "h".into(), push_endpoint_hash: None, pinned: false }
+    let now = intely_remote::util::Clock::now_ms(&intely_remote::util::SystemClock);
+    Device { id: format!("dev{n}"), name: format!("Phone {n}"), static_pub: format!("{n:064x}"), passkey: None, capability: Capability::View, created_at: now, last_seen_at: now, last_reauth_at: 1, token_hash: "h".into(), push_endpoint_hash: None, pinned: false }
 }
 
 fn target(url: &str, host: &str, rp: &str) -> RelayConfig {

@@ -361,6 +361,8 @@ export type RunsStartRequest = {
 	effort?: Effort | null,
 	/**  Ultracode: the lead may start the Workflow tool. Absent or false = off. */
 	ultracode?: boolean | null,
+	/**  The Claude account of this run (an id of Settings > Claude accounts). Absent = the login `claude` has on this computer. */
+	account?: string | null,
 };
 
 /**  A repository whose `.claude/agents` directory was not read (a symlink, or outside the repository). */

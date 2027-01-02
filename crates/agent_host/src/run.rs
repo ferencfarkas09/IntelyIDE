@@ -72,6 +72,10 @@ pub struct Meta {
     /// What the New run picker chose over the role (model, effort, ultracode); a resume runs with the same choice.
     #[serde(default, skip_serializing_if = "RunPicks::is_empty")]
     pub picks: RunPicks,
+    /// The Claude account of the run (`crate::accounts`). It stays the same for the life of the run: the CLI keeps the conversation in the
+    /// folder of the account, so another one could not continue it. `None` = the login the CLI has on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// The model, effort and ultracode the user picked for one run in New run. Empty = the role's own, exactly as before the picker.
@@ -437,6 +441,7 @@ impl Run {
             switchable_modes: intely_agent_core::providers::switchable_modes(&self.meta.provider).to_vec(),
             mcp: self.mcp_exposure(),
             location: self.meta.location.clone(),
+            account: self.meta.account.clone(),
         }
     }
 

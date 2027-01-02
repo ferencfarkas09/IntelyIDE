@@ -239,6 +239,12 @@ pub fn run() {
             modules::settings::providers_set_enabled,
             modules::settings::providers_set_auth_mode,
             modules::settings::providers_doctor,
+            // ==== claude accounts commands (several logins of the claude CLI) ====
+            modules::accounts::accounts_list,
+            modules::accounts::accounts_create,
+            modules::accounts::accounts_update,
+            modules::accounts::accounts_status,
+            modules::accounts::accounts_remove,
             // ==== agent sdk commands (check after an update, plan, confirmed install) ====
             modules::sdk::sdk_check,
             modules::sdk::sdk_install_plan,

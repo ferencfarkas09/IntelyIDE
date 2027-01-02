@@ -143,3 +143,13 @@ describe('redaction', () => {
     expect(out.b.c).toBe('fine');
   });
 });
+
+describe('the Claude account of a run', () => {
+  it('names the folder of the account to the CLI, over the one of the login shell, and touches nothing else', () => {
+    const own = buildChildEnv({ vars: host }, { mode: 'subscription', key: null }, { addDirs: false });
+    const work = buildChildEnv({ vars: host, configDir: '/data/accounts/a1' }, { mode: 'subscription', key: null }, { addDirs: false });
+    expect(own.env.CLAUDE_CONFIG_DIR).toBe('/cfg');
+    expect(work.env).toEqual({ ...own.env, CLAUDE_CONFIG_DIR: '/data/accounts/a1' });
+    expect(work.added).toContain('CLAUDE_CONFIG_DIR');
+  });
+});

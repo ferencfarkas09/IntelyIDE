@@ -74,6 +74,8 @@ export function buildChildEnv(
   const add = (k: string, v: string) => { env[k] = v; added.push(k); };
   // Only the chosen credential survives: a stray ANTHROPIC_API_KEY must not flip a subscription session to API billing.
   if (auth.mode === 'apiKey' && auth.key) add('ANTHROPIC_API_KEY', auth.key);
+  // the run's own Claude account: where the CLI keeps (and finds) its login and its sessions
+  if (spec.configDir) add('CLAUDE_CONFIG_DIR', spec.configDir);
   add('CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL', '1');
   // The IDE shows a run as turns: everything the model does happens inside one, so Stop and the "needs you" state can always reach it.
   // Without this the CLI backgrounds `Agent` calls and shell commands by default: the lead ends its turn ("waiting for the exploration

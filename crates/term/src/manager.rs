@@ -44,6 +44,8 @@ pub struct SpawnSpec {
     pub env: HashMap<String, String>,
     /// Defaults to `$SHELL`, else `/bin/zsh` (see [`default_shell`]).
     pub shell: Option<PathBuf>,
+    /// Arguments for a `shell` that is no shell (the sign-in of the claude CLI), in place of the login flag.
+    pub args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -110,8 +112,10 @@ impl TermManager {
         let shell = spec.shell.clone().unwrap_or_else(default_shell);
         let mut cmd = CommandBuilder::new(&shell);
         // a login shell on Unix (the user's PATH and aliases); PowerShell has no such flag
-        if cfg!(not(windows)) {
-            cmd.arg("-l");
+        match &spec.args {
+            Some(args) => cmd.args(args),
+            None if cfg!(not(windows)) => cmd.arg("-l"),
+            None => {}
         }
         cmd.cwd(&spec.cwd);
         for key in std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()).filter(|k| k.starts_with("INTELY_")) {

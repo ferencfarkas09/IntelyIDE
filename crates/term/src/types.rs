@@ -23,6 +23,11 @@ api_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub cwd: Option<String>,
+        /// Signs in to this Claude account (`claude auth login` of the installed CLI) instead of opening a shell. The program, its
+        /// arguments and its environment are the app's: the window only names the account.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub sign_in: Option<String>,
         pub cols: u16,
         pub rows: u16,
     }

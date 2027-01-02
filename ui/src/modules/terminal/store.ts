@@ -103,7 +103,7 @@ export async function prefillTerminal(opts: { repoId?: string; cwd?: string }, c
 }
 
 /** Opens a terminal (in a repo root, or `cwd`), makes it the active one and shows the bottom panel. Resolves to its id, or undefined when it could not start. */
-export async function openTerminal(opts: { repoId?: string; cwd?: string } = {}): Promise<string | undefined> {
+export async function openTerminal(opts: { repoId?: string; cwd?: string; /** The sign-in of this Claude account runs in it instead of a shell. */ signIn?: string; title?: string } = {}): Promise<string | undefined> {
   wire();
   const { createView } = await import("./view");
   let id = "";
@@ -117,7 +117,7 @@ export async function openTerminal(opts: { repoId?: string; cwd?: string } = {})
   });
   let opened;
   try {
-    opened = await ipc.term.open({ repoId: opts.repoId, cwd: opts.cwd, cols: view.term.cols, rows: view.term.rows });
+    opened = await ipc.term.open({ repoId: opts.repoId, cwd: opts.cwd, ...(opts.signIn ? { signIn: opts.signIn } : {}), cols: view.term.cols, rows: view.term.rows });
   } catch (e) {
     view.dispose();
     toast.error(t("term.openFailed"), errorText(e));
@@ -127,7 +127,7 @@ export async function openTerminal(opts: { repoId?: string; cwd?: string } = {})
   id = opened.termId;
   const cwd = opts.cwd ?? sessionRoot() ?? opened.cwd ?? "/";
   views.set(id, view);
-  setTerminals((all) => [...all, { id, repoId: opts.repoId, title: titleFor(opts.repoId, cwd), cwd }]);
+  setTerminals((all) => [...all, { id, repoId: opts.repoId, title: opts.title ?? titleFor(opts.repoId, cwd), cwd }]);
   if (opts.repoId) setLastRepoId(opts.repoId);
   for (const chunk of earlyData.get(id) ?? []) view.write(chunk);
   earlyData.delete(id);

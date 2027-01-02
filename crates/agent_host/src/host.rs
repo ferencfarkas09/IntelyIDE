@@ -8,7 +8,7 @@
 //! * leases and process groups go through `intely_agent_gate`, a dead sidecar loses all of them;
 //! * the sidecar can only send the message types dispatched below, nothing else is routed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,6 +38,7 @@ use intely_core::jail::Jail;
 use intely_core::EngineError;
 use serde_json::{json, Value};
 
+use crate::accounts::{self, AccountStatus, AccountStore};
 use crate::config::{find_on_path, scrub_env, HostConfig, PolicyFault, ProviderLaunch};
 use crate::roles::{self, RoleDef};
 use crate::remote::{self, NotReady, RemoteFs, SidecarFs, FS_QUERY_TIMEOUT, REMOTE_POLICY_TIMEOUT_MS};
@@ -506,6 +507,7 @@ impl AgentHost {
             remote: None,
             team: None,
             picks: Default::default(),
+            account: None,
         };
         let ctx = context_for(&meta, std::env::var_os("HOME").map(PathBuf::from), role.disallowed_tools.clone(), &inner.cfg.data_dir);
         lock(&inner.state).agents.insert(agent_id.clone(), Run::new(meta, RunState::default(), ctx, true));
@@ -655,6 +657,17 @@ impl AgentHost {
                 return Err(err("remoteMcp", "MCP servers are not available for runs on a server yet; start the run without them"));
             }
         }
+        // Another Claude account: only for what the claude CLI on this computer runs (a server has its own login, other agents theirs)
+        let account = req.account.clone().filter(|a| !a.is_empty());
+        if let Some(id) = &account {
+            if !matches!(role.provider.as_str(), "claude" | "mock") {
+                return Err(err("accountProvider", "a Claude account can only be used by a Claude run"));
+            }
+            if location.is_some() {
+                return Err(err("accountRemote", "a run on a server works with the login of that server"));
+            }
+            self.accounts().dir(id)?;
+        }
         // Team mode: the shape is checked, and a worker's lead must be a run of this host (its id goes into the worker's instructions)
         let team = opts.team.clone();
         if let Some(t) = &team {
@@ -684,6 +697,7 @@ impl AgentHost {
             remote: None,
             team,
             picks,
+            account,
         };
         let mut opts = opts;
         opts.computer = req.computer.clone().filter(|_| opts.team.is_none() && opts.location.is_none() && !opts.quiet);
@@ -719,6 +733,7 @@ impl AgentHost {
             remote: None,
             team: None,
             picks: Default::default(),
+            account: None,
         };
         self.launch(role, meta, &resolved.disallowed_tools, None, StartOptions::default())
     }
@@ -946,7 +961,9 @@ impl AgentHost {
     /// The plan limits of the signed-in Claude account (`usage/limits`): how much of the 5 hour session and the 7 day week is used. The
     /// sidecar starts the claude CLI for a moment and asks it; nothing goes to the model. It needs no run, but does start the sidecar.
     /// A missing CLI and the sidecar's own failures are answers with an `error` field, never an `Err`, so the Usage view can say why.
-    pub fn usage_limits(&self) -> Result<Value, EngineError> {
+    /// `account`: one of [`Self::accounts`]; `None` = the login the CLI has on this computer.
+    pub fn usage_limits(&self, account: Option<&str>) -> Result<Value, EngineError> {
+        let config_dir = account.map(|id| self.accounts().dir(id)).transpose()?;
         let env_vars = scrub_env(&(self.inner.cfg.env)());
         let all: HashMap<String, String> = env_vars.clone().into_iter().collect();
         // without the CLI there is nothing to ask, and no reason to start the sidecar for it
@@ -955,8 +972,60 @@ impl AgentHost {
         };
         // no provider adapter is needed: the limits are asked of the SDK directly
         let sc = self.inner.ensure_sidecar(None)?;
-        let body = json!({"env": {"claudeBin": bin.to_string_lossy(), "vars": env_vars}, "cwd": self.inner.cfg.data_dir});
+        let body = json!({"env": {"claudeBin": bin.to_string_lossy(), "vars": env_vars, "configDir": config_dir}, "cwd": self.inner.cfg.data_dir});
         sc.request("usage/limits", body, Duration::from_secs(40)).map_err(|e| err("usageLimits", e.to_string()))
+    }
+
+    /// The other Claude accounts of this computer (Settings > Claude accounts).
+    pub fn accounts(&self) -> AccountStore {
+        AccountStore::new(&self.inner.cfg.data_dir)
+    }
+
+    /// The installed CLI and the scrubbed environment it is asked with.
+    fn claude_cli(&self) -> Result<(PathBuf, BTreeMap<String, String>), EngineError> {
+        let vars = scrub_env(&(self.inner.cfg.env)());
+        let all: HashMap<String, String> = vars.clone().into_iter().collect();
+        let bin = self.inner.cfg.claude_bin.clone().or_else(|| find_on_path("claude", &all)).ok_or_else(|| err("claudeNotFound", "the claude CLI was not found on the login PATH"))?;
+        Ok((bin, vars))
+    }
+
+    /// Whether the CLI is signed in to an account (`None` = the login it has on this computer). Asks the CLI only.
+    pub fn account_status(&self, account: Option<&str>) -> Result<AccountStatus, EngineError> {
+        let dir = account.map(|id| self.accounts().dir(id)).transpose()?;
+        let (bin, vars) = self.claude_cli()?;
+        accounts::status(&bin, &vars, dir.as_deref())
+    }
+
+    /// What signs in to an account: the CLI's own `claude auth login`, the folder it keeps the login in, and nothing of ours in between.
+    pub fn account_login(&self, id: &str) -> Result<(PathBuf, Vec<String>, PathBuf), EngineError> {
+        let dir = self.accounts().dir(id)?;
+        Ok((self.claude_cli()?.0, vec!["auth".into(), "login".into()], dir))
+    }
+
+    /// Signs the account out and deletes its folder. Refused while a run of it works or waits; the finished ones give up their sessions
+    /// (they stay in the list and can be read, but not continued).
+    pub fn account_remove(&self, id: &str) -> Result<(), EngineError> {
+        let inner = &self.inner;
+        let dir = self.accounts().dir(id)?;
+        let (bin, vars) = self.claude_cli()?;
+        let (open, sc) = {
+            let mut st = lock(&inner.state);
+            let here: Vec<(String, bool)> = st.agents.iter().filter(|(_, r)| r.meta.account.as_deref() == Some(id) && r.live.is_some()).map(|(a, r)| (a.clone(), r.is_idle())).collect();
+            if here.iter().any(|(_, idle)| !idle) {
+                return Err(err("accountBusy", "a run of this account is still working or waiting for you; stop it first"));
+            }
+            for (agent_id, _) in &here {
+                inner.end_session_of(&mut st, agent_id);
+            }
+            (here, st.sidecar.clone())
+        };
+        if let Some(sc) = sc {
+            for (agent_id, _) in open {
+                let _ = sc.request("session/close", json!({"agentId": agent_id}), Duration::from_secs(5));
+            }
+        }
+        accounts::sign_out(&bin, &vars, &dir)?;
+        self.accounts().forget(id)
     }
 
     /// The models the installed Claude CLI offers right now, each with the effort levels it takes (`models/list`): the sidecar starts the
@@ -2523,6 +2592,8 @@ impl Inner {
             let run_dirs: Vec<PathBuf> = std::iter::once(run.ctx.cwd.clone()).chain(run.ctx.add_dirs.iter().cloned()).collect();
             (run.meta.clone(), run.state.last_seq + 1, run.writer_needed(), run.quiet, run_dirs)
         };
+        // the folder of the run's account; an account that was removed since stops here, so the run never goes on under another login
+        let account_dir = meta.account.as_deref().map(|id| AccountStore::new(&self.cfg.data_dir).dir(id)).transpose()?;
         // the run's mode is the only authority on what the role may do (a role passed in carries it; a debug build checks the callers agree)
         debug_assert_eq!(role.permission, meta.permission, "open_session needs a role whose permission is the run's mode");
         if remote_env.is_none() {
@@ -2655,7 +2726,13 @@ impl Inner {
             resume: resume.map(|native_id| ResumeRef { native_id }),
             session_id: if meta.native_id.is_none() && next_seq == 1 { Some(uuid::Uuid::new_v4().to_string()) } else { None },
             // (on a server the sidecar uses its own environment: nothing of this Mac's login shell is sent there)
-            env: SessionEnv { claude_bin, codex_bin, shim_dir: Some(shim_dir_value), vars: remote_env.is_none().then_some(env_vars) },
+            env: SessionEnv {
+                claude_bin,
+                codex_bin,
+                shim_dir: Some(shim_dir_value),
+                vars: remote_env.is_none().then_some(env_vars),
+                config_dir: account_dir.map(|d| d.to_string_lossy().into_owned()),
+            },
             mcp: mcp_wire,
             auth: AuthHandoff { mode: AuthMode::Subscription, key: None },
             writer: Some(writer),

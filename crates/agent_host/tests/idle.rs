@@ -30,6 +30,7 @@ fn finished_run(stop: StopReason) -> Run {
         remote: None,
         team: None,
         picks: Default::default(),
+        account: None,
     };
     let state = RunState { last_stop: Some(stop), ..RunState::default() };
     let mut run = Run::new(meta, state, PolicyContext::new(PermissionMode::Edit, "/x"), false);
