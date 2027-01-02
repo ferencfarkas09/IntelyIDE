@@ -202,6 +202,8 @@ fn many_restarts_leave_no_process_behind() {
         hub.start(&devices(true), Path::new("/"), &only_adb, &e, &target).unwrap();
     }
     std::thread::sleep(Duration::from_millis(300));
+    // (on a busy machine the first process may need longer than that to write its number down)
+    wait_until("a stream to start", || std::fs::read_to_string(pids.path()).unwrap().lines().next().is_some());
     assert!(hub.chunk("android", 0).running);
     hub.stop("android");
     wait_until("the stream to stop", || !hub.chunk("android", 0).running);
