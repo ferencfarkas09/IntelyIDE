@@ -657,17 +657,7 @@ impl AgentHost {
                 return Err(err("remoteMcp", "MCP servers are not available for runs on a server yet; start the run without them"));
             }
         }
-        // Another Claude account: only for what the claude CLI on this computer runs (a server has its own login, other agents theirs)
-        let account = req.account.clone().filter(|a| !a.is_empty());
-        if let Some(id) = &account {
-            if !matches!(role.provider.as_str(), "claude" | "mock") {
-                return Err(err("accountProvider", "a Claude account can only be used by a Claude run"));
-            }
-            if location.is_some() {
-                return Err(err("accountRemote", "a run on a server works with the login of that server"));
-            }
-            self.accounts().dir(id)?;
-        }
+        let account = self.account_for(req.account.as_deref(), &role.provider, location.is_some(), &scope)?;
         // Team mode: the shape is checked, and a worker's lead must be a run of this host (its id goes into the worker's instructions)
         let team = opts.team.clone();
         if let Some(t) = &team {
@@ -979,6 +969,25 @@ impl AgentHost {
     /// The other Claude accounts of this computer (Settings > Claude accounts).
     pub fn accounts(&self) -> AccountStore {
         AccountStore::new(&self.inner.cfg.data_dir)
+    }
+
+    /// The Claude account a run starts with (`None` = the login of this computer). `asked`: the one the person chose, [`accounts::OWN`] for
+    /// the login of this computer, or nothing, which means the account of the run's project. Only what the claude CLI on this computer runs
+    /// has one: a server has its own login, other agents theirs.
+    pub fn account_for(&self, asked: Option<&str>, provider: &str, on_server: bool, repos: &[RepoRef]) -> Result<Option<String>, EngineError> {
+        let claude = matches!(provider, "claude" | "mock");
+        match asked.filter(|a| !a.is_empty()) {
+            Some(accounts::OWN) => Ok(None),
+            Some(_) if !claude => Err(err("accountProvider", "a Claude account can only be used by a Claude run")),
+            Some(_) if on_server => Err(err("accountRemote", "a run on a server works with the login of that server")),
+            Some(id) => self.accounts().dir(id).map(|_| Some(id.to_owned())),
+            None if !claude || on_server => Ok(None),
+            None => {
+                let workspace = self.inner.cfg.workspace.as_ref().and_then(|f| f());
+                let id = self.accounts().for_repos(repos.iter().map(|r| r.path.as_path()), workspace.as_deref())?;
+                id.map(|id| self.accounts().dir(&id).map(|_| id)).transpose()
+            }
+        }
     }
 
     /// The installed CLI and the scrubbed environment it is asked with.

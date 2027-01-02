@@ -130,6 +130,11 @@ pub fn agent_data_dir() -> PathBuf {
     agent_data_dir_from(|k| std::env::var(k).ok())
 }
 
+/// The Claude accounts of the projects follow a repository that moved and a workspace that was copied.
+fn claude_accounts() -> intely_agent_host::AccountStore {
+    intely_agent_host::AccountStore::new(&agent_data_dir())
+}
+
 /// [`agent_data_dir`] over an explicit environment (the T10 test compares it with `Location::from_env`).
 pub fn agent_data_dir_from(var: impl Fn(&str) -> Option<String>) -> PathBuf {
     match var("INTELY_DATA_DIR").filter(|v| !v.is_empty()) {
@@ -454,8 +459,8 @@ pub fn looks_different(state: &WorkspacesState, old_path: &Path, new: &Validated
     !a.is_empty() && !b.is_empty() && a.is_disjoint(&b)
 }
 
-/// `workspaces_relocate_repo`: a vanished folder is replaced by a picked one, the repo keeps its id.
-pub async fn relocate_repo(state: &Arc<WorkspacesState>, engine: &Engine, epoch: Option<u64>, req: RelocateRequest) -> Res<()> {
+/// `workspaces_relocate_repo`: a vanished folder is replaced by a picked one, the repo keeps its id. Returns the old and the new folder.
+pub async fn relocate_repo(state: &Arc<WorkspacesState>, engine: &Engine, epoch: Option<u64>, req: RelocateRequest) -> Res<(PathBuf, PathBuf)> {
     check_epoch(engine, epoch)?;
     let active = state.active_id();
     let target = req.workspace_id.clone().filter(|id| Some(id) != active.as_ref());
@@ -510,8 +515,9 @@ pub async fn relocate_repo(state: &Arc<WorkspacesState>, engine: &Engine, epoch:
             .await?;
         }
     }
+    let moved = (PathBuf::from(&old.path), PathBuf::from(&redeemed.repo.repo.canonical_path));
     remember_trust(state, &[redeemed]);
-    Ok(())
+    Ok(moved)
 }
 
 /// Two entries of one workspace must not point at the same folder (by identity, so symlinks and case variants count).
@@ -606,7 +612,11 @@ pub async fn workspaces_duplicate(app: AppHandle, state: State<'_, Arc<Workspace
     let st = state.inner().clone();
     let out = blocking({
         let st = st.clone();
-        move || st.registry.duplicate(&id, name.as_deref())
+        move || {
+            let copy = st.registry.duplicate(&id, name.as_deref())?;
+            claude_accounts().workspace_copied(&id, &copy.id)?;
+            Ok(copy)
+        }
     })
     .await?;
     notify_changed(&app, &st);
@@ -672,7 +682,8 @@ pub async fn workspaces_relocate_repo(
     confirm_different: Option<bool>,
     epoch: Option<u64>,
 ) -> Res<()> {
-    relocate_repo(state.inner(), slot.get()?, epoch, RelocateRequest { workspace_id, repo_id, token, trust, confirm_different }).await
+    let (from, to) = relocate_repo(state.inner(), slot.get()?, epoch, RelocateRequest { workspace_id, repo_id, token, trust, confirm_different }).await?;
+    blocking(move || claude_accounts().repo_moved(&from, &to)).await
 }
 
 /// Opens the repo's folder in Finder. The path comes from the registry, never from the webview; a test jail never opens one.

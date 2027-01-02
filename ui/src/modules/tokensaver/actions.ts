@@ -6,6 +6,7 @@ import { t } from "../../i18n";
 import { maskForPrompt } from "../../ipc/vibe";
 import { requestNewRun } from "../../platform/newRun";
 import { agentRow, agentView, sendMessage, sendNote } from "../../store/agents";
+import { OWN_LOGIN } from "../accounts/store";
 import { buildCockpit } from "../history/cockpit";
 import { loadRunLog, runLog } from "../inspector/runEvents";
 import { runSummaryApi } from "../runsummary/api";
@@ -82,7 +83,7 @@ export async function continueFresh(runId: string, changedFiles?: readonly strin
     ...(permission ? { permission } : {}),
     ...(row?.role ? { role: row.role } : {}),
     ...(row?.model ? { model: row.model } : {}),
-    ...(row?.account ? { account: row.account } : {}),
+    account: row?.account ?? OWN_LOGIN, // the login the work began with, also when its project has another one by now
     ...(reduced ? { error: t("toAgent.reducedMask") } : {}),
   });
 }

@@ -18,6 +18,13 @@ export interface AccountStatus {
   plan?: string;
 }
 
+/** The accounts the open workspace and its repositories were given: an account id, or `own` for the login of this computer. */
+export interface ProjectAccounts {
+  workspace?: string | null;
+  /** By repository id; one that is not here follows the workspace. */
+  repos: Record<string, string>;
+}
+
 export interface AccountsApi {
   list(): Promise<ClaudeAccount[]>;
   create(name: string, color?: string): Promise<ClaudeAccount>;
@@ -26,6 +33,9 @@ export interface AccountsApi {
   status(id?: string): Promise<AccountStatus>;
   /** Signs the account out, then deletes its folder. */
   remove(id: string): Promise<void>;
+  projects(): Promise<ProjectAccounts>;
+  /** Without a repository: the open workspace. Without an account: none of its own. */
+  assign(repoId: string | undefined, account: string | undefined): Promise<ProjectAccounts>;
 }
 
 const tauriApi: AccountsApi = {
@@ -34,6 +44,8 @@ const tauriApi: AccountsApi = {
   update: (id, name, color) => call("accounts_update", { id, name, color }),
   status: (id) => call("accounts_status", { id }),
   remove: (id) => call("accounts_remove", { id }),
+  projects: () => call("accounts_projects", {}),
+  assign: (repoId, account) => call("accounts_assign", { repoId, account }),
 };
 
 export function createMockAccounts(demo: boolean): AccountsApi {
@@ -43,6 +55,7 @@ export function createMockAccounts(demo: boolean): AccountsApi {
         { id: "0000000000a2", name: "Client work", color: "amber", createdAt: 2 },
       ]
     : [];
+  let given: ProjectAccounts = demo ? { workspace: "0000000000a1", repos: { admin: "0000000000a2" } } : { repos: {} };
   const find = (id: string): ClaudeAccount => {
     const a = all.find((x) => x.id === id);
     if (!a) throw { code: "accountUnknown", message: "unknown account" };
@@ -62,6 +75,13 @@ export function createMockAccounts(demo: boolean): AccountsApi {
     remove: async (id) => {
       find(id);
       all = all.filter((a) => a.id !== id);
+      given = { ...(given.workspace === id ? {} : { workspace: given.workspace }), repos: Object.fromEntries(Object.entries(given.repos).filter(([, a]) => a !== id)) };
+    },
+    projects: async () => structuredClone(given),
+    assign: async (repoId, account) => {
+      const { [repoId ?? ""]: _old, ...rest } = given.repos;
+      given = repoId ? { ...given, repos: account ? { ...rest, [repoId]: account } : rest } : { ...given, workspace: account === "own" ? undefined : account };
+      return structuredClone(given);
     },
   };
 }

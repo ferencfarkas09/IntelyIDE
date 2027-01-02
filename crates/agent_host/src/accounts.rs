@@ -7,6 +7,8 @@
 //!
 //! The login the user already had is no entry of the list (`None` everywhere): its folder is left alone. The folders are inside the IDE's
 //! state folder, which every agent is kept out of (`Jail::with_state_dir`).
+//!
+//! A repository or a workspace can have an account of its own ([`Projects`]): a run that names none works with it, whoever starts the run.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -20,6 +22,8 @@ use intely_core::EngineError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// What a request or a repository says to mean the login of this computer, where saying nothing means "the account of the project".
+pub const OWN: &str = "own";
 /// The variable that names the folder of an account.
 pub const CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 pub const MAX_ACCOUNTS: usize = 12;
@@ -70,10 +74,46 @@ impl AccountStatus {
     }
 }
 
+/// Which account the runs of a project work with. A repository goes before the workspace it is in; what has no entry works with the login
+/// of this computer. Repositories are kept by folder, so one that is in two workspaces has one account.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Projects {
+    /// Folder -> account id, or [`OWN`] (not the account of the workspace).
+    #[serde(default)]
+    pub repos: BTreeMap<String, String>,
+    /// Workspace id -> account id.
+    #[serde(default)]
+    pub workspaces: BTreeMap<String, String>,
+}
+
+impl Projects {
+    fn is_empty(&self) -> bool {
+        self.repos.is_empty() && self.workspaces.is_empty()
+    }
+
+    fn of(&self, repo: &Path, workspace: Option<&str>) -> Option<&str> {
+        let id = self.repos.get(&key(repo)).or_else(|| self.workspaces.get(workspace?))?;
+        (id != OWN).then_some(id.as_str())
+    }
+}
+
+fn key(repo: &Path) -> String {
+    repo.to_string_lossy().into_owned()
+}
+
+/// What an account is given to.
+#[derive(Debug, Clone, Copy)]
+pub enum Project<'a> {
+    Repo(&'a Path),
+    Workspace(&'a str),
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Listed {
     #[serde(default)]
     accounts: Vec<Account>,
+    #[serde(default, skip_serializing_if = "Projects::is_empty")]
+    projects: Projects,
 }
 
 /// The list (`accounts.json`) and the folders next to it.
@@ -112,33 +152,34 @@ impl AccountStore {
         self.root.join("accounts.json")
     }
 
-    fn read(&self) -> Result<Vec<Account>, EngineError> {
+    fn read(&self) -> Result<Listed, EngineError> {
         let text = match std::fs::read(self.list_path()) {
             Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Listed::default()),
             Err(e) => return Err(err("accountsFile", e.to_string())),
         };
         // a damaged list is an error, not "no accounts": the next write would forget them while their logins stay behind
-        let listed: Listed = serde_json::from_slice(&text).map_err(|e| err("accountsFile", format!("accounts.json cannot be read: {e}")))?;
-        Ok(listed.accounts.into_iter().filter(|a| valid_id(&a.id)).collect())
+        let mut listed: Listed = serde_json::from_slice(&text).map_err(|e| err("accountsFile", format!("accounts.json cannot be read: {e}")))?;
+        listed.accounts.retain(|a| valid_id(&a.id));
+        Ok(listed)
     }
 
-    fn write(&self, accounts: Vec<Account>) -> Result<(), EngineError> {
+    fn write(&self, listed: &Listed) -> Result<(), EngineError> {
         let io = |e: std::io::Error| err("accountsFile", e.to_string());
         create_private_dir_all(&self.root).map_err(io)?;
-        let bytes = serde_json::to_vec_pretty(&Listed { accounts }).map_err(|e| err("accountsFile", e.to_string()))?;
+        let bytes = serde_json::to_vec_pretty(listed).map_err(|e| err("accountsFile", e.to_string()))?;
         intely_core::registry::fsutil::write_atomic(&self.list_path(), &bytes, 0o600, None).map_err(io)
     }
 
     pub fn list(&self) -> Result<Vec<Account>, EngineError> {
         let _g = file_lock();
-        self.read()
+        Ok(self.read()?.accounts)
     }
 
     /// The folder of a listed account; an id that is not (or no longer) listed is refused, so a run never starts with the wrong login.
     pub fn dir(&self, id: &str) -> Result<PathBuf, EngineError> {
         let _g = file_lock();
-        if !valid_id(id) || !self.read()?.iter().any(|a| a.id == id) {
+        if !valid_id(id) || !self.read()?.accounts.iter().any(|a| a.id == id) {
             return Err(unknown(id));
         }
         let dir = self.root.join(id);
@@ -149,7 +190,8 @@ impl AccountStore {
     pub fn create(&self, name: &str, color: Option<&str>) -> Result<Account, EngineError> {
         let name = checked_name(name)?;
         let _g = file_lock();
-        let mut all = self.read()?;
+        let mut listed = self.read()?;
+        let all = &mut listed.accounts;
         if all.len() >= MAX_ACCOUNTS {
             return Err(err("accountLimit", format!("at most {MAX_ACCOUNTS} accounts")));
         }
@@ -161,14 +203,15 @@ impl AccountStore {
         let account = Account { id, name, color: known_color(color), created_at: now };
         create_private_dir_all(&self.root.join(&account.id)).map_err(|e| err("accountsFile", e.to_string()))?;
         all.push(account.clone());
-        self.write(all)?;
+        self.write(&listed)?;
         Ok(account)
     }
 
     pub fn update(&self, id: &str, name: &str, color: Option<&str>) -> Result<Account, EngineError> {
         let name = checked_name(name)?;
         let _g = file_lock();
-        let mut all = self.read()?;
+        let mut listed = self.read()?;
+        let all = &mut listed.accounts;
         if all.iter().any(|a| a.id != id && a.name.to_lowercase() == name.to_lowercase()) {
             return Err(err("accountNameTaken", "another account has this name"));
         }
@@ -176,7 +219,7 @@ impl AccountStore {
         slot.name = name;
         slot.color = known_color(color);
         let out = slot.clone();
-        self.write(all)?;
+        self.write(&listed)?;
         Ok(out)
     }
 
@@ -184,10 +227,13 @@ impl AccountStore {
     /// it out first. The folder goes first: when that fails the account stays listed and can be removed again.
     pub(crate) fn forget(&self, id: &str) -> Result<(), EngineError> {
         let _g = file_lock();
-        let mut all = self.read()?;
-        let before = all.len();
-        all.retain(|a| a.id != id);
-        if !valid_id(id) || all.len() == before {
+        let mut listed = self.read()?;
+        let before = listed.accounts.len();
+        listed.accounts.retain(|a| a.id != id);
+        // (its projects go back to the workspace's account, or to the login of this computer; the window says so before)
+        listed.projects.repos.retain(|_, a| a != id);
+        listed.projects.workspaces.retain(|_, a| a != id);
+        if !valid_id(id) || listed.accounts.len() == before {
             return Err(unknown(id));
         }
         let dir = self.root.join(id);
@@ -199,7 +245,64 @@ impl AccountStore {
             Err(e) => Err(e),
         };
         gone.map_err(|e| err("accountsFile", format!("the folder of the account cannot be deleted: {e}")))?;
-        self.write(all)
+        self.write(&listed)
+    }
+
+    pub fn projects(&self) -> Result<Projects, EngineError> {
+        let _g = file_lock();
+        Ok(self.read()?.projects)
+    }
+
+    /// Gives a project an account. `None` takes it away again; a repository then follows its workspace, and one with [`OWN`] does not.
+    pub fn assign(&self, project: Project<'_>, account: Option<&str>) -> Result<(), EngineError> {
+        let _g = file_lock();
+        let mut listed = self.read()?;
+        if let Some(id) = account.filter(|a| *a != OWN) {
+            if !listed.accounts.iter().any(|a| a.id == id) {
+                return Err(unknown(id));
+            }
+        }
+        let (map, key, account) = match project {
+            Project::Repo(path) => (&mut listed.projects.repos, key(path), account),
+            // (above the workspace there is only the login of this computer)
+            Project::Workspace(id) => (&mut listed.projects.workspaces, id.to_owned(), account.filter(|a| *a != OWN)),
+        };
+        match account {
+            Some(a) => map.insert(key, a.to_owned()),
+            None => map.remove(&key),
+        };
+        self.write(&listed)
+    }
+
+    /// The account the projects of a run ask for (`None` = the login of this computer). Repositories of different accounts are refused: a
+    /// run has one login, and which of them may see the other's code is not ours to guess.
+    pub fn for_repos<'a>(&self, repos: impl IntoIterator<Item = &'a Path>, workspace: Option<&str>) -> Result<Option<String>, EngineError> {
+        let projects = self.projects()?;
+        let mut asked = repos.into_iter().map(|r| projects.of(r, workspace));
+        let first = asked.next().flatten();
+        if asked.any(|a| a != first) {
+            return Err(err("accountConflict", "the repositories of this run belong to different Claude accounts; choose one in New run"));
+        }
+        Ok(first.map(str::to_owned))
+    }
+
+    /// A repository was found again in another folder: its account goes along.
+    pub fn repo_moved(&self, from: &Path, to: &Path) -> Result<(), EngineError> {
+        let _g = file_lock();
+        let mut listed = self.read()?;
+        let Some(account) = listed.projects.repos.get(&key(from)).cloned() else { return Ok(()) };
+        // (the old entry stays: another workspace may still have the repository there)
+        listed.projects.repos.entry(key(to)).or_insert(account);
+        self.write(&listed)
+    }
+
+    /// The copy of a workspace works with the same account.
+    pub fn workspace_copied(&self, from: &str, to: &str) -> Result<(), EngineError> {
+        let _g = file_lock();
+        let mut listed = self.read()?;
+        let Some(account) = listed.projects.workspaces.get(from).cloned() else { return Ok(()) };
+        listed.projects.workspaces.insert(to.to_owned(), account);
+        self.write(&listed)
     }
 }
 
@@ -309,6 +412,49 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_goes_before_its_workspace_and_two_accounts_in_one_run_are_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let s = AccountStore::new(d.path());
+        let (work, client) = (s.create("Work", None).unwrap().id, s.create("Client", None).unwrap().id);
+        let (a, b, c) = (Path::new("/p/a"), Path::new("/p/b"), Path::new("/p/c"));
+        assert_eq!(s.for_repos([a, b], Some("w1")).unwrap(), None, "nothing is assigned");
+        s.assign(Project::Workspace("w1"), Some(&work)).unwrap();
+        assert_eq!(s.for_repos([a, b], Some("w1")).unwrap().as_ref(), Some(&work));
+        assert_eq!((s.for_repos([a], Some("w2")).unwrap(), s.for_repos([a], None).unwrap()), (None, None), "another workspace, or none");
+        s.assign(Project::Repo(b), Some(&client)).unwrap();
+        s.assign(Project::Repo(c), Some(OWN)).unwrap();
+        assert_eq!(s.for_repos([b], Some("w1")).unwrap().as_ref(), Some(&client));
+        assert_eq!(s.for_repos([c], Some("w1")).unwrap(), None, "its own login although the workspace has an account");
+        for mixed in [[a, b], [b, c], [c, a]] {
+            assert_eq!(s.for_repos(mixed, Some("w1")).unwrap_err().code, "accountConflict");
+        }
+        assert_eq!(s.assign(Project::Repo(a), Some("0123456789ab")).unwrap_err().code, "accountUnknown");
+        s.assign(Project::Repo(b), None).unwrap();
+        assert_eq!(s.for_repos([a, b], Some("w1")).unwrap().as_ref(), Some(&work), "it follows the workspace again");
+        s.assign(Project::Workspace("w1"), Some(OWN)).unwrap();
+        assert!(s.projects().unwrap().workspaces.is_empty());
+    }
+
+    #[test]
+    fn a_project_keeps_its_account_when_it_moves_and_loses_it_with_the_account() {
+        let d = tempfile::tempdir().unwrap();
+        let s = AccountStore::new(d.path());
+        let work = s.create("Work", None).unwrap().id;
+        s.repo_moved(Path::new("/old"), Path::new("/new")).unwrap();
+        s.workspace_copied("w1", "w2").unwrap();
+        assert!(s.projects().unwrap().is_empty());
+        s.assign(Project::Repo(Path::new("/old")), Some(&work)).unwrap();
+        s.assign(Project::Workspace("w1"), Some(&work)).unwrap();
+        s.repo_moved(Path::new("/old"), Path::new("/new")).unwrap();
+        s.workspace_copied("w1", "w2").unwrap();
+        s.update(&work, "Company", None).unwrap();
+        assert_eq!(s.for_repos([Path::new("/new")], None).unwrap().as_ref(), Some(&work));
+        assert_eq!(s.for_repos([Path::new("/x")], Some("w2")).unwrap().as_ref(), Some(&work));
+        s.forget(&work).unwrap();
+        assert!(s.projects().unwrap().is_empty());
+    }
+
+    #[test]
     fn a_damaged_list_is_an_error_and_is_not_written_over() {
         let d = tempfile::tempdir().unwrap();
         let s = AccountStore::new(d.path());
@@ -316,6 +462,7 @@ mod tests {
         std::fs::write(s.list_path(), "{ half").unwrap();
         assert_eq!(s.list().unwrap_err().code, "accountsFile");
         assert_eq!(s.create("Home", None).unwrap_err().code, "accountsFile");
+        assert_eq!(s.for_repos([Path::new("/a")], None).unwrap_err().code, "accountsFile", "not the login of this computer by mistake");
         assert_eq!(std::fs::read_to_string(s.list_path()).unwrap(), "{ half");
     }
 

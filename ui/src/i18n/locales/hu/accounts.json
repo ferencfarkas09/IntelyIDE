@@ -1,6 +1,6 @@
 {
   "accounts.section.name": "Claude-fiókok",
-  "accounts.section.intro": "Több Claude-fiókkal is dolgozhatsz ezen a gépen, például a sajátoddal és a cégeddel. Mindegyiknek külön bejelentkezése és külön kerete van, és az Új futásban választasz közülük.",
+  "accounts.section.intro": "Több Claude-fiókkal is dolgozhatsz ezen a gépen, például a sajátoddal és a cégeddel. Mindegyiknek külön bejelentkezése és külön kerete van, és az Új futásban választasz közülük, vagy projektenként állítod be.",
   "accounts.own": "A gép bejelentkezése",
   "accounts.ownDesc": "Ezt használja a claude parancs a terminálodban. Nem változik.",
   "accounts.state.asking": "Ellenőrzés…",
@@ -32,7 +32,7 @@
   "accounts.color.teal": "Türkiz",
   "accounts.remove.button": "{name} eltávolítása",
   "accounts.remove.title": "Eltávolítod ezt a fiókot: {name}?",
-  "accounts.remove.body": "A fiók kijelentkezik ezen a gépen, a mappája pedig törlődik azokkal a beszélgetésekkel együtt, amelyeket a Claude ott tárol. A futásai a listában maradnak és olvashatók, de nem folytathatók. Magát a Claude-fiókodat ez nem érinti.",
+  "accounts.remove.body": "A fiók kijelentkezik ezen a gépen, a mappája pedig törlődik azokkal a beszélgetésekkel együtt, amelyeket a Claude ott tárol. A futásai a listában maradnak és olvashatók, de nem folytathatók. A hozzárendelt projektek elveszítik ezt a beállítást. Magát a Claude-fiókodat ez nem érinti.",
   "accounts.remove.confirm": "Kijelentkezés és eltávolítás",
   "accounts.removed": "Eltávolítva: {name}",
   "accounts.removedAccount": "Eltávolított fiók",
@@ -40,6 +40,14 @@
   "accounts.pick.label": "Claude-fiók",
   "accounts.pick.signedOut": "Ez a fiók nincs bejelentkezve.",
   "accounts.pick.settings": "Fiókok megnyitása",
+  "accounts.pick.choose": "Válassz Claude-fiókot",
+  "accounts.pick.conflict": "A futás repói különböző Claude-fiókokhoz tartoznak.",
+  "accounts.pick.fromProject": "Ehhez a projekthez ez van beállítva.",
+  "accounts.projects.title": "Projektek",
+  "accounts.projects.intro": "Az új futások az itt beállított fiókkal indulnak, a sorba állított feladatok, a loopok és a gyorsműveletek is. Az Új futásban ettől még választhatsz másikat.",
+  "accounts.projects.workspace": "Az egész munkaterület",
+  "accounts.projects.same": "Mint a munkaterületé ({name})",
+  "accounts.projects.label": "{name} Claude-fiókja",
   "accounts.privacy": "A bejelentkezést a Claude Code végzi: ő beszél az Anthropickal, és ő tárolja a belépést. Az IntelyIDE nem látja és nem tárolja a jelszavadat vagy a belépési tokenedet.",
   "accounts.rules": "Csak a saját fiókjaidat használd. Ha betelik egy keret, az IntelyIDE magától soha nem visz át futást másik fiókra.",
   "accounts.err.accountName": "Adj a fióknak legfeljebb 40 karakteres nevet.",
@@ -53,5 +61,6 @@
   "accounts.err.accountProvider": "Claude-fiókot csak Claude-futás használhat.",
   "accounts.err.accountRemote": "A szerveren futó ügynök a szerver bejelentkezését használja.",
   "accounts.err.accountFork": "Másik Claude-fiók futása még nem másolható. Folytasd, vagy folytasd új futásban.",
+  "accounts.err.accountConflict": "A futás repói különböző Claude-fiókokhoz tartoznak. Az Új futásban válassz egyet.",
   "accounts.err.claudeNotFound": "A Claude Code nem található ezen a gépen."
 }

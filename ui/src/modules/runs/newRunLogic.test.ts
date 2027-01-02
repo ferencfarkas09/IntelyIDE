@@ -251,6 +251,7 @@ describe("the Claude account of a run", () => {
   it("goes with a Claude run on this computer, Auto included", () => {
     expect(startRequest(draft, { provider: "claude" }, "claude")).toMatchObject({ account: "0000000000a1" });
     expect(startRequest({ ...draft, role: undefined, mode: "auto" }, undefined, undefined)).toMatchObject({ role: "auto", account: "0000000000a1" });
+    expect(startRequest({ ...draft, account: "own" }, { provider: "claude" }, "claude")).toMatchObject({ account: "own" });
   });
   it("is left out for a server, for another provider and when none was picked", () => {
     expect(startRequest(draft, { provider: "claude" }, "claude", "srv")).not.toHaveProperty("account");

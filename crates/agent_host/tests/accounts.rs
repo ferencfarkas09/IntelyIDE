@@ -6,7 +6,8 @@ mod common;
 use common::*;
 use intely_agent_core::api::AgentStartRequest;
 use intely_agent_host::roles;
-use intely_agent_host::{RepoRef, StartOptions};
+use intely_agent_host::accounts::OWN;
+use intely_agent_host::{Project, RepoRef, StartOptions};
 
 fn req(repo: &RepoRef, account: Option<&str>) -> AgentStartRequest {
     AgentStartRequest { role: "mock-plain-reply".into(), repo_ids: vec![repo.id.clone()], prompt: "go".into(), account: account.map(str::to_owned), ..Default::default() }
@@ -41,6 +42,34 @@ fn the_account_is_recorded_shown_and_kept_by_a_restart_and_a_resume() {
     let (host, _sink) = host_with(config(&data, sidecar_js()));
     assert_eq!(host.send(&s.agent_id, "and again").unwrap_err().code, "accountUnknown");
     assert_eq!(host.start(req(&repo, Some(&work.id)), std::slice::from_ref(&repo)).unwrap_err().code, "accountUnknown");
+    host.shutdown();
+}
+
+#[test]
+fn a_run_that_names_no_account_works_with_the_one_of_its_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = fixture_repo(dir.path());
+    let other = RepoRef { id: "other".into(), path: dir.path().join("other") };
+    let mut cfg = config(&dir.path().join("data"), sidecar_js());
+    cfg.workspace = Some(std::sync::Arc::new(|| Some("w1".into())));
+    let (host, sink) = host_with(cfg);
+    let (work, client) = (host.accounts().create("Work", None).unwrap().id, host.accounts().create("Client", None).unwrap().id);
+    host.accounts().assign(Project::Workspace("w1"), Some(&work)).unwrap();
+    host.accounts().assign(Project::Repo(&other.path), Some(&client)).unwrap();
+
+    let s = host.start(req(&repo, None), std::slice::from_ref(&repo)).expect("start");
+    assert_eq!(s.account.as_ref(), Some(&work), "no dialog was involved: the start itself looks it up");
+    sink.wait_turn_end(&s.agent_id);
+    let s = host.start(req(&repo, Some(OWN)), std::slice::from_ref(&repo)).expect("start");
+    assert_eq!(s.account, None, "the person chose the login of this computer");
+    sink.wait_turn_end(&s.agent_id);
+
+    let both = [repo.clone(), other.clone()];
+    let of = |asked: Option<&str>, provider: &str, on_server: bool| host.account_for(asked, provider, on_server, &both).map_err(|e| e.code);
+    assert_eq!(host.account_for(None, "claude", false, &both[1..]).unwrap().as_ref(), Some(&client));
+    assert_eq!(of(None, "claude", false), Err("accountConflict".into()));
+    assert_eq!(of(Some(&client), "claude", false), Ok(Some(client.clone())), "a choice settles it");
+    assert_eq!((of(None, "codex", false), of(None, "claude", true)), (Ok(None), Ok(None)), "these have a login of their own");
     host.shutdown();
 }
 

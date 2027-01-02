@@ -185,6 +185,10 @@ impl Supervisor {
         if !intely_agent_core::providers::supported_modes(&def.provider).contains(&mode) {
             return Err(err("modeNotSupported", format!("{} cannot start in that mode", def.provider)));
         }
+        // the account of the project is settled now: when the run leaves the queue another workspace may be open
+        let scope: Vec<RepoRef> = req.repo_ids.iter().filter_map(|id| repos.iter().find(|r| &r.id == id).cloned()).collect();
+        let account = inner.host.account_for(req.account.as_deref(), &def.provider, false, &scope)?;
+        let req = RunsStartRequest { account: Some(account.unwrap_or_else(|| intely_agent_host::accounts::OWN.to_owned())), ..req };
         let _g = lock(&inner.start);
         if let Some(why) = inner.blocked(&def, &primary, mode) {
             return Ok(inner.enqueue(def, req, repos, why));

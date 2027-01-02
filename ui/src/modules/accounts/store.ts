@@ -4,10 +4,12 @@ import { createSignal } from "solid-js";
 import { t } from "../../i18n";
 import { ipc } from "../../ipc";
 import { toast } from "../../ui-kit";
-import { accountsApi, type AccountStatus, type ClaudeAccount } from "./api";
+import { accountsApi, type AccountStatus, type ClaudeAccount, type ProjectAccounts } from "./api";
 
 export const ACCOUNT_COLORS = ["violet", "blue", "green", "amber", "rose", "teal"] as const;
 
+/** What a request says to mean the login of this computer; a request that says nothing means the account of the project. */
+export const OWN_LOGIN = "own";
 /** The key of the computer's own login in the map of states. */
 const OWN = "";
 
@@ -17,9 +19,12 @@ const [loadError, setLoadError] = createSignal<unknown>();
 /** `null` = asked, and the CLI could not say. */
 const [states, setStates] = createSignal<Record<string, AccountStatus | null>>({});
 
-export { accounts, loaded, loadError };
+/** Undefined while it is not known. */
+const [projects, setProjects] = createSignal<ProjectAccounts | undefined>();
 
-const ERRORS = ["accountName", "accountNameTaken", "accountLimit", "accountUnknown", "accountBusy", "accountLogout", "accountAsk", "accountsFile", "accountProvider", "accountRemote", "accountFork", "claudeNotFound"] as const;
+export { accounts, loaded, loadError, projects };
+
+const ERRORS = ["accountName", "accountNameTaken", "accountLimit", "accountUnknown", "accountBusy", "accountLogout", "accountAsk", "accountsFile", "accountProvider", "accountRemote", "accountFork", "accountConflict", "claudeNotFound"] as const;
 
 /** A refusal in the person's own language; anything this page does not know keeps the message it came with. */
 export function accountErrorText(e: unknown): string {
@@ -46,6 +51,28 @@ export function loadAccounts(): Promise<void> {
 /** The list is read once, by whoever needs it first. */
 export function ensureAccounts(): void {
   if (!loaded()) void loadAccounts();
+}
+
+/** Read each time it is shown: a repository that was just added can have an account from another workspace. */
+export async function loadProjects(): Promise<void> {
+  setProjects(await accountsApi().projects().catch(() => undefined));
+}
+
+/** Without a repository: the open workspace. Without an account: none of its own. */
+export async function assignAccount(repoId: string | undefined, account: string | undefined): Promise<void> {
+  setProjects(await accountsApi().assign(repoId, account));
+}
+
+/**
+ * The account a run on these repositories starts with when nobody picks one: an id or `OWN_LOGIN`. Undefined = it has to be picked, because
+ * the repositories have different ones (or it is not known what they have). The same rule as `AccountStore::for_repos` of the host.
+ */
+export function projectAccount(repoIds: readonly string[]): string | undefined {
+  const p = projects();
+  if (!p) return undefined;
+  const whole = p.workspace ?? OWN_LOGIN;
+  const asked = new Set(repoIds.length ? repoIds.map((id) => p.repos[id] ?? whole) : [whole]);
+  return asked.size === 1 ? [...asked][0] : undefined;
 }
 
 export const accountOf = (id: string | undefined): ClaudeAccount | undefined => (id ? accounts().find((a) => a.id === id) : undefined);
@@ -77,6 +104,7 @@ export async function updateAccount(id: string, name: string, color?: string): P
 export async function removeAccount(id: string): Promise<void> {
   await accountsApi().remove(id);
   setAccounts((all) => all.filter((a) => a.id !== id));
+  await loadProjects();
 }
 
 /**
@@ -100,6 +128,7 @@ export async function signIn(id: string): Promise<boolean> {
 export function resetAccounts(): void {
   setAccounts([]);
   setStates({});
+  setProjects(undefined);
   setLoaded(false);
   setLoadError(undefined);
   inflight = undefined;

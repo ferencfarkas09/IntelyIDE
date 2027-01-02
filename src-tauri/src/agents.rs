@@ -140,6 +140,9 @@ impl AgentSlot {
         // (the main window only, and only while it is visible and not minimised: the radar does not render these cards; read from an atomic that
         // the main thread keeps, never from a window function)
         cfg.ui_attached = Some(Arc::new(|| CARD_WINDOW.load(std::sync::atomic::Ordering::Relaxed)));
+        // a run that names no Claude account works with the one of its repositories or of the open workspace
+        let workspace_app = app.clone();
+        cfg.workspace = Some(Arc::new(move || crate::modules::switchhook::active_workspace_id(&workspace_app)));
         let git = cfg.git.clone();
         // track E: file roles and the run supervisor sit on this one host (one sidecar, one gate)
         let (observer, roles) = crate::modules::roles::prepare(&mut cfg, Arc::new(TauriHostSink { app: app.clone() }));

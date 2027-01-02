@@ -29,7 +29,7 @@ export interface NewRunDraft {
   pick?: { model?: string; effort?: Effort; ultracode?: boolean };
   /** "Let this run use: Chrome / Terminal" (memory only, default off): what was switched on in New run. */
   computer?: { chrome?: boolean; terminal?: boolean };
-  /** Another Claude account (Settings > Claude accounts). Absent: the login of this computer. */
+  /** The Claude account (Settings > Claude accounts), or `own`: the login of this computer. Absent: the account of the project. */
   account?: string;
 }
 

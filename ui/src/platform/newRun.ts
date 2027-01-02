@@ -17,7 +17,7 @@ export interface NewRunPrefill {
   role?: string;
   /** The model the picker starts with (the person can still pick another; the picker refuses one the provider lacks). */
   model?: string;
-  /** The Claude account the run starts with (the person can still pick another); ignored when it is no longer there. */
+  /** The Claude account the run starts with, or `own` (the person can still pick another); the project's when absent or no longer there. */
   account?: string;
 }
 

@@ -142,6 +142,9 @@ pub type VersionSupplier = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// Whether a window of the IDE is open on this computer right now, i.e. whether a card can be seen and answered here.
 pub type UiSupplier = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// The id of the open workspace: a run that names no Claude account works with the one of its project.
+pub type WorkspaceSupplier = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// What Settings > Computer use says now (read at every decision, so turning the extra off reaches a run that is already working).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ComputerSettings {
@@ -246,6 +249,8 @@ pub struct HostConfig {
     pub computer: Option<ComputerSupplier>,
     /// The Agent terminal tab (`None` = no terminal in this build: the Terminal switch is refused).
     pub terminal: Option<Arc<dyn AgentTerminal>>,
+    /// The open workspace (`None` = this build has no workspaces; then only repositories have a Claude account of their own).
+    pub workspace: Option<WorkspaceSupplier>,
 }
 
 impl HostConfig {
@@ -282,6 +287,7 @@ impl HostConfig {
             ui_attached: None,
             computer: None,
             terminal: None,
+            workspace: None,
         }
     }
 

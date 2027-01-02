@@ -245,6 +245,8 @@ pub fn run() {
             modules::accounts::accounts_update,
             modules::accounts::accounts_status,
             modules::accounts::accounts_remove,
+            modules::accounts::accounts_projects,
+            modules::accounts::accounts_assign,
             // ==== agent sdk commands (check after an update, plan, confirmed install) ====
             modules::sdk::sdk_check,
             modules::sdk::sdk_install_plan,
