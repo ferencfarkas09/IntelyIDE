@@ -362,14 +362,18 @@ fn invite_codes_and_relay_messages_parse() {
 #[test]
 fn the_roster_at_the_relay_is_encrypted_and_only_current_members_can_read_it() {
     let (admin, mut a) = team();
-    let (bob, mut b) = join(&admin, &mut a, "Bob");
-    let (carol, mut c) = join(&admin, &mut a, "Carol");
+    let (bob, mut b) = join(&admin, &mut a, "Bartholomew");
+    let (carol, mut c) = join(&admin, &mut a, "Carolina");
     b.apply_roster(a.roster().clone()).unwrap();
     c.apply_roster(a.roster().clone()).unwrap();
     let p = a.seal_roster().unwrap();
-    assert!(!p.contains("Bob"), "names are not readable in the payload");
     let plain = intely_remote::util::b64u_decode(&p).unwrap();
-    assert!(!String::from_utf8_lossy(&plain).contains("Carol"));
+    // long names: a short one such as "Bob" turns up in random base64 text by chance
+    for name in ["Bartholomew", "Carolina"] {
+        assert!(a.roster().body.contains(name), "{name} is in the signed text");
+        assert!(!p.contains(name), "names are not readable in the payload");
+        assert!(!String::from_utf8_lossy(&plain).contains(name), "names are not readable in the decoded payload");
+    }
     assert_eq!(b.open_roster(&p).unwrap(), *a.roster());
     // a flipped bit fails the AEAD; another team's payload fails on its associated data
     let mut bad = plain.clone();
