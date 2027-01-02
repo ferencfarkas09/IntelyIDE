@@ -4,6 +4,8 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.19.0] - 2027-01-02
+
 ### Added
 
 - Several Claude accounts on one computer (Settings > Claude accounts), for example your own and your company's. Each has a name, a colour, its own sign-in (Claude Code's own, in a terminal tab) and its own plan limits. New run offers them once there is a second one; a run keeps its account, shows it as a badge, and "Continue in a fresh run" lets you go on with another. The bottom bar shows the plan of the account the open run works with. IntelyIDE never sees a password or a login token, and never changes the account by itself when a limit is reached.
@@ -520,7 +522,8 @@ First public release. This is alpha software.
 - Providers other than Claude, Happy, MongoDB Studio and Remote are proven only against mocks or on a local machine.
 - Version 0.1.0 still stores its state in the folder `IntelySwitchIDE` and uses Keychain services named after the earlier bundle identifier; a switch to `com.intelyhome.intelyide` with a migration is planned.
 
-[Unreleased]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/ferencfarkas09/IntelyIDE/compare/v1.15.0...v1.16.0
