@@ -95,6 +95,10 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub location: Option<String>,
+        /// The Claude account the run works with (its id); absent = the login `claude` has on this computer.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub account: Option<String>,
     }
 
     /// Why an Auto run would wait before it starts (shown before Start): `repoWriter` = another run is writing to the
@@ -187,6 +191,10 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub computer: Option<ComputerPicks>,
+        /// The Claude account of this run (an id of Settings > Claude accounts). Absent = the login `claude` has on this computer.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub account: Option<String>,
     }
 
     #[serde(rename_all = "camelCase")]

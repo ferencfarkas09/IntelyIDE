@@ -1,5 +1,6 @@
 //! One file per feature module; each owner edits only their own file (see (design notes: alpha-contract), Ownership).
 
+pub mod accounts;
 pub mod agentux;
 pub mod attachments;
 pub mod autotest;

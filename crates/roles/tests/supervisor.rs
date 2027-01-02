@@ -276,6 +276,37 @@ fn an_outside_session_can_be_forked_and_resumed_into_runs_of_their_own() {
 }
 
 #[test]
+fn a_queued_run_keeps_its_claude_account_and_a_run_of_another_account_cannot_be_forked() {
+    let r = rig();
+    let repo = fixture_repo(r.dir.path(), "repo");
+    let repos = [repo.clone()];
+    let work = r.sup.host().accounts().create("Work", None).unwrap();
+    let writer = || RunsStartRequest { role_id: "mock-tool-permission".into(), repo_ids: vec!["repo".into()], prompt: "go".into(), account: Some(work.id.clone()), ..Default::default() };
+    let account_of = |id: &str| r.sup.host().list().into_iter().find(|a| a.agent_id == id).and_then(|a| a.account);
+
+    let first = r.sup.start(writer(), &repos).expect("start");
+    assert_eq!(account_of(&first.agent_id), Some(work.id.clone()));
+    r.sink.wait(&first.agent_id, "permission.request", 20, |e| matches!(e.kind, EventKind::PermissionRequest { .. }));
+    let second = r.sup.start(writer(), &repos).expect("queue");
+    assert_eq!(second.status, RunState::Queued);
+
+    deny_pending(&r, &first.agent_id);
+    r.sink.wait_turn_end(&first.agent_id);
+    let mut started = None;
+    wait_until("the queued writer to start", 30, || {
+        started = r.sup.list().into_iter().find(|x| x.role == "mock-tool-permission" && x.agent_id != first.agent_id && !x.agent_id.starts_with("q-"));
+        started.is_some()
+    });
+    let started = started.unwrap();
+    assert_eq!(account_of(&started.agent_id), Some(work.id.clone()), "the account waits in the queue with the run");
+    deny_pending(&r, &started.agent_id);
+
+    let opts = AdoptOptions { role_id: None, repo_ids: None, up_to_message_id: None };
+    assert_eq!(r.sup.fork(&first.agent_id, &opts, &repos).unwrap_err().code, "accountFork");
+    r.sup.host().shutdown();
+}
+
+#[test]
 fn rewind_restores_only_with_an_explicit_confirmation() {
     let r = rig();
     let repo = fixture_repo(r.dir.path(), "repo");

@@ -7,6 +7,7 @@ import type { AgentView } from "../../store/agent-reducer";
 import type { AgentRow } from "../../store/agents";
 import { foreignReason, isForeign } from "../../store/agentScope";
 import { repoConfig } from "../../store/workspace";
+import { AccountChip, AccountDot } from "../accounts/AccountChip";
 import { LocationChip } from "../servers/LocationChip";
 import { RunSlots } from "../../components/RunSlots";
 import { announce, Badge, IconButton, Icon, MessagesSquare, ShieldCheck, StatusDot, Undo2, X } from "../../ui-kit";
@@ -65,6 +66,7 @@ export function RunCard(props: { row: AgentRow; view: AgentView | undefined; sel
       </span>
       <span class="run-card__extras">
         <Show when={r().location}>{(id) => <LocationChip id={id()} />}</Show>
+        <Show when={r().account}>{(id) => <AccountChip id={id()} />}</Show>
         <Show when={talking()}>
           <span class="run-card__peer" title={t("peer.talking")} role="img" aria-label={t("peer.talking")} data-testid="run-talking">
             <Icon icon={MessagesSquare} size={12} />
@@ -126,6 +128,7 @@ export function RunRow(props: { row: AgentRow; view: AgentView | undefined; sele
         </Show>
         <span class="run-row__meta">
           <span class="run-row__role">{role()}</span>
+          <Show when={r().account}>{(id) => <AccountDot id={id()} />}</Show>
           <span class="run-row__slots">
             <RunSlots place="card" agent={r()} />
           </span>

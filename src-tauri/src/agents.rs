@@ -572,9 +572,9 @@ pub async fn agent_note(agents: State<'_, AgentSlot>, agent_id: String, parent_t
 /// How much of the plan's 5 hour session and 7 day week is used, from the signed-in Claude account (the answer of `usage/limits`, with an
 /// `error` field when it cannot be read). Starts the sidecar and the claude CLI for a moment; no model call.
 #[tauri::command]
-pub async fn agent_usage_limits(agents: State<'_, AgentSlot>) -> Res<serde_json::Value> {
+pub async fn agent_usage_limits(agents: State<'_, AgentSlot>, account: Option<String>) -> Res<serde_json::Value> {
     let host = agents.host.clone();
-    blocking(move || host.usage_limits()).await
+    blocking(move || host.usage_limits(account.as_deref())).await
 }
 
 /// Asks the session to reconnect one of its MCP servers, then returns the fresh status.

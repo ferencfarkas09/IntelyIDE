@@ -43,6 +43,8 @@ export type AgentStartRequest = {
 	 *  and the run is a local Claude run). Absent = both off.
 	 */
 	computer?: ComputerPicks | null,
+	/**  The Claude account of this run (an id of Settings > Claude accounts). Absent = the login `claude` has on this computer. */
+	account?: string | null,
 };
 
 /**  One row of `agent_list` / the reply of `agent_start`; the run header reads all of it. */
@@ -69,6 +71,8 @@ export type AgentSummary = {
 	mcp?: McpExposure[],
 	/**  The id of the server the run executes on; absent = this Mac. */
 	location?: string | null,
+	/**  The Claude account the run works with (its id); absent = the login `claude` has on this computer. */
+	account?: string | null,
 };
 
 /**  What an Auto run would do on these repositories (`agents_auto_info`); computed with the same delegate set `start` uses. */

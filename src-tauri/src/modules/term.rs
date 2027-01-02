@@ -186,13 +186,21 @@ pub async fn term_open(
     app: AppHandle,
     slot: State<'_, EngineSlot>,
     state: State<'_, TermState>,
+    agents: State<'_, crate::agents::AgentSlot>,
     opts: TermOpenOptions,
     on_event: Channel<TermEvent>,
 ) -> Res<TermOpened> {
     switchhook::gate_check(&app)?;
     let cwd = start_dir(&slot, &opts).await?;
-    let env: HashMap<String, String> = slot.get().map(Engine::login_env).unwrap_or_default();
-    let spec = SpawnSpec { cwd, cols: opts.cols, rows: opts.rows, env, shell: None };
+    let mut env: HashMap<String, String> = slot.get().map(Engine::login_env).unwrap_or_default();
+    let (mut shell, mut args) = (None, None);
+    if let Some(id) = opts.sign_in.as_deref() {
+        // no shell in between: a start file of the shell could name another folder, and the login would land in the wrong account
+        let (bin, login, dir) = agents.host().account_login(id)?;
+        env.insert(intely_agent_host::accounts::CONFIG_DIR.into(), dir.to_string_lossy().into_owned());
+        (shell, args) = (Some(bin), Some(login));
+    }
+    let spec = SpawnSpec { cwd, cols: opts.cols, rows: opts.rows, env, shell, args };
     let opened = state.0.open(spec, Box::new(move |e| drop(on_event.send(e))))?;
     state.1.open.lock().expect("terminals").insert(opened.term_id.clone(), TermMeta { pid: opened.pid, cwd: opened.cwd.to_string_lossy().into_owned() });
     Ok(TermOpened { term_id: opened.term_id, cwd: opened.cwd.to_string_lossy().into_owned(), shell: opened.shell })
@@ -228,7 +236,7 @@ mod tests {
     }
 
     fn open(state: &TermState, cwd: &Path) -> intely_term::Opened {
-        let spec = SpawnSpec { cwd: cwd.to_path_buf(), cols: 80, rows: 24, env: HashMap::new(), shell: Some(PathBuf::from("/bin/sh")) };
+        let spec = SpawnSpec { cwd: cwd.to_path_buf(), cols: 80, rows: 24, env: HashMap::new(), shell: Some(PathBuf::from("/bin/sh")), args: None };
         let opened = state.0.open(spec, Box::new(|_| {})).unwrap();
         state.1.open.lock().unwrap().insert(opened.term_id.clone(), TermMeta { pid: opened.pid, cwd: opened.cwd.to_string_lossy().into_owned() });
         opened

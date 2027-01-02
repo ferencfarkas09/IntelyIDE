@@ -3,7 +3,8 @@ import { fmt, t } from "../../i18n";
 import { Button, Popover } from "../../ui-kit";
 import { itemLabel, itemName, notCurrent, planRows, rowHint, rowName, shownItems, type PlanRow } from "./bar";
 import { openUsage } from "./open";
-import { planShown } from "./store";
+import { AccountChip } from "../accounts/AccountChip";
+import { planAccount, planShown } from "./store";
 import "./planbar.css";
 
 /** The line under a row: its reset time, or, while its number is not current, when the last reading was made. */
@@ -18,6 +19,7 @@ export function PlanPopover(props: { now: number; close: () => void }) {
   return (
     <div class="pu" data-testid="plan-usage">
       <h2 class="pu__title">{t("planbar.title")}</h2>
+      <Show when={planAccount()}>{(id) => <AccountChip id={id()} />}</Show>
       {/* a region in the Tab order: when the rows are taller than their box, the arrow keys, Page Up/Down and Home/End scroll it */}
       <div class="pu__rows" data-testid="plan-rows" tabindex="0" role="region" aria-label={t("planbar.rowsAria")}>
         <For each={planRows(planShown()?.limits)}>
@@ -92,6 +94,7 @@ export default function PlanBar() {
   return (
     <Show when={shownItems().length > 0}>
       <span class="pb-group" role="group" aria-label={t("planbar.title")}>
+        <Show when={planAccount()}>{(id) => <AccountChip id={id()} />}</Show>
         <For each={shownItems()}>{(r) => <Item row={r} rows={shownItems()} now={now()} />}</For>
       </span>
     </Show>

@@ -98,6 +98,13 @@ describe('queryLimits', () => {
     expect(env.PATH).toBe('/usr/bin');
     expect(Object.keys(env)).not.toContain('ANTHROPIC_API_KEY');
     expect(Object.keys(env)).not.toContain('DATABASE_URL');
+    expect(Object.keys(env)).not.toContain('CLAUDE_CONFIG_DIR');
+  });
+
+  it('asks for the plan of another Claude account with the folder of that account', async () => {
+    const { sdk, calls } = fakeSdk();
+    await queryLimits({ ...req, env: { ...req.env, configDir: '/state/accounts/a1' } }, { sdk });
+    expect((calls.options!.env as Record<string, string>).CLAUDE_CONFIG_DIR).toBe('/state/accounts/a1');
   });
 
   it('answers claudeNotFound without starting anything', async () => {

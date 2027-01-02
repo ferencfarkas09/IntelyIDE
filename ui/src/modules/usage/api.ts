@@ -7,7 +7,8 @@ import type { DayUsage, LimitWindow, ModelUsage, PlanLimits, ScopedWindow, Usage
 export interface UsageApi {
   report(tzOffsetMin: number): Promise<UsageReport>;
   /** Never rejects: a plan that cannot be read is `available: false` with the reason. */
-  limits(): Promise<PlanLimits>;
+  /** `account`: another Claude account; absent = the login of this computer. */
+  limits(account?: string): Promise<PlanLimits>;
 }
 
 interface RawWindow {
@@ -58,9 +59,9 @@ export function normalizeLimits(raw: unknown): PlanLimits {
 
 const tauriApi: UsageApi = {
   report: (tzOffsetMin) => call("agentux_usage", { tzOffsetMin }),
-  limits: async () => {
+  limits: async (account) => {
     try {
-      return normalizeLimits(await call("agent_usage_limits", {}));
+      return normalizeLimits(await call("agent_usage_limits", account ? { account } : {}));
     } catch (e) {
       return { available: false, reason: "failed", detail: (e as { message?: string }).message ?? String(e) };
     }
@@ -153,14 +154,14 @@ export function createMockUsage(now: number = Date.now(), tzOffsetMin: number = 
       const modelsOut: ModelUsage[] = [...models].map(([model, t]) => ({ model, ...t })).sort((a, b) => b.input + b.output - (a.input + a.output));
       return { generatedMs: now, tzOffsetMin: tz, today: dateOf(today), runs: Math.max(1, Math.round(daysOut.length * 1.7)), firstMs: first, lastMs: last, total, days: daysOut, hours, weekdays, models: modelsOut };
     },
-    async limits() {
+    async limits(account) {
       // the two per-model weeks are demo rows: with the calm week they show the three states of a bottom bar item
       const week = new Date(now + 41 * 3_600_000).toISOString();
       return {
         available: true,
         plan: "max",
         fiveHour: { utilization: 28, resetsAt: new Date(now + 2.2 * 3_600_000).toISOString() },
-        sevenDay: { utilization: 15, resetsAt: week },
+        sevenDay: { utilization: account ? 42 : 15, resetsAt: week },
         // `?planRows=many` (the layout check of scripts/e2e/ui-refresh-shots.mjs): long labels and more rows than fit
         modelScoped: manyRows()
           ? ["Claude Fable 5.2 extended think", "Claude Opus 5.5 with long contxt", "Sonnet", "Haiku", "Fable", "Opus"].map((name, i) => ({ name, utilization: [35, 72, 96, 12, 50, 64][i], resetsAt: week }))

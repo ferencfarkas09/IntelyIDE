@@ -5,6 +5,7 @@ import { foreignReason, isForeign } from "../../store/agentScope";
 import { repoConfig } from "../../store/workspace";
 import { providerName } from "../../modules/providers/catalog";
 import { computerEnabled } from "../../modules/computer/toggle";
+import { AccountChip } from "../../modules/accounts/AccountChip";
 import { LocationChip } from "../../modules/servers/LocationChip";
 import { ProviderMark } from "../../modules/providers/ProviderMark";
 import { Badge, Ban, FileSearch, Globe, IconButton, RepoBadge, Rewind, ShieldAlert, ShieldCheck, Square, SquareTerminal, StatusDot, toast, Tooltip, X } from "../../ui-kit";
@@ -158,6 +159,7 @@ export function RunBar(props: { agent: AgentRow }) {
       <ModeChip agent={a()} />
       <span class="run-header__chip run-header__name">{roleName()}</span>
       <Show when={a().location}>{(id) => <LocationChip id={id()} />}</Show>
+      <Show when={a().account}>{(id) => <AccountChip id={id()} />}</Show>
       <Show when={(a().delegates?.length ?? 0) > 0}>
         <span class="run-header__chip run-header__lead" title={t("runs.leadTip")}>{t("runs.leadChip", { model: modelLabel(a().model), count: a().delegates!.length })}</span>
       </Show>

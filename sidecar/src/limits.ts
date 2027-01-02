@@ -26,7 +26,7 @@ export type LimitsReply =
   | { error: 'claudeNotFound' | 'failed'; detail?: string };
 
 export interface LimitsRequest {
-  env: { claudeBin?: string | null; vars?: Record<string, string> | null };
+  env: { claudeBin?: string | null; vars?: Record<string, string> | null; /** The folder of another Claude account. */ configDir?: string | null };
   /** A folder the CLI may start in (the IDE's own state folder). */
   cwd?: string;
 }
@@ -120,7 +120,7 @@ export async function queryLimits(req: LimitsRequest, o: { sdk?: LimitsSdk; time
     return { error: 'failed', detail: e instanceof SdkError ? `${message}. ${sdkSetupHint()}` : message };
   }
   const never = (async function* (): AsyncGenerator<never> { await new Promise(() => undefined); })();
-  const env = buildChildEnv({ claudeBin: bin, vars: req.env.vars ?? undefined }, { mode: 'subscription', key: null }, { addDirs: false }).env;
+  const env = buildChildEnv({ claudeBin: bin, vars: req.env.vars ?? undefined, ...(req.env.configDir ? { configDir: req.env.configDir } : {}) }, { mode: 'subscription', key: null }, { addDirs: false }).env;
   let q: ReturnType<LimitsSdk['query']> | undefined;
   try {
     q = sdk.query({ prompt: never, options: { cwd: req.cwd ?? process.cwd(), pathToClaudeCodeExecutable: claudeExecutable(bin), settingSources: [], strictMcpConfig: true, mcpServers: {}, env } });

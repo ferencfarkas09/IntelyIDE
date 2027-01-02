@@ -336,7 +336,7 @@ describe("the extra", () => {
 
   it("a plan that cannot be read never throws and shows nothing", async () => {
     setUsageApi({ report: async () => { throw new Error("not asked"); }, limits: async () => { throw new Error("boom"); } });
-    await expect(refreshLimits()).resolves.toBeUndefined();
+    await expect(refreshLimits()).resolves.toEqual({ available: false, reason: "failed" });
     expect(limits()).toEqual({ available: false, reason: "failed" });
     expect(planBarVisible()).toBe(false);
   });

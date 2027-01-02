@@ -115,6 +115,11 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub vars: Option<BTreeMap<String, String>>,
+        /// The folder of the run's Claude account: `CLAUDE_CONFIG_DIR` of the CLI, and of nothing else (the user's own global notes
+        /// still come from the folder `vars` names). Absent = the login the CLI has on this computer.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub config_dir: Option<String>,
     }
 
     #[serde(rename_all = "camelCase")]

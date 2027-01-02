@@ -20,22 +20,30 @@ export interface PlanShown {
   /** False after a read that failed (`reason: "failed"`): the numbers are kept but shown as not current. */
   current: boolean;
 }
-const [planShown, setPlanShown] = createSignal<PlanShown | undefined>(undefined);
+/** The last reading of each Claude account; "" is the login of this computer. */
+const [readings, setReadings] = createSignal<Record<string, PlanShown | undefined>>({});
+/** The account whose plan the bottom bar shows: the one the open run works with (undefined = the login of this computer). */
+const [planAccount, setPlanAccount] = createSignal<string | undefined>(undefined);
+const planShown = (): PlanShown | undefined => readings()[planAccount() ?? ""];
 
-export { error, limits, loading, metric, planShown, report };
+export { error, limits, loading, metric, planAccount, planShown, report, setPlanAccount };
 
 /**
  * Takes a new reading. An answer without per-model rows (the field absent: the CLI answered from cached data) keeps the rows
  * of the reading before; an answer with an empty list drops them. A failed read keeps the last good numbers, marked as not
  * current; no Claude or no sign-in clears them (there is no plan to show any more).
  */
-function adopt(l: PlanLimits): void {
-  const prev = planShown()?.limits;
+function adopt(l: PlanLimits, account?: string): PlanLimits {
+  const key = account ?? "";
+  const set = (next: (cur: PlanShown | undefined) => PlanShown | undefined) => setReadings((all) => ({ ...all, [key]: next(all[key]) }));
+  const prev = readings()[key]?.limits;
   const next: PlanLimits = l.available && l.modelScoped === undefined && prev?.modelScoped ? { ...l, modelScoped: prev.modelScoped } : l;
-  setLimits(next);
-  if (next.available) setPlanShown({ limits: next, at: Date.now(), current: true });
-  else if (next.reason === "failed") setPlanShown((cur) => (cur ? { ...cur, current: false } : cur));
-  else setPlanShown(undefined);
+  // the Usage view and the Dashboard are about the login of this computer, whatever run is open
+  if (!account) setLimits(next);
+  if (next.available) set(() => ({ limits: next, at: Date.now(), current: true }));
+  else if (next.reason === "failed") set((cur) => (cur ? { ...cur, current: false } : cur));
+  else set(() => undefined);
+  return next;
 }
 
 export function setMetric(next: Metric): void {
@@ -72,32 +80,35 @@ export function refreshUsage(withLimits = true): Promise<void> {
   return inflight;
 }
 
-let limitsInflight: Promise<void> | undefined;
+const limitsInflight = new Map<string, Promise<PlanLimits>>();
 
 /**
  * Reads the plan limits alone (the bottom bar needs no report). It starts the Claude CLI for a moment, so the caller asks
- * rarely. Never rejects: a plan that cannot be read is `available: false`. Calls that overlap share one read.
+ * rarely. Never rejects: a plan that cannot be read is `available: false`. Calls that overlap share one read. The plan is the
+ * one of the account the bottom bar shows.
  */
-export function refreshLimits(): Promise<void> {
-  limitsInflight ??= usageApi()
-    .limits()
+export function refreshLimits(account = planAccount()): Promise<PlanLimits> {
+  const key = account ?? "";
+  const running = limitsInflight.get(key);
+  if (running) return running;
+  const read = (account ? usageApi().limits(account) : usageApi().limits())
     .then(
-      (l) => adopt(l),
-      () => adopt({ available: false, reason: "failed" }),
+      (l) => adopt(l, account),
+      () => adopt({ available: false, reason: "failed" }, account),
     )
-    .finally(() => {
-      limitsInflight = undefined;
-    });
-  return limitsInflight;
+    .finally(() => limitsInflight.delete(key));
+  limitsInflight.set(key, read);
+  return read;
 }
 
 export function resetUsage(): void {
   setReport(undefined);
   setLimits(undefined);
-  setPlanShown(undefined);
+  setReadings({});
+  setPlanAccount(undefined);
   setError(undefined);
   setLoading(false);
   setMetricSignal("tokens");
   inflight = undefined;
-  limitsInflight = undefined;
+  limitsInflight.clear();
 }

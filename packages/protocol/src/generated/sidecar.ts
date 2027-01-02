@@ -103,6 +103,11 @@ export type SessionEnv = {
 	/**  Allow-list git shim directory, put first in PATH. */
 	shimDir?: string | null,
 	vars?: { [key in string]: string } | null,
+	/**
+	 *  The folder of the run's Claude account: `CLAUDE_CONFIG_DIR` of the CLI, and of nothing else (the user's own global notes
+	 *  still come from the folder `vars` names). Absent = the login the CLI has on this computer.
+	 */
+	configDir?: string | null,
 };
 
 export type SessionStart = {

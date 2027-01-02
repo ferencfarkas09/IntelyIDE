@@ -1,11 +1,12 @@
 // The plan usage items of the bottom bar ("Weekly" and one per model-class week the plan data names, such as "Fable"): what
 // they show, their Settings switch and the reader that keeps the numbers current. Only what the Claude CLI's own usage
 // answer holds is shown; a window the plan does not report has no item.
+import { createEffect, createRoot, on } from "solid-js";
 import { fmt, locale, t } from "../../i18n";
 import { ecoActive, ecoInterval } from "../../platform/eco";
 import { createExtraToggle } from "../../platform/extraToggle";
 import { limitTone, percent, scopedWindows, untilReset } from "./logic";
-import { limits, planShown, refreshLimits } from "./store";
+import { planAccount, planShown, refreshLimits } from "./store";
 import type { PlanLimits } from "./types";
 
 /** The switch (Settings > Usage), on by default: the items only read. */
@@ -134,10 +135,9 @@ export function startPlanBarReader(): () => void {
     if (hidden() || ecoActive()) return;
     if (missedAt !== undefined && Date.now() - missedAt < RETRY_UNAVAILABLE_MS) return;
     lastTry = Date.now();
-    void refreshLimits().then(() => {
-      const l = limits();
+    void refreshLimits().then((l) => {
       // only a plan that is not there waits long; a failed read is tried again at the next tick
-      missedAt = l && !l.available && l.reason !== "failed" ? Date.now() : undefined;
+      missedAt = !l.available && l.reason !== "failed" ? Date.now() : undefined;
     });
   };
   const catchUp = () => {
@@ -154,12 +154,27 @@ export function startPlanBarReader(): () => void {
     for (const r of due) caughtUp.add(r.resetsAt);
     catchUp();
   };
+  // another run was opened that works with another Claude account: its plan is read unless it was just now
+  const stopAccount = createRoot((dispose) => {
+    createEffect(
+      on(
+        planAccount,
+        () => {
+          missedAt = undefined;
+          if (Date.now() - (planShown()?.at ?? 0) >= CATCH_UP_MS) read();
+        },
+        { defer: true },
+      ),
+    );
+    return dispose;
+  });
   const first = setTimeout(read, FIRST_READ_MS);
   const stop = ecoInterval(read, READ_EVERY_MS);
   const stopCheck = ecoInterval(resetCheck, CATCH_UP_MS);
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
   return () => {
     clearTimeout(first);
+    stopAccount();
     stop();
     stopCheck();
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);

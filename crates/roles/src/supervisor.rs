@@ -293,6 +293,10 @@ impl Supervisor {
         } else {
             let meta = inner.meta_of(id)?;
             let session = meta.native_id.clone().ok_or_else(|| err("noSession", "this run has no provider session to fork yet"))?;
+            if meta.account.is_some() {
+                // the transcript is in the folder of the account, and the sidecar's history reads the user's own Claude folder only
+                return Err(err("accountFork", "a run of another Claude account cannot be forked yet; continue it, or continue in a fresh run"));
+            }
             let title = inner.records().into_iter().find(|r| r.agent_id == id).map(|r| r.title).unwrap_or_default();
             (session, meta.repos.first().map(|r| r.path.to_string_lossy().into_owned()), title, Some((meta.role.clone(), meta.repos.clone())))
         };
@@ -568,7 +572,7 @@ impl Inner {
 
     fn try_start(&self, def: &RoleDef, req: &RunsStartRequest, repos: &[RepoRef]) -> Result<RunRecord, EngineError> {
         // `mcp_servers` and `computer` stay off: both are picked per run in the New run dialog, and a queued, tray or script run has none.
-        let summary = self.host.start_role(def, AgentStartRequest { role: def.name.clone(), repo_ids: req.repo_ids.clone(), prompt: req.prompt.clone(), mode: req.mode, mcp_servers: None, model: req.model.clone(), effort: req.effort, ultracode: req.ultracode, computer: None }, repos)?;
+        let summary = self.host.start_role(def, AgentStartRequest { role: def.name.clone(), repo_ids: req.repo_ids.clone(), prompt: req.prompt.clone(), mode: req.mode, mcp_servers: None, model: req.model.clone(), effort: req.effort, ultracode: req.ultracode, computer: None, account: req.account.clone() }, repos)?;
         self.await_busy(&summary.agent_id);
         self.records().into_iter().find(|r| r.agent_id == summary.agent_id).ok_or_else(|| err("internal", "the run vanished while starting"))
     }

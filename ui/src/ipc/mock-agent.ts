@@ -817,6 +817,7 @@ export function createMockAgents(scenarioName: string, scale: number): AgentApi 
       startedAt: Date.now(),
       switchableModes: supportsAllModes(provider) ? [...ALL_MODES] : [],
       ...(req.location ? { location: req.location } : {}),
+      ...(req.account ? { account: req.account } : {}),
     };
     const agent: MockAgent = { summary, log: [], seq: 0, turn: 0, retries: 0, script, running: false, cancelled: false, openTools: new Set(), pending: new Map(), cumulative: { input: 0, output: 0 }, saved: new Set(), notes: [], openAgents: new Set(), confirms: new Map() };
     agents.set(id, agent);

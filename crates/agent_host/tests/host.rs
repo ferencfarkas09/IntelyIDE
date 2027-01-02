@@ -386,6 +386,7 @@ fn the_policy_context_of_a_run_is_path_jailed_to_its_repos_plus_the_read_only_at
         remote: None,
         team: None,
         picks: Default::default(),
+        account: None,
     };
     let ctx = context_for(&meta, None, Vec::new(), &state);
     assert!(ctx.strict_jail);
@@ -520,14 +521,14 @@ fn the_plan_limits_say_why_they_cannot_be_read_and_never_touch_the_model() {
     cfg.claude_bin = None;
     cfg.env = std::sync::Arc::new(|| std::collections::HashMap::from([("PATH".to_string(), "/nonexistent".to_string())]));
     let (host, sink) = host_with(cfg);
-    assert_eq!(host.usage_limits().unwrap()["error"], "claudeNotFound");
+    assert_eq!(host.usage_limits(None).unwrap()["error"], "claudeNotFound");
     host.shutdown();
 
     // a "CLI" that is not one: the sidecar answers that it failed, with a reason, instead of the request failing
     let mut cfg = config(&dir.path().join("data2"), sidecar_js());
     cfg.claude_bin = Some(std::path::PathBuf::from("/nonexistent/claude"));
     let (host, _sink) = host_with(cfg);
-    let r = host.usage_limits().unwrap();
+    let r = host.usage_limits(None).unwrap();
     assert_eq!(r["error"], "failed", "{r}");
     assert!(r["detail"].as_str().is_some_and(|d| !d.is_empty()), "{r}");
     assert!(sink.all().is_empty(), "no run, no event");

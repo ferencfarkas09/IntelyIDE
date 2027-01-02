@@ -82,6 +82,7 @@ export async function continueFresh(runId: string, changedFiles?: readonly strin
     ...(permission ? { permission } : {}),
     ...(row?.role ? { role: row.role } : {}),
     ...(row?.model ? { model: row.model } : {}),
+    ...(row?.account ? { account: row.account } : {}),
     ...(reduced ? { error: t("toAgent.reducedMask") } : {}),
   });
 }

@@ -245,3 +245,16 @@ describe("claudeUnavailableReason", () => {
     expect(claudeUnavailableReason([])).toBeUndefined();
   });
 });
+
+describe("the Claude account of a run", () => {
+  const draft = { role: "developer", repoIds: ["a"], prompt: "p", account: "0000000000a1" };
+  it("goes with a Claude run on this computer, Auto included", () => {
+    expect(startRequest(draft, { provider: "claude" }, "claude")).toMatchObject({ account: "0000000000a1" });
+    expect(startRequest({ ...draft, role: undefined, mode: "auto" }, undefined, undefined)).toMatchObject({ role: "auto", account: "0000000000a1" });
+  });
+  it("is left out for a server, for another provider and when none was picked", () => {
+    expect(startRequest(draft, { provider: "claude" }, "claude", "srv")).not.toHaveProperty("account");
+    expect(startRequest(draft, { provider: "claude" }, "codex")).not.toHaveProperty("account");
+    expect(startRequest({ ...draft, account: undefined }, { provider: "claude" }, "claude")).not.toHaveProperty("account");
+  });
+});

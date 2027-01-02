@@ -9,6 +9,11 @@ export type TermOpenOptions = {
 	repoId?: string | null,
 	/**  Absolute directory; wins over `repoId`. */
 	cwd?: string | null,
+	/**
+	 *  Signs in to this Claude account (`claude auth login` of the installed CLI) instead of opening a shell. The program, its
+	 *  arguments and its environment are the app's: the window only names the account.
+	 */
+	signIn?: string | null,
 	cols: number,
 	rows: number,
 };

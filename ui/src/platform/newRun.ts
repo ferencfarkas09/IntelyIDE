@@ -17,6 +17,8 @@ export interface NewRunPrefill {
   role?: string;
   /** The model the picker starts with (the person can still pick another; the picker refuses one the provider lacks). */
   model?: string;
+  /** The Claude account the run starts with (the person can still pick another); ignored when it is no longer there. */
+  account?: string;
 }
 
 const [pending, setPending] = createSignal<NewRunPrefill>();

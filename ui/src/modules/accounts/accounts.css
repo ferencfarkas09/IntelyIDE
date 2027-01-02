@@ -1,0 +1,30 @@
+/* Claude accounts: the dot in the colour the person chose (the tokens of the repository badges, so both themes have it). */
+.account-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.account-dot[data-color="violet"] { background: var(--repo-2); }
+.account-dot[data-color="blue"] { background: var(--repo-4); }
+.account-dot[data-color="green"] { background: var(--repo-1); }
+.account-dot[data-color="amber"] { background: var(--repo-3); }
+.account-dot[data-color="rose"] { background: var(--repo-5); }
+.account-dot[data-color="teal"] { background: var(--repo-6); }
+
+.account-chip { gap: 5px; min-width: 0; max-width: 160px; }
+.account-chip__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-warn { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--warn); }
+.account-error { margin: 0; color: var(--danger); }
+
+.accounts__list { margin: 0; padding: 0; list-style: none; }
+.accounts__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+.accounts__text { display: flex; flex: 1 1 180px; flex-direction: column; min-width: 0; }
+.accounts__name { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+/* as tall as the model field above it */
+.ui-input.account-pick { --in-h: 36px; padding: 0 10px; }
+
+.accounts__note { margin: 0 0 var(--space-2); color: var(--text-2); font-size: var(--text-sm); }
+.accounts__actions { padding: var(--space-3) 0; }
+.accounts__form { display: flex; flex-direction: column; gap: var(--space-4); }
+.accounts__colors { display: flex; gap: var(--space-2); }
+.accounts__color { position: relative; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid transparent; border-radius: 50%; cursor: pointer; }
+.accounts__color input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.accounts__color .account-dot { width: 16px; height: 16px; }
+.accounts__color:has(input:checked) { border-color: var(--text-2); }
+.accounts__color:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }

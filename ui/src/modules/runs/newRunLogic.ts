@@ -5,6 +5,7 @@ import { modeErrorText } from "../../components/chat/modes";
 import type { ServerView } from "../../ipc/servers";
 import type { AgentStartRequest, AutoInfo, DelegateInfo, PermissionMode, RoleInfo } from "../../store/agent-types";
 import { MODE_ORDER, strictness } from "../../store/permissionModes";
+import { accountErrorText } from "../accounts/store";
 import { roleGate, roleKind, tierFor } from "../providers/enforcement";
 import { STATE_CHIP } from "../providers/logic";
 import { mcpRunErrorKey } from "./mcpSeam";
@@ -28,6 +29,8 @@ export interface NewRunDraft {
   pick?: { model?: string; effort?: Effort; ultracode?: boolean };
   /** "Let this run use: Chrome / Terminal" (memory only, default off): what was switched on in New run. */
   computer?: { chrome?: boolean; terminal?: boolean };
+  /** Another Claude account (Settings > Claude accounts). Absent: the login of this computer. */
+  account?: string;
 }
 
 /**
@@ -114,6 +117,8 @@ export function startRequest(draft: NewRunDraft, role: Pick<RoleInfo, "provider"
     ...(location ? { location } : {}),
     ...(pick.model ? { model: pick.model } : {}),
     ...(pick.effort ? { effort: pick.effort } : {}),
+    // (a server has its own login, and another provider its own accounts)
+    ...(!location && draft.account && (draft.mode === "auto" ? (provider ?? "claude") : (provider ?? role?.provider)) === "claude" ? { account: draft.account } : {}),
     // only a local Claude run, and only what was switched on (a plain run is byte-identical to before)
     ...(!location && (draft.computer?.chrome || draft.computer?.terminal) && draft.mode !== "auto" && (provider ?? role?.provider) === "claude" ? { computer: { chrome: draft.computer.chrome === true, terminal: draft.computer.terminal === true } } : {}),
   };
@@ -130,6 +135,7 @@ const MCP_START_CODES = new Set(["confirmationRequired", "mcpSecretMissing", "re
 export function startErrorText(e: unknown): string {
   const err = e as { code?: string; message?: string } | null;
   const code = err?.code;
+  if (code?.startsWith("account")) return accountErrorText(e);
   if (code && MODE_START_CODES.has(code)) return modeErrorText(code, err?.message);
   if (code && mcpRunErrorKey && (MCP_START_CODES.has(code) || code.startsWith("mcp"))) return t(mcpRunErrorKey(code));
   return err?.message ?? String(e);

@@ -557,6 +557,10 @@ ipc_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub ultracode: Option<bool>,
+        /// The Claude account of this run (an id of Settings > Claude accounts). Absent = the login `claude` has on this computer.
+        #[serde(default)]
+        #[cfg_attr(feature = "specta", specta(optional))]
+        pub account: Option<String>,
     }
 
     /// Token counts and the cost estimate of a run or of everything.

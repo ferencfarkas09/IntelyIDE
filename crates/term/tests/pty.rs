@@ -16,7 +16,7 @@ use intely_term::{Opened, SpawnSpec, TermManager};
 const WAIT: Duration = Duration::from_secs(10);
 
 fn spec(cwd: &Path) -> SpawnSpec {
-    SpawnSpec { cwd: cwd.to_path_buf(), cols: 80, rows: 24, env: HashMap::new(), shell: Some("/bin/sh".into()) }
+    SpawnSpec { cwd: cwd.to_path_buf(), cols: 80, rows: 24, env: HashMap::new(), shell: Some("/bin/sh".into()), args: None }
 }
 
 fn open(m: &TermManager, cwd: &Path) -> (Opened, Receiver<TermEvent>) {

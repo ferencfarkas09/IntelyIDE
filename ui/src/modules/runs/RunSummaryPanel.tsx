@@ -7,6 +7,7 @@ import type { PermissionItem } from "../../store/agent-reducer";
 import type { PermissionMode } from "../../store/agent-types";
 import { repoConfig } from "../../store/workspace";
 import { Badge, Bot, EmptyState, ScrollArea } from "../../ui-kit";
+import { accountName } from "../accounts/store";
 
 function Fact(props: { label: string; children: JSX.Element; title?: string }) {
   return (
@@ -35,6 +36,9 @@ export default function RunSummaryPanel() {
               <Fact label={t("runs.role")}>{r().role}</Fact>
               <Fact label={t("runs.provider")}>{r().provider}</Fact>
               <Fact label={t("runs.summary.model")}>{modelLabel(view()?.session?.model ?? r().model)}</Fact>
+              <Show when={r().account}>
+                {(id) => <Fact label={t("accounts.pick.label")}>{accountName(id())}</Fact>}
+              </Show>
               {/* the lead and its roles: the narrow run header has no room for this chip */}
               <Show when={(r().delegates?.length ?? 0) > 0}>
                 <Fact label={t("chat.header.leadFact")} title={t("runs.leadTip")}>

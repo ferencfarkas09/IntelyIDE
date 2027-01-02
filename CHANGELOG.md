@@ -6,6 +6,7 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ### Added
 
+- Several Claude accounts on one computer (Settings > Claude accounts), for example your own and your company's. Each has a name, a colour, its own sign-in (Claude Code's own, in a terminal tab) and its own plan limits. New run offers them once there is a second one; a run keeps its account, shows it as a badge, and "Continue in a fresh run" lets you go on with another. The bottom bar shows the plan of the account the open run works with. IntelyIDE never sees a password or a login token, and never changes the account by itself when a limit is reached.
 - Chat: a command shows what it is for ("Run the formatter tests"), in the agent's own words, next to the command itself. Requests that ask for a permission still show only the real command.
 - Chat: while the agent works, the line under the conversation stays for the whole turn and counts the time and the calls. When the turn ends, a line says how long it took, how many calls it made and how many files and lines it changed; a click lists the files, and a file that is still changed opens its diff.
 
