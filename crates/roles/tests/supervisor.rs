@@ -217,7 +217,8 @@ fn history_merges_ide_runs_with_sessions_started_elsewhere_and_searches_and_tags
     let repos = [repo.clone()];
     let sid = "22222222-2222-4222-8222-222222222222";
     transcript(&r.claude, &repo.path, sid, "Rename the helper everywhere");
-    let run = start(&r.sup, "mock-plain-reply", &repo, &repos);
+    // the search looks at the folder too, and the temporary folder has a random name: a short word such as "go" is in it now and then
+    let run = r.sup.start(RunsStartRequest { role_id: "mock-plain-reply".into(), repo_ids: vec![repo.id.clone()], prompt: "Describe the lighthouse".into(), mode: None, ..Default::default() }, &repos).expect("start");
     r.sink.wait_turn_end(&run.agent_id);
 
     let all = r.sup.history(&HistoryQuery { search: None, tag: None, scope: None, limit: None }, &repos);
@@ -229,7 +230,7 @@ fn history_merges_ide_runs_with_sessions_started_elsewhere_and_searches_and_tags
 
     let q = |search: &str| HistoryQuery { search: Some(search.into()), tag: None, scope: Some(HistoryScope::Repos), limit: None };
     assert_eq!(r.sup.history(&q("helper"), &repos).len(), 1, "matches the transcript's first prompt");
-    assert_eq!(r.sup.history(&q("go"), &repos).iter().map(|e| e.id.clone()).collect::<Vec<_>>(), [run.agent_id.clone()], "matches what the user said to an IDE run");
+    assert_eq!(r.sup.history(&q("lighthouse"), &repos).iter().map(|e| e.id.clone()).collect::<Vec<_>>(), [run.agent_id.clone()], "matches what the user said to an IDE run");
     assert!(r.sup.history(&q("zebra"), &repos).is_empty());
 
     r.sup.tag(&format!("session:{sid}"), Some("review")).unwrap();
