@@ -51,7 +51,7 @@ export function estimateRow(row: DisplayRow | undefined): number {
     case "tool":
       return 34 + row.children.length * 30;
     case "turn":
-      return 9;
+      return 38;
     case "note":
       return 56;
     case "error":

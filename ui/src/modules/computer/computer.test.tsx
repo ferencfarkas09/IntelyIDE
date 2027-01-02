@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ipc } from "../../ipc";
 import { capsOfProvider } from "../../ipc/providerCaps";
-import { RunHeader } from "../../components/chat/RunHeader";
+import { RunBar } from "../../components/chat/RunHeader";
 import { stopDoneWording, stopWhat, isAskableKind } from "../../components/chat/Cards";
 import { emptyView, reduceEvents } from "../../store/agent-reducer";
 import { installDomStubs } from "../../store/testing-u2";
@@ -79,14 +79,14 @@ describe("Settings > Computer use", () => {
   });
 });
 
-describe("the run header chip", () => {
+describe("the chip under the composer", () => {
   it("shows nothing until the host says a surface is on, then each part turns off and the stop turns both off", async () => {
     const off = vi.spyOn(ipc, "agentComputerSet").mockResolvedValue({ chrome: false, terminal: true, epoch: 2 });
     const stop = vi.spyOn(ipc, "agentComputerRevoke").mockResolvedValue({ chrome: false, terminal: false, epoch: 3 });
-    const { unmount } = render(() => <RunHeader agent={row({})} stopping={false} onInterrupt={() => {}} onRewind={() => {}} />);
+    const { unmount } = render(() => <RunBar agent={row({})} />);
     expect(screen.queryByTestId("computer-chip")).toBeNull();
     unmount();
-    render(() => <RunHeader agent={row({ computer: { chrome: true, terminal: true, epoch: 1 } })} stopping={false} onInterrupt={() => {}} onRewind={() => {}} />);
+    render(() => <RunBar agent={row({ computer: { chrome: true, terminal: true, epoch: 1 } })} />);
     expect(screen.getByTestId("computer-chip").textContent).toContain("Chrome · Terminal");
     fireEvent.click(screen.getByTestId("computer-off-chrome"));
     await waitFor(() => expect(off).toHaveBeenCalledWith("a1", "chrome", false));
@@ -95,8 +95,8 @@ describe("the run header chip", () => {
   });
 });
 
-describe("turning a surface on from the run header", () => {
-  const header = (over: Partial<AgentRow>) => render(() => <RunHeader agent={row(over)} stopping={false} onInterrupt={() => {}} onRewind={() => {}} />);
+describe("turning a surface on from the bar under the composer", () => {
+  const header = (over: Partial<AgentRow>) => render(() => <RunBar agent={row(over)} />);
 
   it("is offered only while the extra is on, for a local Claude run, and only for what is off", async () => {
     const set = vi.spyOn(ipc, "agentComputerSet").mockResolvedValue({ chrome: true, terminal: false, epoch: 2 });

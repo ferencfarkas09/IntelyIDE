@@ -6,8 +6,8 @@ import { Ban, ChevronRight, CircleAlert, Icon, Spinner, X } from "../../ui-kit";
 import { t, type MessageKey } from "../../i18n";
 import { ThinkingBlock } from "./Cards";
 import { CopyButton } from "./Bubbles";
-import { diffLines } from "./diffLines";
-import { fmtDuration } from "./format";
+import { diffSize } from "../../store/turnWork";
+import { commandPurpose, fmtDuration } from "./format";
 import { Pictures } from "./Pictures";
 import { PluginRefusalNote } from "./PluginRefusal";
 import { DiffPreview, KIND_ICON, shownOutput, splitPath } from "./Tools";
@@ -116,10 +116,11 @@ function StatusMark(props: { item: ToolItem }) {
 /** One call of a group: icon, verb, target in mono, the size of an edit, the time and a mark when it did not simply work. */
 export function ActivityCall(props: { item: ToolItem; state: OpenState }) {
   const command = () => commandOf(props.item);
-  /** A command is shown in full when its line cannot hold it (several lines, or longer than a line usually is). */
+  const purpose = () => commandPurpose(props.item.toolKind, props.item.input);
+  /** A command is shown in full when its line cannot hold it (several lines, longer than a line usually is, or next to what it is for). */
   const longCommand = () => {
     const c = command();
-    return !!c && (c.includes("\n") || c.length > 72);
+    return !!c && (c.includes("\n") || c.length > (purpose() ? 32 : 72));
   };
   const out = () => {
     const o = shownOutput(props.item);
@@ -130,18 +131,23 @@ export function ActivityCall(props: { item: ToolItem; state: OpenState }) {
   const open = () => expandable() && (props.state.isOpen(props.item.key) ?? failing());
   const delta = createMemo(() => {
     const d = props.item.diff;
-    if (!d) return undefined;
-    const lines = diffLines(d.old ?? "", d.new);
-    return { added: lines.filter((l) => l.kind === "add").length, removed: lines.filter((l) => l.kind === "del").length };
+    return d ? diffSize(d) : undefined;
   });
   const verb = () => t(`activity.${props.item.status === "running" ? "running" : "call"}.${props.item.toolKind}` as MessageKey);
   return (
-    <div class="act-call" role="listitem" data-status={props.item.status} data-kind={props.item.toolKind}>
+    <div class="act-call" role="listitem" data-status={props.item.status} data-kind={props.item.toolKind} data-purpose={purpose() ? "" : undefined}>
       <button type="button" class="act-call__head" aria-expanded={expandable() ? open() : undefined} disabled={!expandable()} onClick={(e) => props.state.toggle(props.item.key, !open(), e.currentTarget)}>
         <span class="act-call__icon" aria-hidden="true">
           <Icon icon={KIND_ICON[props.item.toolKind] ?? KIND_ICON.other} size={14} />
         </span>
-        <span class="act-call__verb">{verb()}</span>{" "}
+        <Show when={purpose()} fallback={<span class="act-call__verb">{verb()}</span>}>
+          {(p) => (
+            <>
+              <span class="ui-sr-only">{verb()}: </span>
+              <span class="act-call__purpose">{p()}</span>
+            </>
+          )}
+        </Show>{" "}
         <Target item={props.item} wrap={!expandable()} />{" "}
         <Show when={delta()}>
           {(d) => (
@@ -228,7 +234,13 @@ export function ActivityGroup(props: { group: ToolGroup; state: OpenState; live:
                 <span class="act__live" aria-live="off">
                   <Spinner size={12} />
                   <span class="act__live-verb">{t(`activity.running.${tool().toolKind}` as MessageKey)}</span>{" "}
-                  <span class="act__live-target ui-mono">{callTarget(tool())}</span>
+                  <Show when={commandPurpose(tool().toolKind, tool().input)} fallback={<span class="act__live-target ui-mono">{callTarget(tool())}</span>}>
+                    {(p) => (
+                      <>
+                        <span class="act__live-purpose">{p()}</span> <span class="act__live-target ui-mono" data-dim="">{callTarget(tool())}</span>
+                      </>
+                    )}
+                  </Show>
                 </span>
               )}
             </Match>

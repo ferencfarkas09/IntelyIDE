@@ -10,8 +10,9 @@ import type { ScriptHint } from "./types";
 import "./runsummary.css";
 
 const COLLAPSED_KEY = "intely.runSummary.collapsed";
-/** Below this window height the card starts folded unless the person unfolded it before: the transcript needs the room. */
-export const SHORT_WINDOW_PX = 700;
+/** Below this window height the card starts folded unless the person unfolded it before: the transcript needs the room
+ *  (open, the card takes about 260 px of it; folded, its line still says how many files and risks there are). */
+export const SHORT_WINDOW_PX = 1000;
 
 /** Folded or open at first: the person's last choice, else folded on a short window. */
 export function startsOpen(stored: string | null | undefined, windowHeight: number): boolean {

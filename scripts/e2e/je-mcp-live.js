@@ -83,7 +83,7 @@ const r1 = await oneRun("1 ask", "ask", "pong-7391", true);
 check("1 ask: the run ended Done", runStatusText() === "Done", `${runStatusText()} | ${r1.shown.slice(0, 400)}`);
 check("1 ask: the echo MCP tool was called", r1.calls.length >= 1, notes["1 ask"].tools.join(","));
 check("1 ask: no ToolSearch card (the MCP tool needs no extra permission to load)", !r1.cards.some((c) => /ToolSearch/i.test(c)), r1.cards.join(" || "));
-check("1 ask: the MCP chip shows in the run header", !!q(".run-header .mcp-chip", agentsPanel()) || !!q(".mcp-chip", agentsPanel()), text(q(".run-header", agentsPanel())).slice(0, 200));
+check("1 ask: the MCP chip shows under the composer", !!q(".run-bar .mcp-chip", agentsPanel()) || !!q(".mcp-chip", agentsPanel()), text(q(".run-bar", agentsPanel())).slice(0, 200));
 check("1 ask: either the card names the MCP tool, or the Allow rule let it through without a card", r1.cards.length ? r1.cards.some((c) => /echo/i.test(c) && /fx|mcp/i.test(c)) : r1.perm.every((l) => !/request/.test(l)), r1.cards.join(" || ") || r1.perm.join(" ## "));
 check("1 ask: the tool result pong-7391 is in the log", r1.res.some((e) => e && e.status === "ok" && /pong-7391/.test(JSON.stringify(e))), JSON.stringify(r1.res).slice(0, 300));
 check("1 ask: the result is in the transcript", (r1.shown.match(/pong-7391/g) ?? []).length >= 2, r1.shown.slice(-400));

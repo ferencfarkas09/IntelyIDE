@@ -31,9 +31,9 @@ const mark = (pop) => qa(".mode-card", pop).map((c) => `${c.dataset.mode}:${c.ge
 const confirmDialog = () => qa('[role="alertdialog"]').find((d) => /Switch on Bypass\?/.test(text(d)));
 const permCard = () => q('section[aria-label="Permission request"]', agentsPanel());
 const planCard = () => q('section[aria-label="Plan approval"]', agentsPanel());
-const chipButton = () => q('.run-header button[aria-label^="Permission mode:"]', agentsPanel());
+const chipButton = () => q('.run-bar button[aria-label^="Permission mode:"]', agentsPanel());
 const chipLabel = () => text(chipButton());
-const bypassChip = () => qa('.run-header [role="status"]', agentsPanel()).find((e) => text(e) === "BYPASS");
+const bypassChip = () => qa('.run-bar [role="status"]', agentsPanel()).find((e) => text(e) === "BYPASS");
 const BACKEND_ID = FX.repoIds[0];
 const toasts = () => qa(".ui-toast").map(text);
 const latest = async (role) => (await invoke("agent_list")).filter((a) => a.role === role).sort((a, b) => b.startedAt - a.startedAt)[0];

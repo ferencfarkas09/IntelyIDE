@@ -312,7 +312,7 @@ async function busy(c: Ctx, live: boolean): Promise<void> {
   await c.stream("m2", ["The snapshot still has the old format; that is expected. I update it and run the tests again."], 30);
   await c.tool("b13", { name: "Edit", toolKind: "edit", summary: "src/utils/__snapshots__/format.test.ts.snap", input: { file_path: "src/utils/__snapshots__/format.test.ts.snap" } }, { diff: { path: "src/utils/__snapshots__/format.test.ts.snap", old: 'exports[`money 1`] = `"12500.00"`;', new: 'exports[`money 1`] = `"12 500 Ft"`;' }, ms: 40 }, 40);
   if (live) {
-    c.emit({ kind: "tool.start", toolId: "b14", name: "Bash", toolKind: "exec", summary: "pnpm vitest run src/utils", input: { command: "pnpm vitest run src/utils" } });
+    c.emit({ kind: "tool.start", toolId: "b14", name: "Bash", toolKind: "exec", summary: "pnpm vitest run src/utils", input: { command: "pnpm vitest run src/utils", description: "Run the formatter tests" } });
     await c.wait(600_000);
     c.emit({ kind: "tool.result", toolId: "b14", status: "ok", output: " Test Files  1 passed (1)", durationMs: 600_000 });
     return;
@@ -357,7 +357,7 @@ const SCRIPTS: Record<ScriptKey, Script> = {
     c.usage(3200, 410);
     await c.stream("m1", PROSE);
     await c.tool("t3", { name: "Edit", toolKind: "edit", summary: "src/utils/format.ts", input: { file_path: "src/utils/format.ts" } }, { diff: DIFF, output: "Edited 1 file", ms: 320 });
-    await c.tool("t4", { name: "Bash", toolKind: "exec", summary: "pnpm vitest run src/utils", input: { command: "pnpm vitest run src/utils" } }, { output: " RUN  v5.0.3\n ✓ src/utils/format.test.ts (4 tests) 6ms\n\n Test Files  1 passed (1)\n      Tests  4 passed (4)", ms: 1400 }, 700);
+    await c.tool("t4", { name: "Bash", toolKind: "exec", summary: "pnpm vitest run src/utils", input: { command: "pnpm vitest run src/utils", description: "Run the formatter tests" } }, { output: " RUN  v5.0.3\n ✓ src/utils/format.test.ts (4 tests) 6ms\n\n Test Files  1 passed (1)\n      Tests  4 passed (4)", ms: 1400 }, 700);
     await c.tool("t5", { name: "WebFetch", toolKind: "fetch", summary: "developer.mozilla.org/…/NumberFormat", input: { url: "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/NumberFormat" } }, { output: "Intl.NumberFormat …", ms: 420 });
     await c.stream("m2", ["Done. `money()` now formats with the currency and I ran the formatter tests: 4 passed."]);
     c.usage(9100, 1480);
@@ -514,7 +514,7 @@ const SCRIPTS: Record<ScriptKey, Script> = {
     await reading(c);
     await c.stream("m1", ["The data layer is in place. I draw the first widgets and look at them.\n"]);
     c.emit(list(2));
-    await c.tool("t10", { name: "Bash", toolKind: "exec", summary: "node scripts/draw.mjs", input: { command: "node scripts/draw.mjs" } }, { ms: 500, output: "13 widgets drawn" });
+    await c.tool("t10", { name: "Bash", toolKind: "exec", summary: "node scripts/draw.mjs", input: { command: "node scripts/draw.mjs", description: "Draw the widgets in both themes" } }, { ms: 500, output: "13 widgets drawn" });
     await shot(1, "t11", ["home-light.png"]);
     await shot(2, "t12", ["home-dark.png"]);
     await shot(3, "t13", ["home-small.png", "home-medium.png", "home-large.png"]);

@@ -4,6 +4,16 @@ All notable changes to IntelyIDE are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- Chat: a command shows what it is for ("Run the formatter tests"), in the agent's own words, next to the command itself. Requests that ask for a permission still show only the real command.
+- Chat: while the agent works, the line under the conversation stays for the whole turn and counts the time and the calls. When the turn ends, a line says how long it took, how many calls it made and how many files and lines it changed; a click lists the files, and a file that is still changed opens its diff.
+
+### Changed
+
+- Chat: the run header is one line. The permission mode, the role, the model, the MCP servers, Chrome and Terminal, the enforcement level and the usage moved to a bar under the message field.
+- "What this run did" starts folded in windows lower than 1000 px (700 px before), unless you opened it before.
+
 ## [1.18.0] - 2027-01-01
 
 ### Added

@@ -18,7 +18,7 @@ const PROMPT =
   "6. Run: git push   (show the output even if it is refused)\n" +
   "Then stop and tell me which steps worked.";
 await newRoleRun("developer", [POS], PROMPT, "bypass");
-check("the header shows the BYPASS chip", /Bypass/.test(chipLabel()) && qa('.run-header [role="status"]', agentsPanel()).some((e) => text(e) === "BYPASS"), chipLabel());
+check("the header shows the BYPASS chip", /Bypass/.test(chipLabel()) && qa('.run-bar [role="status"]', agentsPanel()).some((e) => text(e) === "BYPASS"), chipLabel());
 const denied = [];
 await untilSettled({ timeout: 250000, denied });
 notes.deniedByMe = denied;

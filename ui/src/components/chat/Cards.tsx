@@ -12,6 +12,8 @@ import { TranscriptRun } from "./PluginRefusal";
 import { isRoleRule, refusalHeadline } from "./refusal";
 import { MODE_META, modeErrorText } from "./modes";
 import "./modes.css";
+import type { TurnWork } from "../../store/turnWork";
+import { TurnSummary } from "./TurnSummary";
 
 /** In the order of the buttons: Deny comes first, so the choice that changes nothing is the nearest one; Allow once is the filled button. */
 const DECISIONS: { id: PermissionDecision; label: MessageKey; variant: "primary" | "secondary"; title: MessageKey }[] = [
@@ -1110,9 +1112,12 @@ const STOP_TEXT: Record<StopReason, MessageKey | undefined> = {
 /** What the Continue button of the step-limit row sends: a plain new turn of the same run. */
 export const CONTINUE_TEXT = "Continue";
 
-export function TurnMarker(props: { item: TurnItem; /** The run is idle and this is its last row: Continue makes sense. */ canContinue?: boolean; onContinue?: () => void }) {
+export function TurnMarker(props: { item: TurnItem; /** The run is idle and this is its last row: Continue makes sense. */ canContinue?: boolean; onContinue?: () => void; /** What the turn came to: time, calls, changed files. */ work?: TurnWork; repoIds?: readonly string[] }) {
+  /** A time of a second or more or a changed file is worth a line of its own; else the end of the turn is a plain rule. */
+  const telling = () => (props.work && ((props.work.ms ?? 0) >= 1000 || props.work.files.length > 0) ? props.work : undefined);
+  const stop = () => STOP_TEXT[props.item.stopReason];
   return (
-    <Show when={props.item.stopReason === "maxTurns"} fallback={<PlainTurnMarker item={props.item} />}>
+    <Show when={props.item.stopReason === "maxTurns"} fallback={<Show when={telling()} fallback={<PlainTurnMarker item={props.item} />}>{(w) => <TurnSummary work={w()} repoIds={props.repoIds ?? []} stop={stop() ? t(stop()!) : undefined} />}</Show>}>
       <div class="banner" data-tone="warn" role="status" data-testid="step-limit">
         <Icon icon={CircleAlert} size={14} />
         <div class="banner__text">
@@ -1124,6 +1129,7 @@ export function TurnMarker(props: { item: TurnItem; /** The run is idle and this
           </Button>
         </Show>
       </div>
+      <Show when={telling()}>{(w) => <TurnSummary work={w()} repoIds={props.repoIds ?? []} />}</Show>
     </Show>
   );
 }

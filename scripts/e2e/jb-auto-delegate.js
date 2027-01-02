@@ -27,7 +27,7 @@ notes.deniedByMe = denied;
 const shown = panelText();
 check("the run ended Done", runStatusText() === "Done", `${runStatusText()} | ${shown.slice(0, 500)}`);
 check("Automatic asked nothing: no permission card ever showed", denied.length === 0, denied.join(" || "));
-check("the header names the Automatic mode", /Automatic/i.test(text(q(".run-header"))), text(q(".run-header")).slice(0, 200));
+check("the bar under the composer names the Automatic mode", /Automatic/i.test(text(q(".run-bar"))), text(q(".run-bar")).slice(0, 200));
 
 const written = await invoke("files_read_file", { repoId: "shop-pos", relPath: "DELEGATED.txt" }).catch(() => null);
 check("DELEGATED.txt was written with the asked text", /delegated by the lead/.test(written?.text ?? ""), JSON.stringify(written?.text ?? null));

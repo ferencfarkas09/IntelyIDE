@@ -1,6 +1,6 @@
 // Helpers of the LIVE permission scenarios jc, jd, je and jf (run.sh concatenates config.js, lib.js, agents-lib.js, this file and one scenario).
 const planCard = () => q('section[aria-label="Plan approval"]', agentsPanel());
-const chipButton = () => q('.run-header button[aria-label^="Permission mode:"]', agentsPanel());
+const chipButton = () => q('.run-bar button[aria-label^="Permission mode:"]', agentsPanel());
 const chipLabel = () => text(chipButton());
 const bypassDialog = () => qa('[role="alertdialog"]').find((d) => /Switch on Bypass\?/.test(text(d)));
 

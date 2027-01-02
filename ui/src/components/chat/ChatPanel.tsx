@@ -12,7 +12,7 @@ import { Composer } from "./Composer";
 import { TeamChatStrip } from "../../modules/team/TeamChatStrip";
 import { TeamNoteCards } from "../../modules/team/TeamNotes";
 import { noteFailure } from "./Notes";
-import { RunHeader } from "./RunHeader";
+import { RunBar, RunHeader } from "./RunHeader";
 import { RunSlots } from "../RunSlots";
 import { StartingRunView } from "./Starting";
 import { Transcript } from "./Transcript";
@@ -65,6 +65,8 @@ export function RunView(props: { agentId: string }) {
               </>
             )}
           </Show>
+          {/* outside the block above: the permission mode shows while the transcript is still loading, and for a run that takes no message here */}
+          <RunBar agent={a()} />
         </>
       )}
     </Show>
