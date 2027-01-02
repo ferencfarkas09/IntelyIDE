@@ -1,5 +1,59 @@
 [
   {
+    "version": "1.19.0",
+    "date": "2027-01-02",
+    "headline": {
+      "en": "Work with several Claude accounts, and give each project its own.",
+      "hu": "Dolgozz több Claude-fiókkal, és adj minden projektnek sajátot."
+    },
+    "notes": [
+      {
+        "kind": "new",
+        "title": {
+          "en": "Several Claude accounts",
+          "hu": "Több Claude-fiók"
+        },
+        "text": {
+          "en": "Keep your own and your company's account side by side in Settings > Claude accounts. Each has its own sign-in and plan limits, and a run shows which one it works with.",
+          "hu": "A Beállítások > Claude-fiókok oldalon egymás mellett tarthatod a saját és a céges fiókodat. Mindegyiknek külön bejelentkezése és kerete van, és a futáson látszik, melyikkel dolgozik."
+        }
+      },
+      {
+        "kind": "new",
+        "title": {
+          "en": "An account for each project",
+          "hu": "Fiók minden projekthez"
+        },
+        "text": {
+          "en": "Give the workspace or a repository an account, and its new runs start with it, also queued tasks, loops and quick actions. In New run you can still choose another.",
+          "hu": "Adj fiókot a munkaterületnek vagy egy repónak, és az új futásai azzal indulnak, a sorba állított feladatok, a loopok és a gyorsműveletek is. Az Új futásban ettől még választhatsz másikat."
+        }
+      },
+      {
+        "kind": "new",
+        "title": {
+          "en": "The chat says more about the work",
+          "hu": "A beszélgetés többet mond a munkáról"
+        },
+        "text": {
+          "en": "A command shows what it is for. The time and the calls are counted while the agent works, and at the end a line says what changed; click it for the files.",
+          "hu": "A parancsok mellett látszik, mire valók. Munka közben számolja az időt és a hívásokat, a végén pedig egy sor összegzi, mi változott; kattints rá a fájlokért."
+        }
+      },
+      {
+        "kind": "improved",
+        "title": {
+          "en": "A calmer chat window",
+          "hu": "Nyugodtabb beszélgetőablak"
+        },
+        "text": {
+          "en": "The run header is one line. The mode, the model, the servers and the usage are in a bar under the message field.",
+          "hu": "A futás fejléce egyetlen sor. A mód, a modell, a szerverek és a felhasználás az üzenetmező alatti sávba került."
+        }
+      }
+    ]
+  },
+  {
     "version": "1.18.0",
     "date": "2027-01-01",
     "headline": {
