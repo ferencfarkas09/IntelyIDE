@@ -6,7 +6,7 @@ import type { AgentRow } from "../../store/agents";
 import type { AgentSummary, PermissionMode } from "../../store/agent-types";
 import { installDomStubs } from "../../store/testing-u2";
 import { toast } from "../../ui-kit";
-import { COMPACT_HEIGHT_PX, COMPACT_WIDTH_PX, RunHeader } from "./RunHeader";
+import { COMPACT_HEIGHT_PX, COMPACT_WIDTH_PX, RunBar, RunHeader } from "./RunHeader";
 
 installDomStubs();
 afterEach(() => {
@@ -32,7 +32,14 @@ const row = (over: Partial<AgentRow>): AgentRow => ({
   ...over,
 });
 
-const show = (a: AgentRow) => render(() => <RunHeader agent={a} stopping={false} onInterrupt={() => {}} onRewind={() => {}} />);
+/** The header and the bar under the composer, as a run shows them. */
+const show = (a: AgentRow) =>
+  render(() => (
+    <>
+      <RunHeader agent={a} stopping={false} onInterrupt={() => {}} onRewind={() => {}} />
+      <RunBar agent={a} />
+    </>
+  ));
 
 describe("<RunHeader> provider", () => {
   it("shows the provider mark and name, and the tier of this run", () => {
@@ -243,6 +250,7 @@ describe("<RunHeader> compact pane", () => {
     render(() => (
       <div class="chat" data-testid="box" ref={sized}>
         <RunHeader agent={a} stopping={false} onInterrupt={() => {}} onRewind={() => {}} />
+        <RunBar agent={a} />
       </div>
     ));
     const box = screen.getByTestId("box");

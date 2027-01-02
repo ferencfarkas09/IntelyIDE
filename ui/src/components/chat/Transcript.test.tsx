@@ -415,17 +415,40 @@ describe("<Transcript> as a conversation", () => {
 
   describe("the line under the conversation while the agent works", () => {
     const typing = () => document.querySelector<HTMLElement>(".transcript__typing");
+    const says = () => typing()!.querySelector(".typing__text")!.textContent;
+    const meta = () => [...typing()!.querySelectorAll(".typing__meta")].map((m) => m.textContent);
+    /** The same log without a real clock (a replay): its stamps measure nothing. */
+    const unclocked = (extra: object[]) => reduceEvents(emptyView("a1"), [ev(1, { kind: "user.message", messageId: "u", text: "Show prices with the currency" }), ...extra.map((p, i) => ev(i + 2, p))]);
     it("shows three dots and what the agent is doing while nothing streams", async () => {
       render(() => <Transcript agentId="a1" view={talk([{ kind: "turn.start", turnId: "t" }, tool("t1"), { kind: "tool.result", toolId: "t1", status: "ok" }, { kind: "status", state: "thinking" }])} />);
       await screen.findByText("Show prices with the currency");
       expect(typing()).toBeTruthy();
       expect(typing()!.querySelectorAll(".typing__dots i")).toHaveLength(3);
-      expect(typing()!.textContent).toBe("Thinking…");
+      expect(says()).toBe("Thinking…");
       expect(typing()!.getAttribute("aria-hidden")).toBe("true");
     });
 
-    it("gives way to the live line of an activity group while a call runs (Compact), and is there in the Detailed view", async () => {
-      const running = talk([{ kind: "turn.start", turnId: "t" }, { kind: "status", state: "running" }, tool("t1")]);
+    it("stays for the whole turn and counts its time and its calls, also while a call runs or a message streams", async () => {
+      vi.spyOn(Date, "now").mockReturnValue(NOW + 1000 + 72_000);
+      const running = render(() => <Transcript agentId="a1" view={talk([{ kind: "turn.start", turnId: "t" }, tool("t1"), { kind: "tool.result", toolId: "t1", status: "ok" }, tool("t2")])} />);
+      await screen.findByText("Show prices with the currency");
+      expect(document.querySelector(".act[data-live]")).toBeTruthy();
+      expect(meta()).toEqual(["1 min 12 s", "2 calls"]);
+      running.unmount();
+      const streaming = render(() => <Transcript agentId="a1" view={talk([{ kind: "turn.start", turnId: "t" }, { kind: "text.delta", messageId: "m1", text: "Writing it" }])} />);
+      await screen.findByText("Writing it");
+      expect(meta()).toEqual(["1 min 12 s"]);
+      streaming.unmount();
+    });
+
+    it("says at the end what the turn came to", async () => {
+      render(() => <Transcript agentId="a1" view={talk([{ kind: "turn.start", turnId: "t" }, tool("t1"), { kind: "tool.result", toolId: "t1", status: "ok" }, ...text("m1", "Done."), { kind: "turn.end", stopReason: "endTurn" }])} />);
+      expect((await screen.findByTestId("turn-summary")).textContent).toMatch(/^6 s.*1 call$/);
+      expect(typing()).toBeNull();
+    });
+
+    it("without a clock it gives way to the live line of an activity group (Compact), and is there in the Detailed view", async () => {
+      const running = unclocked([{ kind: "turn.start", turnId: "t" }, { kind: "status", state: "running" }, tool("t1")]);
       const compact = render(() => <Transcript agentId="a1" view={running} />);
       await screen.findByText("Show prices with the currency");
       expect(document.querySelector(".act[data-live]")).toBeTruthy();
@@ -435,14 +458,15 @@ describe("<Transcript> as a conversation", () => {
       try {
         render(() => <Transcript agentId="a1" view={running} />);
         await screen.findByText("Show prices with the currency");
-        expect(typing()!.textContent).toBe("Working…");
+        expect(says()).toBe("Working…");
+        expect(meta()).toEqual([]);
       } finally {
         setToolActivity("compact");
       }
     });
 
-    it("is not there while a message streams (it has its own caret), after the turn ended, or before anything was said", async () => {
-      const streaming = render(() => <Transcript agentId="a1" view={talk([{ kind: "turn.start", turnId: "t" }, { kind: "text.delta", messageId: "m1", text: "Working" }])} />);
+    it("without a clock it is not there while a message streams (it has its own caret); it never is after the turn ended", async () => {
+      const streaming = render(() => <Transcript agentId="a1" view={unclocked([{ kind: "turn.start", turnId: "t" }, { kind: "text.delta", messageId: "m1", text: "Working" }])} />);
       await screen.findByText("Working");
       expect(typing()).toBeNull();
       streaming.unmount();
@@ -457,7 +481,7 @@ describe("<Transcript> as a conversation", () => {
       render(() => <Transcript agentId="a1" view={talk([{ kind: "turn.start", turnId: "t" }, ask])} />);
       await screen.findByText("Show prices with the currency");
       expect(typing()!.hasAttribute("data-waiting")).toBe(true);
-      expect(typing()!.textContent).toBe("Waiting for you");
+      expect(says()).toBe("Waiting for you");
       expect(typing()!.querySelector(".typing__dots")).toBeNull();
     });
   });

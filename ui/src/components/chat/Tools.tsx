@@ -8,7 +8,7 @@ import { PluginRefusalNote } from "./PluginRefusal";
 import { pluginRefusalOf } from "./refusal";
 import { t } from "../../i18n";
 import { lazyLabels } from "../lazyLabels";
-import { fmtDuration, modelLabel, subagentRole } from "./format";
+import { commandPurpose, fmtDuration, modelLabel, subagentRole } from "./format";
 import { Pictures } from "./Pictures";
 import { NoteInput, NoteRow } from "./Notes";
 
@@ -172,6 +172,7 @@ export function ToolCard(props: {
             </span>
           )}
         </Show>
+        <Show when={commandPurpose(props.item.toolKind, props.item.input)}>{(p) => <span class="tool-card__purpose">{p()}</span>}</Show>
         <span class="tool-card__summary ui-mono" title={props.item.summary}>
           <Show when={PATH_KINDS.has(props.item.toolKind) && props.item.summary} fallback={<span class="tool-card__base">{props.item.summary}</span>}>
             {(s) => (

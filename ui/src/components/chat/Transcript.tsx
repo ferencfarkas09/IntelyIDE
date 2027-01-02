@@ -1,14 +1,16 @@
 import { createVirtualizer } from "@tanstack/solid-virtual";
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from "solid-js";
 import { buildRows, currentStep, isExitPlan, pendingPermissions, pendingQuestions, placePlans, type AgentView, type NoteItem, type PermissionItem, type TranscriptItem, type TranscriptRow } from "../../store/agent-reducer";
 import { groupRows, type DisplayRow } from "../../store/toolGroups";
 import { toolActivity } from "../../store/toolActivity";
+import { turnSoFar, turnWork } from "../../store/turnWork";
 import { ActivityGroup, type OpenState } from "./Activity";
 import { agentRow, agentView, answerPermission, answerQuestion, sendMessage, sendNote } from "../../store/agents";
 import { ArrowDown, EmptyState, IconButton, MessageSquare, ScrollArea } from "../../ui-kit";
 import { keepsFollowing, scrollMove } from "../../ui-kit/follow";
 import { CONTINUE_TEXT, ErrorCard, PermissionCard, PlanCard, QuestionCard, REVEAL_EVENT, ThinkingBlock, TurnMarker } from "./Cards";
 import { PlanApprovalCard } from "./PlanApprovalCard";
+import { fmtElapsed } from "./format";
 import { estimateRow } from "./rowSize";
 import { Markdown } from "./Markdown";
 import { TranscriptRun } from "./PluginRefusal";
@@ -35,7 +37,7 @@ interface Speaker {
   role?: string;
 }
 
-function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; open: OpenState; live: boolean; /** The run is at work. */ working: boolean; speaker: Speaker; lastErrorKey: string | undefined; lastTurnKey: string | undefined; canRetry: boolean; retryText: string | undefined; readOnly?: boolean; who?: string }) {
+function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; open: OpenState; live: boolean; /** The run is at work. */ working: boolean; speaker: Speaker; lastErrorKey: string | undefined; lastTurnKey: string | undefined; canRetry: boolean; retryText: string | undefined; readOnly?: boolean; who?: string; items: () => readonly TranscriptItem[] }) {
   // A note can be added while the run works and its provider takes notes (the capability of the session beats the static one of the run).
   const canNote = () => {
     const view = agentView(props.agentId);
@@ -68,6 +70,11 @@ function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; o
       <PlanApprovalCard item={p} agentId={props.agentId} mcp={agentRow(props.agentId)?.mcp} onAnswer={(d, extra) => void answerPermission(props.agentId, p.reqId, d, extra).catch(() => {})} />
     </Show>
   );
+  /** What a turn came to. A turn that ended does not change any more, so it is worked out once, not on every event of the next one. */
+  const work = createMemo(() => {
+    const end = of("turn");
+    return end ? untrack(() => turnWork(props.items(), end.key)) : undefined;
+  });
   /** A member of an activity group that is not a call or a thought: a settled request, drawn as its resolved line. */
   const member = (row: TranscriptRow) => (row.item.type === "permission" ? (props.readOnly ? <SharedPermission item={row.item} /> : permission(row.item)) : null);
   /** The first row of a run of agent rows carries the avatar, the name and the time. */
@@ -132,7 +139,7 @@ function RowView(props: { agentId: string; row: DisplayRow; prev?: DisplayRow; o
       <Match when={of("error")}>
         {(e) => <ErrorCard item={e()} canRetry={props.canRetry && props.lastErrorKey === e().key && props.retryText !== undefined} onRetry={() => void sendMessage(props.agentId, props.retryText!)} />}
       </Match>
-      <Match when={of("turn")}>{(turn) => <TurnMarker item={turn()} canContinue={props.canRetry && props.lastTurnKey === turn().key} onContinue={() => void sendMessage(props.agentId, CONTINUE_TEXT).catch(() => {})} />}</Match>
+      <Match when={of("turn")}>{(turn) => <TurnMarker item={turn()} canContinue={props.canRetry && props.lastTurnKey === turn().key} onContinue={() => void sendMessage(props.agentId, CONTINUE_TEXT).catch(() => {})} work={work()} repoIds={untrack(() => agentRow(props.agentId)?.repoIds)} />}</Match>
     </Switch>
   );
   return (
@@ -408,8 +415,18 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
     const row = newest();
     return !!row?.group && row.group.state === "running";
   };
+  // The turn at work: its time so far and its calls. With a real clock the line stays for the whole turn, so nothing jumps when the
+  // agent goes from a call to a message; without one (a replayed log) it is there only while nothing else shows the work.
+  const soFar = createMemo(() => (props.view.turnActive ? turnSoFar(props.view.items) : { calls: 0 }), { calls: 0 }, { equals: (a, b) => a.since === b.since && a.calls === b.calls });
+  const [now, setNow] = createSignal(Date.now());
+  createEffect(() => {
+    if (soFar().since === undefined) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(tick));
+  });
   // (a throttled turn says so in the banner above the composer: a second line under the list would only take its room)
-  const working = () => props.view.turnActive && rows().length > 0 && !streaming() && !props.view.throttle && (needsYou() || !liveGroup());
+  const working = () => props.view.turnActive && rows().length > 0 && !props.view.throttle && (needsYou() || soFar().since !== undefined || (!streaming() && !liveGroup()));
   const workingText = () => (needsYou() ? t("runs.activity.waiting") : (currentStep(props.view.items)?.active ?? (props.view.state === "thinking" ? t("runs.activity.thinking") : t("runs.activity.working"))));
 
   return (
@@ -426,7 +443,7 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
                       <div class="transcript__row" data-index={index()} ref={(el) => queueMicrotask(() => virt.measureElement(el))} style={{ transform: `translateY(${startOf(index())}px)` }}>
                         <div class="transcript__col">
                           <TranscriptRun.Provider value={() => (props.readOnly ? undefined : props.agentId)}>
-                            <RowView agentId={props.agentId} row={row()} prev={rows()[index() - 1]} open={openState} live={props.view.turnActive && row().key === lastRowKey()} working={props.view.turnActive} speaker={speaker()} lastErrorKey={lastError()} lastTurnKey={lastRowKey()} canRetry={idle() && !props.readOnly} retryText={retryText()} readOnly={props.readOnly} who={props.who} />
+                            <RowView agentId={props.agentId} row={row()} prev={rows()[index() - 1]} open={openState} live={props.view.turnActive && row().key === lastRowKey()} working={props.view.turnActive} speaker={speaker()} lastErrorKey={lastError()} lastTurnKey={lastRowKey()} canRetry={idle() && !props.readOnly} retryText={retryText()} readOnly={props.readOnly} who={props.who} items={() => props.view.items} />
                           </TranscriptRun.Provider>
                         </div>
                       </div>
@@ -450,6 +467,10 @@ export function Transcript(props: { agentId: string; view: AgentView; readOnly?:
                 </span>
               </Show>
               <span class="typing__text">{workingText()}</span>
+              <Show when={soFar().since}>{(since) => <span class="typing__meta ui-tnum">{fmtElapsed(now() - since())}</span>}</Show>
+              <Show when={soFar().since !== undefined && soFar().calls > 0}>
+                <span class="typing__meta ui-tnum">{t("chat.tool.calls", { n: soFar().calls })}</span>
+              </Show>
             </span>
           </div>
         </div>

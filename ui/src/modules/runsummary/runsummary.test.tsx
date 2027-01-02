@@ -25,6 +25,7 @@ const row = (status: AgentRow["status"], agentId = "a-1"): AgentRow => ({ agentI
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("intely.runSummary.collapsed", "0"); // unfolded, as the person left it (a window this short starts folded)
   resetRunSummary();
   vi.mocked(requestNewRun).mockClear();
 });
@@ -47,8 +48,8 @@ describe("the card", () => {
   });
 
   it("starts folded on a short window unless the person unfolded it before", () => {
-    expect(startsOpen(null, 900)).toBe(true);
-    expect(startsOpen(null, 600)).toBe(false);
+    expect(startsOpen(null, 1100)).toBe(true);
+    expect(startsOpen(null, 900)).toBe(false);
     expect(startsOpen("0", 600)).toBe(true);
     expect(startsOpen("1", 900)).toBe(false);
   });

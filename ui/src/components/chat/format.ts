@@ -24,6 +24,12 @@ export function fmtDuration(ms: number): string {
   return s < 60 ? t("chat.unit.s", { n: s.toFixed(s < 10 ? 1 : 0) }) : t("chat.unit.minS", { min: Math.floor(s / 60), s: Math.round(s % 60) });
 }
 
+/** A running clock in whole seconds: "42 s", "3 min 7 s". */
+export function fmtElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? t("chat.unit.s", { n: s }) : t("chat.unit.minS", { min: Math.floor(s / 60), s: s % 60 });
+}
+
 export function fmtCountdown(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
   if (s < 60) return t("chat.unit.s", { n: s });
@@ -166,6 +172,15 @@ export function subagentRole(name: string, input: unknown): string | undefined {
 export function intentActor(intent: unknown): { agentId: string; role: string } | undefined {
   const a = (intent as { actor?: { agentId?: unknown; role?: unknown } | null } | null)?.actor;
   return a && typeof a.role === "string" ? { agentId: String(a.agentId ?? ""), role: a.role } : undefined;
+}
+
+/**
+ * What the agent says a command is for (the `description` of its input), on one line. It is the model's own wording, so it is only
+ * ever shown next to the real command in the record of the run, never on a request that asks for a permission.
+ */
+export function commandPurpose(toolKind: string, input: unknown): string | undefined {
+  const text = toolKind === "exec" ? (input as { description?: unknown } | null | undefined)?.description : undefined;
+  return typeof text === "string" ? text.replace(/\s+/g, " ").trim().slice(0, 160) || undefined : undefined;
 }
 
 /** One line for a tool call's header, from the tool name and its (already redacted) input. */

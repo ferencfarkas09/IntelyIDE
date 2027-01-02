@@ -59,14 +59,6 @@ export function initials(name: string): string {
 
 export function RunHeader(props: { agent: AgentRow; stopping: boolean; onInterrupt: () => void; onRewind: () => void }) {
   const a = () => props.agent;
-  const effort = () => effortChip(a());
-  const cost = () => costLabel(a().usage, a().caps.usage);
-  // the backend already caps the tier on Windows; the UI does too, so an older backend cannot show more than it may
-  const tier = () => platformTier(a().enforcement);
-  const tierTitle = () => {
-    const sandbox = a().caps.sandbox;
-    return sandbox.cap !== "yes" && sandbox.note ? t("chat.header.sandbox", { title: TIER_TITLE[tier()], note: sandbox.note }) : TIER_TITLE[tier()];
-  };
   const active = () => a().status === "running" || a().status === "needsYou";
   const roleName = () => (a().role === "auto" ? t("runs.role.auto") : a().role);
   // A run of another workspace is read-only: Rewind would overwrite folders this workspace does not hold.
@@ -97,6 +89,22 @@ export function RunHeader(props: { agent: AgentRow; stopping: boolean; onInterru
         <Tooltip label={a().title}>
           <h2 class="run-header__title">{a().title}</h2>
         </Tooltip>
+        <span class="run-header__repos" role="group" aria-label={t("chat.header.scope")}>
+          <For each={a().repoIds}>
+            {(id) => (
+              <Show when={repoConfig(id)} fallback={<Badge>{id}</Badge>}>
+                {(r) => (
+                  <>
+                    <RepoBadge color={r().color} badge={r().badge} size={16} title={r().name} />
+                    <Show when={a().repoIds.length <= 2}>
+                      <span class="run-header__repo">{r().name}</span>
+                    </Show>
+                  </>
+                )}
+              </Show>
+            )}
+          </For>
+        </span>
         <span class="run-header__state" data-tone={shownStatus(a()).tone}>
           <StatusDot tone={shownStatus(a()).tone} size={6} label={shownStatus(a()).text} />
           <span class="run-header__status">{shownStatus(a()).text}</span>
@@ -125,122 +133,126 @@ export function RunHeader(props: { agent: AgentRow; stopping: boolean; onInterru
       <Show when={foreign()}>
         <p class="run-header__scope" role="note">{foreignReason(a().repoIds)}</p>
       </Show>
-      <div class="run-header__chips">
-        <span class="run-header__chip run-header__name">{roleName()}</span>
-        <Show when={a().location}>{(id) => <LocationChip id={id()} />}</Show>
-        <Show when={(a().delegates?.length ?? 0) > 0}>
-          <span class="run-header__chip run-header__lead" title={t("runs.leadTip")}>{t("runs.leadChip", { model: modelLabel(a().model), count: a().delegates!.length })}</span>
-        </Show>
-        <span class="run-header__chip run-header__provider">
-          <ProviderMark id={a().provider} size={14} />
-          <Badge title={t("chat.header.providerBadge", { name: a().provider })}>{providerName(a().provider)}</Badge>
-        </span>
-        <span class="run-header__chip run-header__model">
-          <Badge title={t("chat.header.modelBadge", { name: a().model })}>{modelLabel(a().model)}</Badge>
-          <span aria-hidden="true">·</span>
-          <Badge tone={effort().tone} title={effort().title}>
-            {t("chat.header.effort", { text: effort().text })}
-          </Badge>
-        </span>
-        <Show when={a().requested.ultracode}>
-          <Badge tone="info" title={t("runpicker.chipTitle")}>
-            {t("runpicker.chip")}
-          </Badge>
-        </Show>
-        <ModeChip agent={a()} />
-        {/* "Allow everything for this session": visible as long as it holds, with a one-click revoke (Stop, a mode switch and the end of the
-            session end it too) */}
-        <Show when={a().acceptAll}>
-          <span class="run-header__accept-all" role="status" data-testid="accept-all-chip">
-            <Badge tone="warn" icon={ShieldAlert} title={t("modes.everything.chipTitle")} aria-label={t("modes.everything.chip")}>
-              <span class="run-header__accept-all-text">{t("modes.everything.chip")}</span>
-            </Badge>
-            <IconButton
-              icon={X}
-              size="sm"
-              variant="ghost"
-              label={t("modes.everything.revoke")}
-              tooltip={t("modes.everything.revoke")}
-              data-testid="accept-all-revoke"
-              onClick={() => void revokeAcceptAll(a().agentId).catch(() => toast.error(t("modes.everything.revokeFailed")))}
-            />
-          </span>
-        </Show>
-        {/* "Let this run use: Chrome / Terminal": visible as long as it holds, each part clickable to turn off, with a stop for both. The host moves its
-            epoch first, so the turn-off is real at once; the session restarts without the tools at the next message. */}
-        <Show when={a().computer}>
-          {(c) => (
-            <span class="run-header__computer" role="status" data-testid="computer-chip">
-              <Badge tone="warn" icon={ShieldAlert} title={t("computer.chip.restart")}>
-                {t("computer.chip", { what: [c().chrome ? t("computer.chip.chrome") : "", c().terminal ? t("computer.chip.terminal") : ""].filter(Boolean).join(" · ") })}
-              </Badge>
-              <Show when={c().chrome}>
-                <IconButton icon={X} size="sm" variant="ghost" label={t("computer.chip.title", { what: t("computer.chip.chrome") })} tooltip={t("computer.chip.title", { what: t("computer.chip.chrome") })} data-testid="computer-off-chrome" onClick={() => void setComputerSurface(a().agentId, "chrome", false).catch(() => toast.error(t("computer.chip.stopFailed")))} />
-              </Show>
-              <Show when={c().terminal}>
-                <IconButton icon={X} size="sm" variant="ghost" label={t("computer.chip.title", { what: t("computer.chip.terminal") })} tooltip={t("computer.chip.title", { what: t("computer.chip.terminal") })} data-testid="computer-off-terminal" onClick={() => void setComputerSurface(a().agentId, "terminal", false).catch(() => toast.error(t("computer.chip.stopFailed")))} />
-              </Show>
-              <IconButton icon={Ban} size="sm" variant="ghost" label={t("computer.chip.stop")} tooltip={t("computer.chip.stop")} data-testid="computer-revoke" onClick={() => void revokeComputer(a().agentId).catch(() => toast.error(t("computer.chip.stopFailed")))} />
-            </span>
-          )}
-        </Show>
-        {/* The same switches for a run that is already there: offered only while Settings > Computer use is on, for a local Claude run. A click here
-            is the person's own; the host checks the rest and restarts the session with the tools when the run is idle. */}
-        <Show when={computerEnabled() && !foreign() && !a().location && a().provider === "claude"}>
-          <For each={[["chrome", Globe], ["terminal", SquareTerminal]] as const}>
-            {([surface, icon]) => {
-              const what = () => t(`computer.chip.${surface}`);
-              const label = () => t("computer.chip.on", { what: what() });
-              return (
-                <Show when={!a().computer?.[surface]}>
-                  <IconButton
-                    icon={icon}
-                    size="sm"
-                    variant="ghost"
-                    label={label()}
-                    tooltip={a().permission === "bypass" ? `${label()}. ${t("computer.switch.warnBypass")}` : label()}
-                    data-testid={`computer-on-${surface}`}
-                    onClick={() => void setComputerSurface(a().agentId, surface, true).catch(() => toast.error(t("computer.chip.onFailed", { what: what() })))}
-                  />
-                </Show>
-              );
-            }}
-          </For>
-        </Show>
-        <McpChip agent={a()} />
-        <Tooltip label={tierTitle()}>
-          <span class="run-header__tier" tabindex="0" role="note" aria-label={t("chat.header.enforcementAria", { tier: TIER_LABEL[tier()], title: tierTitle() })}>
-            <Badge tone={TIER_TONE[tier()]} icon={ShieldCheck} variant="outline">
-              <span class="run-header__tier-text">{t("chat.header.enforcement", { tier: TIER_LABEL[tier()] })}</span>
-            </Badge>
-          </span>
-        </Tooltip>
-        <span class="run-header__repos" role="group" aria-label={t("chat.header.scope")}>
-          <For each={a().repoIds}>
-            {(id) => (
-              <Show when={repoConfig(id)} fallback={<Badge>{id}</Badge>}>
-                {(r) => (
-                  <>
-                    <RepoBadge color={r().color} badge={r().badge} size={16} title={r().name} />
-                    <Show when={a().repoIds.length <= 2}>
-                      <span class="run-header__repo">{r().name}</span>
-                    </Show>
-                  </>
-                )}
-              </Show>
-            )}
-          </For>
-        </span>
-        <span class="run-header__grow" />
-        <span class="run-header__usage ui-tnum" title={cost().title}>
-          <Show when={a().usage}>{(u) => (
-              <span class="run-header__tokens">
-                {t("chat.header.tokens", { input: fmtTokens(u().cumulative.inputTokens), output: fmtTokens(u().cumulative.outputTokens) })}
-              </span>
-            )}</Show>
-          <span class="run-header__cost">{cost().text}</span>
-        </span>
-      </div>
     </header>
+  );
+}
+
+/**
+ * What the run works with: the permission mode, the role, the model, the MCP servers, the surfaces it may use, the enforcement level
+ * and what it has used so far. It stands under the message field, where the next message is written, so the header keeps one line.
+ */
+export function RunBar(props: { agent: AgentRow }) {
+  const a = () => props.agent;
+  const effort = () => effortChip(a());
+  const cost = () => costLabel(a().usage, a().caps.usage);
+  // the backend already caps the tier on Windows; the UI does too, so an older backend cannot show more than it may
+  const tier = () => platformTier(a().enforcement);
+  const tierTitle = () => {
+    const sandbox = a().caps.sandbox;
+    return sandbox.cap !== "yes" && sandbox.note ? t("chat.header.sandbox", { title: TIER_TITLE[tier()], note: sandbox.note }) : TIER_TITLE[tier()];
+  };
+  const roleName = () => (a().role === "auto" ? t("runs.role.auto") : a().role);
+  const foreign = () => isForeign(a().repoIds);
+  return (
+    <div class="run-bar run-header__chips" role="group" aria-label={t("runs.panel.run")} data-testid="run-bar">
+      <ModeChip agent={a()} />
+      <span class="run-header__chip run-header__name">{roleName()}</span>
+      <Show when={a().location}>{(id) => <LocationChip id={id()} />}</Show>
+      <Show when={(a().delegates?.length ?? 0) > 0}>
+        <span class="run-header__chip run-header__lead" title={t("runs.leadTip")}>{t("runs.leadChip", { model: modelLabel(a().model), count: a().delegates!.length })}</span>
+      </Show>
+      <span class="run-header__chip run-header__provider">
+        <ProviderMark id={a().provider} size={14} />
+        <Badge title={t("chat.header.providerBadge", { name: a().provider })}>{providerName(a().provider)}</Badge>
+      </span>
+      <span class="run-header__chip run-header__model">
+        <Badge title={t("chat.header.modelBadge", { name: a().model })}>{modelLabel(a().model)}</Badge>
+        <span aria-hidden="true">·</span>
+        <Badge tone={effort().tone} title={effort().title}>
+          {t("chat.header.effort", { text: effort().text })}
+        </Badge>
+      </span>
+      <Show when={a().requested.ultracode}>
+        <Badge tone="info" title={t("runpicker.chipTitle")}>
+          {t("runpicker.chip")}
+        </Badge>
+      </Show>
+      {/* "Allow everything for this session": visible as long as it holds, with a one-click revoke (Stop, a mode switch and the end of the
+          session end it too) */}
+      <Show when={a().acceptAll}>
+        <span class="run-header__accept-all" role="status" data-testid="accept-all-chip">
+          <Badge tone="warn" icon={ShieldAlert} title={t("modes.everything.chipTitle")} aria-label={t("modes.everything.chip")}>
+            <span class="run-header__accept-all-text">{t("modes.everything.chip")}</span>
+          </Badge>
+          <IconButton
+            icon={X}
+            size="sm"
+            variant="ghost"
+            label={t("modes.everything.revoke")}
+            tooltip={t("modes.everything.revoke")}
+            data-testid="accept-all-revoke"
+            onClick={() => void revokeAcceptAll(a().agentId).catch(() => toast.error(t("modes.everything.revokeFailed")))}
+          />
+        </span>
+      </Show>
+      {/* "Let this run use: Chrome / Terminal": visible as long as it holds, each part clickable to turn off, with a stop for both. The host moves its
+          epoch first, so the turn-off is real at once; the session restarts without the tools at the next message. */}
+      <Show when={a().computer}>
+        {(c) => (
+          <span class="run-header__computer" role="status" data-testid="computer-chip">
+            <Badge tone="warn" icon={ShieldAlert} title={t("computer.chip.restart")}>
+              {t("computer.chip", { what: [c().chrome ? t("computer.chip.chrome") : "", c().terminal ? t("computer.chip.terminal") : ""].filter(Boolean).join(" · ") })}
+            </Badge>
+            <Show when={c().chrome}>
+              <IconButton icon={X} size="sm" variant="ghost" label={t("computer.chip.title", { what: t("computer.chip.chrome") })} tooltip={t("computer.chip.title", { what: t("computer.chip.chrome") })} data-testid="computer-off-chrome" onClick={() => void setComputerSurface(a().agentId, "chrome", false).catch(() => toast.error(t("computer.chip.stopFailed")))} />
+            </Show>
+            <Show when={c().terminal}>
+              <IconButton icon={X} size="sm" variant="ghost" label={t("computer.chip.title", { what: t("computer.chip.terminal") })} tooltip={t("computer.chip.title", { what: t("computer.chip.terminal") })} data-testid="computer-off-terminal" onClick={() => void setComputerSurface(a().agentId, "terminal", false).catch(() => toast.error(t("computer.chip.stopFailed")))} />
+            </Show>
+            <IconButton icon={Ban} size="sm" variant="ghost" label={t("computer.chip.stop")} tooltip={t("computer.chip.stop")} data-testid="computer-revoke" onClick={() => void revokeComputer(a().agentId).catch(() => toast.error(t("computer.chip.stopFailed")))} />
+          </span>
+        )}
+      </Show>
+      {/* The same switches for a run that is already there: offered only while Settings > Computer use is on, for a local Claude run. A click here
+          is the person's own; the host checks the rest and restarts the session with the tools when the run is idle. */}
+      <Show when={computerEnabled() && !foreign() && !a().location && a().provider === "claude"}>
+        <For each={[["chrome", Globe], ["terminal", SquareTerminal]] as const}>
+          {([surface, icon]) => {
+            const what = () => t(`computer.chip.${surface}`);
+            const label = () => t("computer.chip.on", { what: what() });
+            return (
+              <Show when={!a().computer?.[surface]}>
+                <IconButton
+                  icon={icon}
+                  size="sm"
+                  variant="ghost"
+                  label={label()}
+                  tooltip={a().permission === "bypass" ? `${label()}. ${t("computer.switch.warnBypass")}` : label()}
+                  data-testid={`computer-on-${surface}`}
+                  onClick={() => void setComputerSurface(a().agentId, surface, true).catch(() => toast.error(t("computer.chip.onFailed", { what: what() })))}
+                />
+              </Show>
+            );
+          }}
+        </For>
+      </Show>
+      <McpChip agent={a()} />
+      <Tooltip label={tierTitle()}>
+        <span class="run-header__tier" tabindex="0" role="note" aria-label={t("chat.header.enforcementAria", { tier: TIER_LABEL[tier()], title: tierTitle() })}>
+          <Badge tone={TIER_TONE[tier()]} icon={ShieldCheck} variant="outline">
+            <span class="run-header__tier-text">{t("chat.header.enforcement", { tier: TIER_LABEL[tier()] })}</span>
+          </Badge>
+        </span>
+      </Tooltip>
+      <span class="run-header__grow" />
+      <span class="run-header__usage ui-tnum" title={cost().title}>
+        <Show when={a().usage}>{(u) => (
+            <span class="run-header__tokens">
+              {t("chat.header.tokens", { input: fmtTokens(u().cumulative.inputTokens), output: fmtTokens(u().cumulative.outputTokens) })}
+            </span>
+          )}</Show>
+        <span class="run-header__cost">{cost().text}</span>
+      </span>
+    </div>
   );
 }

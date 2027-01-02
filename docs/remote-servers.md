@@ -139,7 +139,7 @@ With more than one run, **Run 1 leads, the others work** is on by default (switc
 - If the lead does not start, no worker is started. The team is remembered with each run, so a resumed worker is still a worker.
 
 
-A run on a server shows the server's name next to it in the list and in the run header. Everything else (approvals, questions, notes, Stop, the transcript) works as for a local run. If the connection drops, the run ends with an error and you resume it by sending a message: Claude's session lives on the server.
+A run on a server shows the server's name next to it in the list and under the message field. Everything else (approvals, questions, notes, Stop, the transcript) works as for a local run. If the connection drops, the run ends with an error and you resume it by sending a message: Claude's session lives on the server.
 
 **Places on a server.** A run holds a place of the server's limit while its session is open. A finished run keeps its session for follow-up messages. When the server is full, the run that has been finished the longest gives up its place (it comes back with its next message), and a finished run closes its session after ten minutes anyway, so the `claude` processes on the server do not pile up. Only runs that work or wait for you hold a place for good: a start (or a resume) is refused while all places are held by such runs.
 

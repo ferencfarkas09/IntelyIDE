@@ -26,6 +26,7 @@ import type {
 import type { AttachmentRef, PermissionOption, PlanItem } from "@intely/protocol";
 import { toolSummary } from "../components/chat/format";
 import { pluginRefusalOf, refusalOf, type Refusal } from "../components/chat/refusal";
+import { worthTelling } from "./turnWork";
 
 interface ItemBase {
   /** Unique within the transcript; also the virtualiser key. */
@@ -462,7 +463,8 @@ function finishTurn(v: AgentView, stopReason: StopReason, ts: number, seq: numbe
         return item;
     }
   });
-  if (stopReason !== "endTurn") {
+  // A turn that simply ended leaves a line only when there is something to tell about it (a second of work or more, a changed file).
+  if (stopReason !== "endTurn" || worthTelling(v.items, ts)) {
     const key = `turn:${seq}`;
     v.index[key] = v.items.length;
     v.items.push({ key, ts, type: "turn", stopReason, ...(stopReason === "maxTurns" ? { steps: stepsSinceUser(v.items) } : {}) });
@@ -552,7 +554,7 @@ export function buildRows(items: readonly TranscriptItem[]): TranscriptRow[] {
 
 /**
  * Task lists stand where the eye is: under everything the agent has done for the message they belong to (so at the very end while
- * the run works on it), not where the first step was written down. An empty list (every task was deleted) is not drawn.
+ * the run works on it, and above the line that says what the turn came to), not where the first step was written down. An empty list (every task was deleted) is not drawn.
  */
 export function placePlans(rows: readonly TranscriptRow[]): TranscriptRow[] {
   const plans = rows.filter((r) => r.item.type === "plan");
@@ -563,7 +565,8 @@ export function placePlans(rows: readonly TranscriptRow[]): TranscriptRow[] {
     if (!plan.items.length) continue;
     const asked = plan.askedBy === undefined ? -1 : out.findIndex((r) => r.item.key === plan.askedBy);
     const next = out.findIndex((r, i) => i > asked && r.item.type === "user");
-    out.splice(next < 0 ? out.length : next, 0, row);
+    const end = next < 0 ? out.length : next;
+    out.splice(end > asked + 1 && out[end - 1]?.item.type === "turn" ? end - 1 : end, 0, row);
   }
   return out;
 }

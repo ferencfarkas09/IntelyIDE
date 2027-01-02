@@ -78,8 +78,8 @@ await waitFor(() => q(".run-header"), { what: "the run header after Start", time
 // ---- 1. researcher on Gemini: a read-only run through the ACP adapter ------------------------------------------------------------------------------
 await waitFor(() => /Hello from the ACP fake/.test(panelText()), { what: "the streamed text of the ACP agent", timeout: 60000 });
 await waitFor(() => runStatusText() === "Done", { what: "Done", timeout: 30000 });
-const header = text(q(".run-header"));
-check("1 the run header names the provider and its tier (Weak: nothing recorded)", /Gemini/.test(header) && /Enforcement: Weak/.test(header), header.slice(0, 240));
+const header = `${text(q(".run-header"))} ${text(q(".run-bar"))}`;
+check("1 the run names the provider and its tier (Weak: nothing recorded)", /Gemini/.test(header) && /Enforcement: Weak/.test(header), header.slice(0, 240));
 await shot("run-gemini-readonly");
 const list1 = await invoke("agent_list");
 check("1 agent_list: the researcher run is on gemini, tier weak, done", list1.length === 1 && list1[0].provider === "gemini" && list1[0].role === "researcher" && list1[0].enforcement === "weak" && list1[0].status === "done", JSON.stringify(list1.map((a) => [a.provider, a.role, a.enforcement, a.status])));
