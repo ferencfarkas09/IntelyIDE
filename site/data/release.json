@@ -1,51 +1,51 @@
 {
   "_comment": "Single source of truth for every download fact on the site. Replace each REPLACE_ME before a production build.",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "status": "stable",
   "date": "2027-01-01",
   "minMacOS": "13.5",
   "signed": true,
   "windowsSigned": false,
-  "notesUrl": "https://github.com/ferencfarkas09/IntelyIDE/releases/tag/v1.17.0",
-  "sha256sumsUrl": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.17.0/SHA256SUMS",
+  "notesUrl": "https://github.com/ferencfarkas09/IntelyIDE/releases/tag/v1.18.0",
+  "sha256sumsUrl": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.18.0/SHA256SUMS",
   "assets": {
     "mac": {
-      "name": "IntelyIDE_1.17.0_universal.dmg",
-      "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.17.0/IntelyIDE_1.17.0_universal.dmg",
+      "name": "IntelyIDE_1.18.0_universal.dmg",
+      "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.18.0/IntelyIDE_1.18.0_universal.dmg",
       "arch": "universal",
-      "size": 37057768,
-      "sha256": "f88cfd60c06a75e07cb93c31ebe81d512a72119a0761ad64ecce5f08e962ca37"
+      "size": 37100068,
+      "sha256": "188feda3b4d1e99f11d5b9e5e8b31559ff13c40bd8238f245aab83035dd61a46"
     },
     "windows": {
       "nsis": {
-        "name": "IntelyIDE_1.17.0_x64-setup.exe",
-        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.17.0/IntelyIDE_1.17.0_x64-setup.exe",
+        "name": "IntelyIDE_1.18.0_x64-setup.exe",
+        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.18.0/IntelyIDE_1.18.0_x64-setup.exe",
         "arch": "x64",
-        "size": 16252718,
-        "sha256": "cde6c15bfc4cf81fcc5fe38c9282a6369cc3d54eec81f4c3c6f8c034ef83c983"
+        "size": 16263977,
+        "sha256": "c313b67e8d86dfcd354acec4f348cdc25554ab32c1cd5778752ca946fab4f51a"
       },
       "msi": {
-        "name": "IntelyIDE_1.17.0_x64.msi",
-        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.17.0/IntelyIDE_1.17.0_x64.msi",
+        "name": "IntelyIDE_1.18.0_x64.msi",
+        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.18.0/IntelyIDE_1.18.0_x64.msi",
         "arch": "x64",
-        "size": 20152320,
-        "sha256": "a7db8e409cf7815652daf80ee0855e8c7d3971da318a2040dc37d5f287a4ac8b"
+        "size": 20164608,
+        "sha256": "b733fad3a5f14fa4ba0558cec333e45abbbd39146489704c21c0ca7ff329dfb5"
       }
     },
     "linux": {
       "appimage": {
-        "name": "IntelyIDE_1.17.0_x86_64.AppImage",
-        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.17.0/IntelyIDE_1.17.0_x86_64.AppImage",
+        "name": "IntelyIDE_1.18.0_x86_64.AppImage",
+        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.18.0/IntelyIDE_1.18.0_x86_64.AppImage",
         "arch": "x64",
-        "size": 99277304,
-        "sha256": "0190cbecdf43dc92eb77fea337bda096c221bc73e247fb875ca352e9685c0175"
+        "size": 99273208,
+        "sha256": "c2a916900b958d4fa62ac52a1a8f86fad58a2663a7356f8c5b4b546d55535129"
       },
       "deb": {
-        "name": "intelyide_1.17.0_amd64.deb",
-        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.17.0/intelyide_1.17.0_amd64.deb",
+        "name": "intelyide_1.18.0_amd64.deb",
+        "url": "https://github.com/ferencfarkas09/IntelyIDE/releases/download/v1.18.0/intelyide_1.18.0_amd64.deb",
         "arch": "x64",
-        "size": 19965718,
-        "sha256": "6d006c6f5d938928902b93692c7e484fbaad0319a3dfc3693d131cd7a78f70e1"
+        "size": 19982582,
+        "sha256": "1562cd418c8b880dc87bf54fcb5529182bda54fe169cd56de2f4d06ba05ae49d"
       }
     }
   }
