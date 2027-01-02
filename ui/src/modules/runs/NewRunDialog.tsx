@@ -43,7 +43,7 @@ import { promptWithAttachments, takePendingForNewRun } from "../attachments/newR
 import { effortChoice, isClaudeModelId, modelChoices, pickBlocker, pickRequest, restoredPick, ultracodeOffered, type RunPick } from "../runpicker/logic";
 import { runPickerEnabled } from "../runpicker/toggle";
 import { AccountPicker } from "../accounts/AccountPicker";
-import { accountOf, loaded as accountsLoaded, loadError as accountsError } from "../accounts/store";
+import { accountOf, accounts, loaded as accountsLoaded, loadError as accountsError, OWN_LOGIN, projectAccount } from "../accounts/store";
 import { chromeRemembered, ComputerSwitches, rememberChrome, type ComputerPick } from "../computer/RunSwitches";
 import { computerEnabled } from "../computer/toggle";
 import "./runs.css";
@@ -100,8 +100,12 @@ export function NewRunDialog() {
   const [runPick, setRunPick] = createSignal<RunPick>({});
   /** "Let this run use: Chrome / Terminal": default off. Chrome follows the last start with the same repositories (`runs.chromeRepos`) until the person touches a switch; the terminal is never remembered. */
   const [account, setAccount] = createSignal<string>();
-  /** A removed account gives way to the login of this computer, which the picker then shows. While the list is not known the id is sent as it is and the host judges it. */
-  const pickedAccount = () => (accountOf(account()) || !accountsLoaded() || accountsError() ? account() : undefined);
+  /** What the person chose, unless that account was removed meanwhile; else what the repositories of the run have (undefined: they disagree). */
+  const chosenAccount = () => (account() === OWN_LOGIN || accountOf(account()) ? account() : undefined);
+  const pickedAccount = () => chosenAccount() ?? projectAccount(repoIds());
+  /** The run says what the picker shows. While the list is not known the choice goes as it is and the host judges it; with no second account nothing is said. */
+  const sentAccount = () => (!accountsLoaded() || accountsError() ? account() : accounts().length ? pickedAccount() : undefined);
+  const accountMissing = () => accounts().length > 0 && modeProvider() === "claude" && (!whereShown() || (placed()[THIS_MAC] ?? 0) > 0) && !pickedAccount();
   const [computerPick, setComputerPick] = createSignal<ComputerPick>({});
   const [computerTouched, setComputerTouched] = createSignal(false);
   const [chromeRepos, setChromeRepos] = createSignal<unknown>([]);
@@ -150,7 +154,7 @@ export function NewRunDialog() {
     ...(McpRunPicker ? { mcpServers: mcpStartIds(mcpValue(), modeProvider()) } : {}),
     ...(pickSent() ? { pick: pickSent() } : {}),
     ...(computerPick().chrome || computerPick().terminal ? { computer: computerPick() } : {}),
-    ...(pickedAccount() ? { account: pickedAccount()! } : {}),
+    ...(sentAccount() ? { account: sentAccount()! } : {}),
   });
   const att = createComposerAttachments({ key: "newrun", get label() { return t("attach.promptLabel"); }, provider: () => (mode() === "auto" ? autoProvider() : current()?.provider ?? "claude"), caps: () => "files", root: () => document.querySelector<HTMLElement>(".newrun") ?? undefined, priority: 95, active: newRunOpen });
   const choices = createMemo(() => providerChoices(current(), providers(), runnable(), enforcement()));
@@ -172,7 +176,7 @@ export function NewRunDialog() {
   });
   const usable = () => supported().filter((m) => !unavailable()[m]);
   const blocker = () =>
-    startBlocker(draft(), agentRoles()) ?? (claudeAuto() && autoLoading() && !autoSlow() ? t("runs.auto.loading") : undefined) ?? (claudeAuto() ? autoReasonText(claudeUnavailableReason(providers())) || undefined : undefined) ?? providerBlocker(provider() ?? current()?.provider, choices()) ?? unavailable()[permission()] ?? (whereShown() && total() === 0 ? t("runs.where.pick") : undefined) ?? (runPickerEnabled() && pickBlocker(runPick(), caps(), modeProvider()) ? t("runpicker.badModel") : undefined) ?? att.store.blocker();
+    startBlocker(draft(), agentRoles()) ?? (claudeAuto() && autoLoading() && !autoSlow() ? t("runs.auto.loading") : undefined) ?? (claudeAuto() ? autoReasonText(claudeUnavailableReason(providers())) || undefined : undefined) ?? providerBlocker(provider() ?? current()?.provider, choices()) ?? unavailable()[permission()] ?? (whereShown() && total() === 0 ? t("runs.where.pick") : undefined) ?? (accountMissing() ? t("accounts.pick.choose") : undefined) ?? (runPickerEnabled() && pickBlocker(runPick(), caps(), modeProvider()) ? t("runpicker.badModel") : undefined) ?? att.store.blocker();
   const untrusted = createMemo((): UntrustedRole[] =>
     claudeAuto()
       ? groups().flatMap((g) => {
@@ -737,7 +741,7 @@ export function NewRunDialog() {
               disabled={busy()}
             />
           </Show>
-          <AccountPicker value={pickedAccount()} onChange={setAccount} offered={modeProvider() === "claude"} disabled={busy()} onSettings={() => setNewRunOpen(false)} />
+          <AccountPicker value={pickedAccount()} fromProject={!chosenAccount()} onChange={setAccount} offered={modeProvider() === "claude"} disabled={busy()} onSettings={() => setNewRunOpen(false)} />
           <ComputerSwitches value={computerPick()} onChange={(next) => (setComputerTouched(true), setComputerPick(next))} offered={computerOffered()} bypass={permission() === "bypass"} disabled={busy()} />
           <Show when={McpRunPicker}>
             <div class="newrun__field newrun__mcp">

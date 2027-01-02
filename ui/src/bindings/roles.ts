@@ -361,7 +361,10 @@ export type RunsStartRequest = {
 	effort?: Effort | null,
 	/**  Ultracode: the lead may start the Workflow tool. Absent or false = off. */
 	ultracode?: boolean | null,
-	/**  The Claude account of this run (an id of Settings > Claude accounts). Absent = the login `claude` has on this computer. */
+	/**
+	 *  The Claude account of this run (an id of Settings > Claude accounts), or `own` = the login `claude` has on this computer.
+	 *  Absent = the account of the run's repositories or workspace, and that login when they have none.
+	 */
 	account?: string | null,
 };
 

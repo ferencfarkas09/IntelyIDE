@@ -5,6 +5,7 @@ import { Badge, Button, Dialog, IconButton, Input, Plus, toast } from "../../ui-
 import { Pencil, Trash2 } from "../../ui-kit/icons";
 import type { ClaudeAccount } from "./api";
 import { ACCOUNT_COLORS, accountErrorText, accounts, accountState, createAccount, loadAccounts, loadError, refreshStatus, removeAccount, signIn, updateAccount } from "./store";
+import { ProjectAccounts } from "./ProjectAccounts";
 import "./accounts.css";
 
 /** "Signed in · max", "Not signed in", or nothing while the CLI is being asked. */
@@ -108,6 +109,7 @@ export default function AccountsSection() {
       <div class="accounts__actions">
         <Button size="sm" variant="secondary" icon={Plus} onClick={() => open()} data-testid="account-add">{t("accounts.add")}</Button>
       </div>
+      <ProjectAccounts />
       <p class="accounts__note">{t("accounts.privacy")}</p>
       <p class="accounts__note">{t("accounts.rules")}</p>
 

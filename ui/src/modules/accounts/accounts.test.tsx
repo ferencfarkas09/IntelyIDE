@@ -4,7 +4,9 @@ import { AccountChip, AccountDot } from "./AccountChip";
 import { AccountPicker } from "./AccountPicker";
 import AccountsSection from "./AccountsSection";
 import { createMockAccounts, setAccountsApi, type AccountsApi } from "./api";
-import { accountErrorText, loadAccounts, resetAccounts } from "./store";
+import { createMockIpc } from "../../ipc/mock";
+import { loadWorkspace } from "../../store/workspace";
+import { accountErrorText, accounts, assignAccount, loadAccounts, loadProjects, OWN_LOGIN, projectAccount, removeAccount, resetAccounts } from "./store";
 
 const openTerminal = vi.hoisted(() => vi.fn(async (_opts: object): Promise<string | undefined> => "term-1"));
 vi.mock("../terminal/store", () => ({ openTerminal }));
@@ -67,13 +69,13 @@ describe("Settings > Claude accounts", () => {
 describe("the choice in New run", () => {
   it("is not there without a second account, nor for a run that cannot have one", async () => {
     setAccountsApi(createMockAccounts(false));
-    const first = render(() => <AccountPicker value={undefined} onChange={() => {}} offered />);
+    const first = render(() => <AccountPicker value={OWN_LOGIN} onChange={() => {}} offered />);
     await loadAccounts();
     expect(screen.queryByTestId("account-picker")).toBeNull();
     first.unmount();
     resetAccounts();
     setAccountsApi(api);
-    render(() => <AccountPicker value={undefined} onChange={() => {}} offered={false} />);
+    render(() => <AccountPicker value={OWN_LOGIN} onChange={() => {}} offered={false} />);
     await loadAccounts();
     expect(screen.queryByTestId("account-picker")).toBeNull();
   });
@@ -85,8 +87,63 @@ describe("the choice in New run", () => {
     expect([...select.options].map((o) => o.textContent)).toEqual(["This computer's login", "Happy Solutions", "Client work"]);
     expect((await screen.findByRole("status")).textContent).toContain("not signed in");
     fireEvent.change(select, { target: { value: WORK } });
-    fireEvent.change(select, { target: { value: "" } });
-    expect(onChange.mock.calls).toEqual([[WORK], [undefined]]);
+    fireEvent.change(select, { target: { value: OWN_LOGIN } });
+    expect(onChange.mock.calls).toEqual([[WORK], [OWN_LOGIN]]);
+  });
+
+  it("says when the project chose, and asks when its repositories have different accounts", async () => {
+    const chosen = render(() => <AccountPicker value={WORK} fromProject onChange={() => {}} offered />);
+    expect(await screen.findByText("Set for this project.")).toBeTruthy();
+    chosen.unmount();
+    render(() => <AccountPicker value={undefined} fromProject onChange={() => {}} offered />);
+    const select = (await screen.findByLabelText("Claude account")) as HTMLSelectElement;
+    expect(select.selectedOptions[0]!.textContent).toBe("Choose a Claude account");
+    expect(screen.getByRole("status").textContent).toContain("different Claude accounts");
+  });
+});
+
+describe("the account of a project", () => {
+  it("is the repository's own, else the workspace's, else this computer's login; two different ones have to be settled", async () => {
+    expect(projectAccount(["admin"])).toBeUndefined(); // not read yet: nobody may guess
+    await loadAccounts();
+    await loadProjects(); // the demo: the workspace has WORK, admin has CLIENT
+    expect([projectAccount([]), projectAccount(["services"]), projectAccount(["admin"])]).toEqual([WORK, WORK, CLIENT]);
+    expect(projectAccount(["services", "admin"])).toBeUndefined();
+    await assignAccount("admin", OWN_LOGIN);
+    expect(projectAccount(["admin"])).toBe(OWN_LOGIN);
+    await assignAccount(undefined, undefined);
+    expect(projectAccount(["services", "admin"])).toBe(OWN_LOGIN);
+    await assignAccount("services", WORK);
+    await removeAccount(WORK);
+    expect(projectAccount(["services"])).toBe(OWN_LOGIN);
+  });
+
+  it("is set in Settings, and a refusal is said there", async () => {
+    await loadWorkspace(createMockIpc("normal", { delayScale: 0 }));
+    const assign = vi.spyOn(api, "assign");
+    render(() => <AccountsSection />);
+    const rows = await screen.findAllByTestId("account-project");
+    expect(rows[0]!.textContent).toContain("The whole workspace");
+    const mobile = screen.getByLabelText("Claude account of shop-mobile") as HTMLSelectElement;
+    expect(mobile.selectedOptions[0]!.textContent).toBe("Same as the workspace (Happy Solutions)");
+    fireEvent.change(mobile, { target: { value: CLIENT } });
+    await waitFor(() => expect(projectAccount(["services"])).toBe(CLIENT));
+    fireEvent.change(mobile, { target: { value: "" } });
+    await waitFor(() => expect(projectAccount(["services"])).toBe(WORK));
+    expect(assign.mock.calls).toEqual([["services", CLIENT], ["services", undefined]]);
+    assign.mockRejectedValueOnce({ code: "accountsFile", message: "raw" });
+    fireEvent.change(mobile, { target: { value: CLIENT } });
+    expect((await screen.findByRole("alert")).textContent).toContain("cannot be read or saved");
+  });
+
+  it("is not offered while there is no second account", async () => {
+    await loadWorkspace(createMockIpc("normal", { delayScale: 0 }));
+    setAccountsApi(createMockAccounts(false));
+    render(() => <AccountsSection />);
+    await loadAccounts();
+    await loadProjects();
+    expect(accounts()).toHaveLength(0);
+    expect(screen.queryByTestId("account-project")).toBeNull();
   });
 });
 

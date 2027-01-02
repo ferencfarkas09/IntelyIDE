@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use intely_agent_core::api::PermissionDecision;
 use intely_agent_core::events::types::EventKind;
-use intely_agent_host::{AgentHost, RepoRef, RoleResolver};
+use intely_agent_host::{AgentHost, Project, RepoRef, RoleResolver};
 use intely_roles::types::{AdoptOptions, HistoryQuery, HistoryScope, HistorySource, RunRecord, RunState, RunsStartRequest};
 use intely_roles::{MemoryOverlay, Observer, RoleStore, Supervisor, SupervisorConfig};
 
@@ -287,8 +287,11 @@ fn a_queued_run_keeps_its_claude_account_and_a_run_of_another_account_cannot_be_
     let first = r.sup.start(writer(), &repos).expect("start");
     assert_eq!(account_of(&first.agent_id), Some(work.id.clone()));
     r.sink.wait(&first.agent_id, "permission.request", 20, |e| matches!(e.kind, EventKind::PermissionRequest { .. }));
-    let second = r.sup.start(writer(), &repos).expect("queue");
+    // (this one names no account: the one of its repository is settled when it is queued, whatever changes until it starts)
+    r.sup.host().accounts().assign(Project::Repo(&repo.path), Some(&work.id)).unwrap();
+    let second = r.sup.start(RunsStartRequest { account: None, ..writer() }, &repos).expect("queue");
     assert_eq!(second.status, RunState::Queued);
+    r.sup.host().accounts().assign(Project::Repo(&repo.path), None).unwrap();
 
     deny_pending(&r, &first.agent_id);
     r.sink.wait_turn_end(&first.agent_id);

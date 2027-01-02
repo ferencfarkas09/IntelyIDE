@@ -1,6 +1,6 @@
 {
   "accounts.section.name": "Claude accounts",
-  "accounts.section.intro": "Work with more than one Claude account on this computer, for example your own and your company's. Each has its own sign-in and its own plan limits; you choose one in New run.",
+  "accounts.section.intro": "Work with more than one Claude account on this computer, for example your own and your company's. Each has its own sign-in and its own plan limits; you choose one in New run, or set one for a project.",
   "accounts.own": "This computer's login",
   "accounts.ownDesc": "What the claude command uses in your terminal. It stays as it is.",
   "accounts.state.asking": "Checking…",
@@ -32,7 +32,7 @@
   "accounts.color.teal": "Teal",
   "accounts.remove.button": "Remove {name}",
   "accounts.remove.title": "Remove {name}?",
-  "accounts.remove.body": "The account is signed out on this computer and its folder is deleted, with the conversations Claude keeps there. Its runs stay in the list and can be read, but not continued. Your Claude account itself is not touched.",
+  "accounts.remove.body": "The account is signed out on this computer and its folder is deleted, with the conversations Claude keeps there. Its runs stay in the list and can be read, but not continued. Projects set to it lose that setting. Your Claude account itself is not touched.",
   "accounts.remove.confirm": "Sign out and remove",
   "accounts.removed": "{name} was removed",
   "accounts.removedAccount": "Removed account",
@@ -40,6 +40,14 @@
   "accounts.pick.label": "Claude account",
   "accounts.pick.signedOut": "This account is not signed in.",
   "accounts.pick.settings": "Open accounts",
+  "accounts.pick.choose": "Choose a Claude account",
+  "accounts.pick.conflict": "The repositories of this run belong to different Claude accounts.",
+  "accounts.pick.fromProject": "Set for this project.",
+  "accounts.projects.title": "Projects",
+  "accounts.projects.intro": "New runs start with the account set here, also queued tasks, loops and quick actions. In New run you can still choose another.",
+  "accounts.projects.workspace": "The whole workspace",
+  "accounts.projects.same": "Same as the workspace ({name})",
+  "accounts.projects.label": "Claude account of {name}",
   "accounts.privacy": "The sign-in is Claude Code's own: it talks to Anthropic and keeps the login itself. IntelyIDE never sees or stores your password or login token.",
   "accounts.rules": "Use accounts that are yours. IntelyIDE never moves a run to another account by itself when a limit is reached.",
   "accounts.err.accountName": "Give the account a name of at most 40 characters.",
@@ -53,5 +61,6 @@
   "accounts.err.accountProvider": "Only a Claude run can use a Claude account.",
   "accounts.err.accountRemote": "A run on a server uses the login of that server.",
   "accounts.err.accountFork": "A run of another Claude account cannot be copied yet. Continue it, or continue in a fresh run.",
+  "accounts.err.accountConflict": "The repositories of this run belong to different Claude accounts. Choose one in New run.",
   "accounts.err.claudeNotFound": "Claude Code was not found on this computer."
 }

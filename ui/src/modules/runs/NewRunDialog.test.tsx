@@ -13,6 +13,8 @@ import { resetNewRunSlots } from "../../platform/newRunSlots";
 import { installDomStubs } from "../../store/testing-u2";
 import { chordLabel, isMac } from "../../platform/keymap";
 import { loadWorkspace } from "../../store/workspace";
+import { createMockAccounts, setAccountsApi } from "../accounts/api";
+import { resetAccounts } from "../accounts/store";
 import { setComputerEnabled } from "../computer/toggle";
 import { setPresetsEnabled } from "../presets/toggle";
 import { NewRunDialog } from "./NewRunDialog";
@@ -633,5 +635,44 @@ describe("<NewRunDialog> run picker", () => {
     expect((d.getByRole("button", { name: "Start run" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.input(d.getByRole("textbox", { name: "Model id" }), { target: { value: "claude-next-6" } });
     await waitFor(() => expect((d.getByRole("button", { name: "Start run" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+});
+
+describe("<NewRunDialog> the Claude account of the project", () => {
+  const WORK = "0000000000a1"; // what the demo workspace has; admin has CLIENT
+  const CLIENT = "0000000000a2";
+  const START = { name: "Start run" };
+  beforeEach(() => {
+    resetAccounts();
+    setAccountsApi(createMockAccounts(true));
+  });
+  afterEach(() => {
+    setAccountsApi(undefined);
+    resetAccounts();
+  });
+  const picked = (d: ReturnType<typeof within>) => (d.getByLabelText("Claude account") as HTMLSelectElement).value;
+  /** Ticks exactly these repositories (a role proposes some of its own). */
+  const only = (d: ReturnType<typeof within>, names: string[]) =>
+    ["admin", "shop-backend", "shop-mobile", "shop-pos"].forEach((n) => repoBox(d, n).checked !== names.includes(n) && repo(d, n));
+
+  it("starts with it, and asks when the repositories have different ones", async () => {
+    const spy = vi.spyOn(ipc, "agentStart");
+    const d = await open();
+    role(d, "developer");
+    await waitFor(() => expect(d.getByTestId("account-picker")).toBeTruthy());
+    fireEvent.input(d.getByLabelText("Prompt"), { target: { value: "Fix it" } });
+    only(d, ["shop-mobile"]);
+    await waitFor(() => expect(picked(d)).toBe(WORK));
+    only(d, ["shop-mobile", "admin"]);
+    await waitFor(() => expect(picked(d)).toBe(""));
+    expect((d.getByRole("button", START) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(d.getByLabelText("Claude account"), { target: { value: CLIENT } });
+    await waitFor(() => expect((d.getByRole("button", START) as HTMLButtonElement).disabled).toBe(false));
+    only(d, ["shop-mobile"]);
+    expect(picked(d)).toBe(CLIENT); // a choice stays when the repositories change
+    fireEvent.change(d.getByLabelText("Claude account"), { target: { value: "own" } });
+    fireEvent.click(d.getByRole("button", START));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    expect(spy.mock.calls[0]![0]).toMatchObject({ repoIds: ["services"], account: "own" });
   });
 });

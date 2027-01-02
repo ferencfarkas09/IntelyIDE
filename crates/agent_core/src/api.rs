@@ -191,7 +191,8 @@ wire_types! {
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub computer: Option<ComputerPicks>,
-        /// The Claude account of this run (an id of Settings > Claude accounts). Absent = the login `claude` has on this computer.
+        /// The Claude account of this run (an id of Settings > Claude accounts), or `own` = the login `claude` has on this computer.
+        /// Absent = the account of the run's repositories or workspace, and that login when they have none.
         #[serde(default)]
         #[cfg_attr(feature = "specta", specta(optional))]
         pub account: Option<String>,

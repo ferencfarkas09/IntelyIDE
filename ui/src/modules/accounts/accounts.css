@@ -10,12 +10,17 @@
 .account-chip { gap: 5px; min-width: 0; max-width: 160px; }
 .account-chip__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-warn { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--warn); }
+.account-note { color: var(--text-2); }
 .account-error { margin: 0; color: var(--danger); }
 
 .accounts__list { margin: 0; padding: 0; list-style: none; }
 .accounts__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
 .accounts__text { display: flex; flex: 1 1 180px; flex-direction: column; min-width: 0; }
 .accounts__name { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.accounts__head { margin: var(--space-3) 0 var(--space-1); font-size: var(--text-md); font-weight: 600; }
+.accounts__give { flex: 0 1 260px; min-width: 0; }
+.accounts__row .accounts__note { margin: 0; }
+.accounts__list + .accounts__note { margin-top: var(--space-4); }
 /* as tall as the model field above it */
 .ui-input.account-pick { --in-h: 36px; padding: 0 10px; }
 
